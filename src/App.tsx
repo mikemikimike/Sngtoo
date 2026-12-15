@@ -1787,10 +1787,10 @@ export default function App() {
             <button
               onClick={() => setShowUpdateModal(true)}
               className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-sm font-medium text-emerald-200 transition hover:bg-emerald-500/30"
-              title={`${t.updateAvailable}: v${updateInfo.version}`}
+              title={`${t.updateAvailable}: ${updateInfo.version.replace(/^v/i, "")}`}
             >
               <Download className="h-3 w-3" />
-              v{updateInfo.version}
+              {updateInfo.version.replace(/^v/i, "")}
             </button>
           )}
 
@@ -4022,7 +4022,7 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <Download className="h-4 w-4 text-emerald-400" />
                 <h2 className="text-sm font-semibold text-white">
-                  {t.updateAvailable}: v{updateInfo.version}
+                  {t.updateAvailable}: {updateInfo.version.replace(/^v/i, "")}
                 </h2>
               </div>
               <button
@@ -4039,9 +4039,9 @@ export default function App() {
 
             <div className="space-y-3 px-5 py-4 text-xs">
               <div className="text-zinc-400">
-                v{appVersion} →{" "}
+                {appVersion.replace(/^v/i, "")} →{" "}
                 <span className="font-mono font-semibold text-emerald-300">
-                  v{updateInfo.version}
+                  {updateInfo.version.replace(/^v/i, "")}
                 </span>
               </div>
 

@@ -221,11 +221,17 @@ export interface TranslationDict {
   settingsTabGeneral: string;
   settingsTabPaths: string;
   settingsTabEngine: string;
-  settingsTabSystem: string;
+  settingsTabMcp: string;
+  settingsTabAbout: string;
   settingsAppearance: string;
   settingsOutput: string;
+  settingsPerformance: string;
   settingsAdvancedEngine: string;
-  settingsRestartNote: string;
+  restartPromptTitle: string;
+  restartPromptDesc: string;
+  restartLater: string;
+  restartNow: string;
+  aboutTagline: string;
   languageLabel: string;
   uiScaleLabel: string;
   modelDirsLabel: string;
@@ -481,13 +487,19 @@ const en: TranslationDict = {
 
   settingsTitle: "Settings",
   settingsTabGeneral: "General",
-  settingsTabPaths: "Models & Paths",
+  settingsTabPaths: "Paths",
   settingsTabEngine: "Engine",
-  settingsTabSystem: "MCP & Updates",
+  settingsTabMcp: "MCP",
+  settingsTabAbout: "About",
   settingsAppearance: "Appearance",
-  settingsOutput: "Output & Naming",
-  settingsAdvancedEngine: "Port & CLI Flags",
-  settingsRestartNote: "Path, port, and engine flag changes require restarting the engine.",
+  settingsOutput: "Output",
+  settingsPerformance: "Performance",
+  settingsAdvancedEngine: "Advanced",
+  restartPromptTitle: "Restart engine?",
+  restartPromptDesc: "You changed paths, port, or engine options. Restart the engine now to apply them.",
+  restartLater: "Save only",
+  restartNow: "Restart now",
+  aboutTagline: "Local desktop studio for stable-diffusion.cpp",
   languageLabel: "Language / 語言 / 言語",
   uiScaleLabel: "Text size",
   modelDirsLabel: "Model Directories (read-only ComfyUI layout supported)",
@@ -739,14 +751,20 @@ const zhTW: TranslationDict = {
   img2imgNeedInput: "請先載入草稿圖片、繪製塗鴉／骨架、啟用 ControlNet，或加入參考圖。",
 
   settingsTitle: "設定",
-  settingsTabGeneral: "一般設定",
-  settingsTabPaths: "模型與路徑",
-  settingsTabEngine: "引擎與效能",
-  settingsTabSystem: "MCP 與更新",
+  settingsTabGeneral: "一般",
+  settingsTabPaths: "路徑",
+  settingsTabEngine: "引擎",
+  settingsTabMcp: "MCP",
+  settingsTabAbout: "關於",
   settingsAppearance: "外觀",
-  settingsOutput: "輸出與命名",
-  settingsAdvancedEngine: "連接埠與進階參數",
-  settingsRestartNote: "變更模型路徑、連接埠或引擎參數後，請使用「儲存並重啟引擎」。",
+  settingsOutput: "輸出",
+  settingsPerformance: "效能",
+  settingsAdvancedEngine: "進階",
+  restartPromptTitle: "要重啟引擎嗎？",
+  restartPromptDesc: "你變更了路徑、連接埠或引擎參數，需要重啟引擎才會生效。",
+  restartLater: "稍後重啟",
+  restartNow: "立即重啟",
+  aboutTagline: "stable-diffusion.cpp 本機繪圖工作站",
   languageLabel: "介面語言",
   uiScaleLabel: "文字大小",
   modelDirsLabel: "模型資料夾（唯讀相容 ComfyUI 目錄結構）",
@@ -999,13 +1017,19 @@ const ja: TranslationDict = {
 
   settingsTitle: "設定",
   settingsTabGeneral: "一般",
-  settingsTabPaths: "モデル・パス",
+  settingsTabPaths: "パス",
   settingsTabEngine: "エンジン",
-  settingsTabSystem: "MCP・更新",
+  settingsTabMcp: "MCP",
+  settingsTabAbout: "情報",
   settingsAppearance: "外観",
-  settingsOutput: "出力・ファイル名",
-  settingsAdvancedEngine: "ポート・起動引数",
-  settingsRestartNote: "パス・ポート・エンジン引数の変更はエンジン再起動後に反映されます。",
+  settingsOutput: "出力",
+  settingsPerformance: "パフォーマンス",
+  settingsAdvancedEngine: "詳細",
+  restartPromptTitle: "エンジンを再起動しますか？",
+  restartPromptDesc: "パス・ポート・エンジン設定を変更しました。反映するにはエンジンの再起動が必要です。",
+  restartLater: "後で再起動",
+  restartNow: "今すぐ再起動",
+  aboutTagline: "stable-diffusion.cpp ローカル描画スタジオ",
   languageLabel: "表示言語",
   uiScaleLabel: "文字サイズ",
   modelDirsLabel: "モデルフォルダ（ComfyUI 構成を読み取り専用で参照）",

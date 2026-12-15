@@ -3,6 +3,7 @@ import {
   Cpu,
   Download,
   FolderOpen,
+  Info,
   Loader2,
   Plug,
   Plus,
@@ -55,7 +56,7 @@ interface Props {
   onSave: (config: AppConfig, restart: boolean) => Promise<void>;
 }
 
-type SettingsTab = "general" | "paths" | "engine" | "system";
+type SettingsTab = "general" | "paths" | "engine" | "mcp" | "about";
 
 const TEMPLATE_TOKENS = [
   "{date}",
@@ -105,6 +106,10 @@ function splitFlagLabel(raw: string): { title: string; flag: string | null } {
   return { title, flag: m[2] };
 }
 
+function cleanVersion(v: string): string {
+  return v.replace(/^v/i, "");
+}
+
 export function SettingsModal({
   config,
   t,
@@ -130,6 +135,8 @@ export function SettingsModal({
   const [newDir, setNewDir] = useState("");
   const [extraText, setExtraText] = useState(config.extraArgs.join(" "));
   const [saving, setSaving] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Live-preview the text size while the modal is open; App re-applies the
@@ -174,8 +181,9 @@ export function SettingsModal({
     });
   };
 
-  const handleSave = async (restart: boolean) => {
+  const commitSave = async (restart: boolean) => {
     setSaving(true);
+    setRestarting(restart);
     setError(null);
     try {
       const parsedExtra = extraText
@@ -186,8 +194,18 @@ export function SettingsModal({
       onClose();
     } catch (e) {
       setError(String(e));
+      setConfirmRestart(false);
     } finally {
       setSaving(false);
+      setRestarting(false);
+    }
+  };
+
+  const onSaveClick = () => {
+    if (needsEngineRestart) {
+      setConfirmRestart(true);
+    } else {
+      void commitSave(false);
     }
   };
 
@@ -209,10 +227,11 @@ export function SettingsModal({
     { id: "general", label: t.settingsTabGeneral, icon: SlidersHorizontal },
     { id: "paths", label: t.settingsTabPaths, icon: FolderOpen },
     { id: "engine", label: t.settingsTabEngine, icon: Cpu },
+    { id: "mcp", label: t.settingsTabMcp, icon: Plug },
     {
-      id: "system",
-      label: t.settingsTabSystem,
-      icon: Plug,
+      id: "about",
+      label: t.settingsTabAbout,
+      icon: Info,
       dot: updateStatus === "available",
     },
   ];
@@ -253,10 +272,10 @@ export function SettingsModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
-      onClick={onClose}
+      onClick={() => !saving && onClose()}
     >
       <div
-        className="flex h-[580px] max-h-[88vh] w-[780px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#14161c] shadow-2xl"
+        className="relative flex h-[560px] max-h-[88vh] w-[760px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#14161c] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -268,7 +287,8 @@ export function SettingsModal({
             </h2>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={() => !saving && onClose()}
             className="rounded-md p-1 text-zinc-400 transition hover:bg-white/5 hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -278,7 +298,7 @@ export function SettingsModal({
         {/* Two-column Body */}
         <div className="flex min-h-0 flex-1">
           {/* Left Category Sidebar */}
-          <nav className="flex w-[196px] shrink-0 flex-col justify-between border-r border-white/8 bg-[#101218] p-3">
+          <nav className="flex w-[176px] shrink-0 flex-col border-r border-white/8 bg-[#101218] p-3">
             <div className="space-y-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -307,13 +327,6 @@ export function SettingsModal({
                 );
               })}
             </div>
-
-            <div className="border-t border-white/6 px-2 pt-3 text-xs text-zinc-500">
-              Sngtoo{" "}
-              <span className="font-mono text-zinc-400">
-                v{appVersion || "0.2.0"}
-              </span>
-            </div>
           </nav>
 
           {/* Right Content Pane */}
@@ -327,73 +340,73 @@ export function SettingsModal({
             {/* TAB 1: General */}
             {tab === "general" && (
               <div className="space-y-5">
-                {/* Appearance */}
-                <section className="space-y-4 rounded-xl border border-white/8 bg-[#0e1015] p-4">
-                  <h3 className="text-sm font-semibold text-zinc-100">
+                <section className="rounded-xl border border-white/8 bg-[#0e1015]">
+                  <div className="border-b border-white/6 px-4 py-3 text-sm font-semibold text-zinc-100">
                     {t.settingsAppearance}
-                  </h3>
-
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                      {t.languageLabel}
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {LANGUAGES.map((lang) => {
-                        const active = draft.language === lang.code;
-                        return (
-                          <button
+                  </div>
+                  <div className="divide-y divide-white/6">
+                    <div className="flex items-center justify-between gap-4 px-4 py-3">
+                      <label
+                        htmlFor="settings-language"
+                        className="text-sm text-zinc-200"
+                      >
+                        {t.languageLabel}
+                      </label>
+                      <select
+                        id="settings-language"
+                        value={draft.language}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            language: e.target.value as LanguageCode,
+                          })
+                        }
+                        className="w-48 rounded-lg border border-white/10 bg-[#14161c] px-3 py-1.5 text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
+                      >
+                        {LANGUAGES.map((lang) => (
+                          <option
                             key={lang.code}
-                            type="button"
-                            onClick={() =>
-                              setDraft({
-                                ...draft,
-                                language: lang.code as LanguageCode,
-                              })
-                            }
-                            className={`rounded-lg border px-3 py-2 text-xs font-medium transition ${
-                              active
-                                ? "border-indigo-400/60 bg-indigo-500/20 text-white"
-                                : "border-white/10 bg-[#14161c] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
-                            }`}
+                            value={lang.code}
+                            className="bg-[#14161c] text-zinc-100"
                           >
                             {lang.label}
-                          </button>
-                        );
-                      })}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  </div>
 
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                      {t.uiScaleLabel}
-                    </label>
-                    <div className="grid grid-cols-4 gap-2">
-                      {UI_SCALE_OPTIONS.map((scale) => {
-                        const active =
-                          Math.abs((draft.uiScale ?? 1) - scale) < 0.001;
-                        return (
-                          <button
+                    <div className="flex items-center justify-between gap-4 px-4 py-3">
+                      <label
+                        htmlFor="settings-ui-scale"
+                        className="text-sm text-zinc-200"
+                      >
+                        {t.uiScaleLabel}
+                      </label>
+                      <select
+                        id="settings-ui-scale"
+                        value={String(normalizeUiScale(draft.uiScale))}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            uiScale: Number(e.target.value),
+                          })
+                        }
+                        className="w-48 rounded-lg border border-white/10 bg-[#14161c] px-3 py-1.5 text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
+                      >
+                        {UI_SCALE_OPTIONS.map((scale) => (
+                          <option
                             key={scale}
-                            type="button"
-                            onClick={() =>
-                              setDraft({ ...draft, uiScale: scale })
-                            }
-                            className={`rounded-lg border px-3 py-2 font-medium transition ${
-                              active
-                                ? "border-indigo-400/60 bg-indigo-500/20 text-white"
-                                : "border-white/10 bg-[#14161c] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
-                            }`}
-                            style={{ fontSize: `${Math.round(12 * scale)}px` }}
+                            value={String(scale)}
+                            className="bg-[#14161c] text-zinc-100"
                           >
                             {Math.round(scale * 100)}%
-                          </button>
-                        );
-                      })}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                 </section>
 
-                {/* Output & Naming */}
                 <section className="space-y-4 rounded-xl border border-white/8 bg-[#0e1015] p-4">
                   <h3 className="text-sm font-semibold text-zinc-100">
                     {t.settingsOutput}
@@ -447,7 +460,7 @@ export function SettingsModal({
               </div>
             )}
 
-            {/* TAB 2: Models & Paths */}
+            {/* TAB 2: Paths */}
             {tab === "paths" && (
               <div className="space-y-5">
                 <section className="space-y-3 rounded-xl border border-white/8 bg-[#0e1015] p-4">
@@ -534,12 +547,12 @@ export function SettingsModal({
               </div>
             )}
 
-            {/* TAB 3: Engine & Performance */}
+            {/* TAB 3: Engine */}
             {tab === "engine" && (
               <div className="space-y-5">
                 <section className="rounded-xl border border-white/8 bg-[#0e1015]">
                   <div className="border-b border-white/6 px-4 py-3 text-sm font-semibold text-zinc-100">
-                    {t.memoryAndSpeed}
+                    {t.settingsPerformance}
                   </div>
                   <div className="divide-y divide-white/6">
                     {engineToggles.map((item) => {
@@ -608,10 +621,9 @@ export function SettingsModal({
               </div>
             )}
 
-            {/* TAB 4: MCP & Updates */}
-            {tab === "system" && (
+            {/* TAB 4: MCP */}
+            {tab === "mcp" && (
               <div className="space-y-5">
-                {/* MCP */}
                 <section className="space-y-4 rounded-xl border border-white/8 bg-[#0e1015] p-4">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -656,8 +668,33 @@ export function SettingsModal({
                     </div>
                   </div>
                 </section>
+              </div>
+            )}
 
-                {/* App Updates */}
+            {/* TAB 5: About */}
+            {tab === "about" && (
+              <div className="space-y-5">
+                <section className="flex items-center gap-4 rounded-xl border border-white/8 bg-[#0e1015] p-5">
+                  <img
+                    src="/sngtoo-icon.svg"
+                    alt="Sngtoo"
+                    className="h-12 w-12 shrink-0 rounded-xl shadow-md"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2.5">
+                      <h3 className="text-base font-semibold text-white">
+                        Sngtoo
+                      </h3>
+                      <span className="font-mono text-xs text-zinc-400">
+                        {cleanVersion(appVersion || "0.2.0")}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-400">
+                      {t.aboutTagline}
+                    </p>
+                  </div>
+                </section>
+
                 <section className="space-y-3 rounded-xl border border-white/8 bg-[#0e1015] p-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
@@ -667,7 +704,7 @@ export function SettingsModal({
                       <div className="mt-0.5 text-xs text-zinc-500">
                         {t.currentVersion}:{" "}
                         <span className="font-mono text-zinc-300">
-                          v{appVersion || "0.2.0"}
+                          {cleanVersion(appVersion || "0.2.0")}
                         </span>
                       </div>
                     </div>
@@ -710,7 +747,7 @@ export function SettingsModal({
                   {updateStatus === "available" && updateInfo && (
                     <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
                       <div className="font-medium">
-                        {t.updateAvailable}: v{updateInfo.version}
+                        {t.updateAvailable}: {cleanVersion(updateInfo.version)}
                       </div>
                       {updateInfo.body && (
                         <div className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap text-zinc-300">
@@ -758,53 +795,72 @@ export function SettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-white/8 bg-[#101218]/90 px-5 py-3">
-          <span
-            className={`truncate text-xs ${
-              needsEngineRestart ? "text-amber-300/90" : "text-zinc-500"
-            }`}
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/8 bg-[#101218]/90 px-5 py-3">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="rounded-lg px-3.5 py-1.5 text-xs text-zinc-400 transition hover:bg-white/5 hover:text-white disabled:opacity-50"
           >
-            {needsEngineRestart ? t.settingsRestartNote : ""}
-          </span>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg px-3 py-1.5 text-xs text-zinc-400 transition hover:bg-white/5 hover:text-white"
-            >
-              {t.cancel}
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSave(false)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
-                needsEngineRestart
-                  ? "border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10"
-                  : "bg-indigo-500 text-white hover:bg-indigo-400"
-              }`}
-            >
+            {t.cancel}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onSaveClick}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
+          >
+            {saving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
               <Save className="h-3.5 w-3.5" />
-              {t.saveOnly}
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSave(true)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
-                needsEngineRestart
-                  ? "bg-indigo-500 text-white hover:bg-indigo-400"
-                  : "border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10"
-              }`}
-            >
-              <RotateCw
-                className={`h-3.5 w-3.5 ${saving ? "animate-spin" : ""}`}
-              />
-              {saving ? t.restarting : t.saveAndRestart}
-            </button>
-          </div>
+            )}
+            {t.saveOnly}
+          </button>
         </div>
+
+        {/* Restart Engine Confirmation Overlay */}
+        {confirmRestart && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/65 backdrop-blur-xs">
+            <div className="w-[420px] max-w-[90%] rounded-xl border border-white/12 bg-[#161922] p-5 shadow-2xl">
+              <h3 className="text-base font-semibold text-white">
+                {t.restartPromptTitle}
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                {t.restartPromptDesc}
+              </p>
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setConfirmRestart(false)}
+                  className="rounded-lg px-3 py-1.5 text-xs text-zinc-400 transition hover:bg-white/5 hover:text-white disabled:opacity-50"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => commitSave(false)}
+                  className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
+                >
+                  {t.restartLater}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => commitSave(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
+                >
+                  <RotateCw
+                    className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`}
+                  />
+                  {restarting ? t.restarting : t.restartNow}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
