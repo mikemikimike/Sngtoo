@@ -47,9 +47,9 @@ export function McpModal({ onClose }: Props) {
         <div className="space-y-4 px-5 py-4">
           <p className="text-xs leading-relaxed text-zinc-400">
             Connect AI agents (Claude Code, T3 Code, Codex, Cursor) directly to
-            Sngtoo via stdio MCP. If Sngtoo is open, MCP reuses the live CUDA
-            engine; otherwise it spawns <code className="text-zinc-200">sd-server.exe</code>{" "}
-            on demand and saves images straight into your Sngtoo gallery.
+            Sngtoo via stdio MCP. MCP tools are only active while the Sngtoo
+            desktop app is running (no background engine auto-spawning), and
+            generated images appear directly in your gallery.
           </p>
 
           {info && (

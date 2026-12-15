@@ -50,7 +50,7 @@ npm run tauri dev
 
 ## Local MCP Server
 
-Register `sngtoo-mcp.exe` as a stdio MCP server in your AI client:
+Register `sngtoo-mcp.exe` as a stdio MCP server in your AI client (tools are active only while the Sngtoo desktop app is open — it never auto-spawns `sd-server.exe` in the background):
 
 ```json
 {

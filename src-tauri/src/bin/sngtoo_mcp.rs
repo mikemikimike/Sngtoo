@@ -1,5 +1,5 @@
 //! Local stdio MCP server for Sngtoo (`sngtoo-mcp.exe`).
-//! Reuses a running Sngtoo `sd-server.exe` if active, or spawns one on demand.
+//! Connects only to a running Sngtoo desktop app instance (never auto-spawns `sd-server.exe`).
 
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -8,32 +8,28 @@ use sngtoo_lib::config::AppConfig;
 use sngtoo_lib::detailer::{
     run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions,
 };
-use sngtoo_lib::engine::{is_server_alive, start_engine, stop_engine, EngineState};
+use sngtoo_lib::engine::is_server_alive;
 use sngtoo_lib::pipeline::{
     build_lora_json, fetch_resolved_models, resolve_seed, run_full_generation_sync,
     save_png_and_meta, GenerateRequest, GenerationMeta, HiresOptions, LoraSelection,
 };
 use std::path::PathBuf;
-use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::Mutex;
 
 struct McpContext {
     cfg: AppConfig,
-    engine: Arc<Mutex<EngineState>>,
     client: reqwest::Client,
-    owned_engine: Mutex<bool>,
 }
 
 impl McpContext {
-    async fn ensure_base_url(&self) -> Result<String, String> {
+    async fn require_running_app(&self) -> Result<String, String> {
         let port = self.cfg.port;
         if is_server_alive(port, &self.client).await {
             return Ok(format!("http://127.0.0.1:{port}"));
         }
-        let status = start_engine(&self.engine, &self.cfg, &self.client).await?;
-        *self.owned_engine.lock().await = true;
-        Ok(status.base_url)
+        Err(format!(
+            "Sngtoo is not running (no active engine on 127.0.0.1:{port}). Open the Sngtoo desktop app to enable MCP tools."
+        ))
     }
 }
 
@@ -135,7 +131,13 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
             let alive = is_server_alive(ctx.cfg.port, &ctx.client).await;
             let det = ctx.cfg.detectors_dir();
             Ok(json!({
+                "available": alive,
                 "serverRunning": alive,
+                "message": if alive {
+                    "Sngtoo is running and ready."
+                } else {
+                    "Sngtoo is not running. Open the Sngtoo desktop app to enable MCP tools."
+                },
                 "port": ctx.cfg.port,
                 "modelDirs": ctx.cfg.model_dirs,
                 "upscalerDir": ctx.cfg.upscaler_dir,
@@ -146,6 +148,7 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
         }
 
         "list_gallery" => {
+            let _ = ctx.require_running_app().await?;
             let limit = args
                 .get("limit")
                 .and_then(|v| v.as_u64())
@@ -156,7 +159,7 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
         }
 
         "list_models" => {
-            let base = ctx.ensure_base_url().await?;
+            let base = ctx.require_running_app().await?;
             let models = fetch_resolved_models(&base, &ctx.client).await?;
             let cap: Value = ctx
                 .client
@@ -210,7 +213,7 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                 .ok_or_else(|| "Missing required parameter 'prompt'".to_string())?
                 .to_string();
 
-            let base = ctx.ensure_base_url().await?;
+            let base = ctx.require_running_app().await?;
             let models = fetch_resolved_models(&base, &ctx.client).await?;
             if models.is_empty() {
                 return Err("No local models found in configured model directories.".into());
@@ -401,6 +404,7 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
         }
 
         "refine_image" => {
+            let base = ctx.require_running_app().await?;
             let image_path = args
                 .get("image_path")
                 .and_then(|v| v.as_str())
@@ -459,7 +463,6 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                 .unwrap_or_default();
 
             if face_enabled || hand_enabled {
-                let base = ctx.ensure_base_url().await?;
                 let models = fetch_resolved_models(&base, &ctx.client).await?;
                 let req_model = args.get("model").and_then(|v| v.as_str()).unwrap_or("");
                 let chosen = if !req_model.is_empty() {
@@ -635,12 +638,9 @@ async fn write_json_line(stdout: &mut tokio::io::Stdout, val: &Value) {
 #[tokio::main]
 async fn main() {
     let cfg = AppConfig::load();
-    let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
     let ctx = McpContext {
         cfg,
-        engine: Arc::clone(&engine),
         client: reqwest::Client::new(),
-        owned_engine: Mutex::new(false),
     };
 
     let stdin = tokio::io::stdin();
@@ -730,9 +730,5 @@ async fn main() {
         };
 
         write_json_line(&mut stdout, &response).await;
-    }
-
-    if *ctx.owned_engine.lock().await {
-        stop_engine(&ctx.engine).await;
     }
 }
