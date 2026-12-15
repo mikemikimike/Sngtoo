@@ -456,6 +456,24 @@ export function SettingsModal({
                       </span>
                     </div>
                   </div>
+
+                  <div className="flex items-center justify-between gap-4 border-t border-white/6 pt-3.5">
+                    <div className="min-w-0">
+                      <div className="text-sm text-zinc-200">
+                        {t.saveIntermediateImages}
+                      </div>
+                      <div className="mt-0.5 text-xs text-zinc-500">
+                        {t.saveIntermediateImagesHint}
+                      </div>
+                    </div>
+                    <Switch
+                      checked={Boolean(draft.saveIntermediateImages)}
+                      onChange={(v) =>
+                        setDraft({ ...draft, saveIntermediateImages: v })
+                      }
+                      label={t.saveIntermediateImages}
+                    />
+                  </div>
                 </section>
               </div>
             )}

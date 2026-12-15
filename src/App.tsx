@@ -375,6 +375,8 @@ export default function App() {
   const [genQueue, setGenQueue] = useState<QueuedGeneration[]>([]);
   const [showQueueList, setShowQueueList] = useState(false);
   const submittingRef = useRef(false);
+  const saveIntermediateRef = useRef(false);
+  saveIntermediateRef.current = Boolean(config?.saveIntermediateImages);
 
   // Resizable control sidebar (persisted; wider default so controls breathe)
   const DEFAULT_SIDEBAR_WIDTH = 480;
@@ -927,8 +929,10 @@ export default function App() {
 
             // Optional post-generation Face / Hand Fix pass
             if (willRefine && det) {
+              const dropIntermediate = !saveIntermediateRef.current;
               try {
                 const refinedList: GalleryItem[] = [];
+                const removedPaths = new Set<string>();
                 for (const item of finalItems) {
                   const m = item.meta;
                   const refRes = await api.refineImage({
@@ -948,13 +952,21 @@ export default function App() {
                     handFix: det.handFix.enabled ? det.handFix : null,
                     upscaler: null,
                     upscaleTileSize: null,
+                    deleteSource: dropIntermediate,
+                    skipIfUnchanged: true,
                   });
                   if (refRes.facesFixed > 0 || refRes.handsFixed > 0) {
                     refinedList.push(refRes.item);
+                    if (dropIntermediate && refRes.item.filePath !== item.filePath) {
+                      removedPaths.add(item.filePath);
+                    }
                   }
                 }
                 if (refinedList.length > 0) {
-                  setGallery((prev) => [...refinedList, ...prev]);
+                  setGallery((prev) => [
+                    ...refinedList,
+                    ...prev.filter((g) => !removedPaths.has(g.filePath)),
+                  ]);
                   setActiveItem(refinedList[0]);
                 }
               } catch (e) {

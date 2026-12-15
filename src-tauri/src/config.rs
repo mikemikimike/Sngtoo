@@ -75,6 +75,9 @@ pub struct AppConfig {
     pub output_dir: String,
     #[serde(default = "default_filename_template")]
     pub filename_template: String,
+    /// Keep pre-detailer intermediate images when Face/Hand Fix runs automatically.
+    #[serde(default)]
+    pub save_intermediate_images: bool,
     #[serde(default = "default_language")]
     pub language: String,
     /// UI font-size multiplier (1.0 = default).
@@ -269,6 +272,7 @@ impl AppConfig {
             embd_dir,
             output_dir,
             filename_template: default_filename_template(),
+            save_intermediate_images: false,
             language: default_language(),
             ui_scale: default_ui_scale(),
             port: 17860,

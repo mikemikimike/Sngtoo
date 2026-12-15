@@ -70,6 +70,12 @@ pub struct RefineRequest {
     pub hand_fix: Option<DetailerOptions>,
     pub upscaler: Option<String>,
     pub upscale_tile_size: Option<u32>,
+    /// When true, remove the intermediate source image once refined output is saved.
+    #[serde(default)]
+    pub delete_source: bool,
+    /// When true and nothing was modified (0 detections & no upscaler), skip writing a duplicate file.
+    #[serde(default)]
+    pub skip_if_unchanged: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -605,6 +611,38 @@ pub async fn refine_image(
     };
 
     let existing_meta = crate::png_meta::read_meta_for_image(&src_path);
+
+    if req.skip_if_unchanged && faces_fixed == 0 && hands_fixed == 0 && upscaled_with.is_none() {
+        let out_root = PathBuf::from(&cfg.output_dir);
+        let rel = src_path
+            .strip_prefix(&out_root)
+            .unwrap_or(&src_path)
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let file_name = src_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let created_at = existing_meta
+            .as_ref()
+            .map(|m| m.created_at.clone())
+            .unwrap_or_else(|| Local::now().to_rfc3339());
+        return Ok(RefineResponse {
+            item: GalleryItem {
+                id: rel,
+                file_path: src_path.to_string_lossy().to_string(),
+                file_name,
+                created_at,
+                meta: existing_meta,
+            },
+            faces_fixed: 0,
+            hands_fixed: 0,
+            upscaled: false,
+        });
+    }
+
     let refine_ms = started.elapsed().as_millis() as u64;
     let total_elapsed = existing_meta
         .as_ref()
@@ -673,6 +711,21 @@ pub async fn refine_image(
         vae_tiling: existing_meta.as_ref().map(|m| m.vae_tiling).unwrap_or(false),
         circular_mode: existing_meta.as_ref().and_then(|m| m.circular_mode.clone()),
     };
+
+    if req.delete_source {
+        if let (Ok(canon_out), Ok(canon_src)) = (
+            std::fs::canonicalize(&cfg.output_dir),
+            std::fs::canonicalize(&src_path),
+        ) {
+            if canon_src.starts_with(&canon_out) {
+                let _ = std::fs::remove_file(&canon_src);
+                let legacy_json = canon_src.with_extension("json");
+                if legacy_json.exists() {
+                    let _ = std::fs::remove_file(&legacy_json);
+                }
+            }
+        }
+    }
 
     let item = save_png_and_meta(
         &cfg.output_dir,

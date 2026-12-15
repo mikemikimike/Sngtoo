@@ -252,6 +252,8 @@ export interface TranslationDict {
   outputDirLabel: string;
   filenameTemplateLabel: string;
   filenamePreview: string;
+  saveIntermediateImages: string;
+  saveIntermediateImagesHint: string;
   enginePort: string;
   mcpPort: string;
   enableMcp: string;
@@ -531,6 +533,8 @@ const en: TranslationDict = {
   outputDirLabel: "Output Folder",
   filenameTemplateLabel: "Save Path & Filename Template",
   filenamePreview: "Preview",
+  saveIntermediateImages: "Keep intermediate images",
+  saveIntermediateImagesHint: "Also save the pre-detailer image before Face/Hand Fix runs",
   enginePort: "Engine Port",
   mcpPort: "MCP HTTP Port",
   enableMcp: "Enable MCP",
@@ -807,6 +811,8 @@ const zhTW: TranslationDict = {
   outputDirLabel: "輸出資料夾",
   filenameTemplateLabel: "存檔路徑與檔名格式",
   filenamePreview: "預覽",
+  saveIntermediateImages: "保留中間圖",
+  saveIntermediateImagesHint: "啟用臉部／手部修復時，額外保留修復前的原圖",
   enginePort: "引擎連接埠",
   mcpPort: "MCP 連接埠",
   enableMcp: "啟用 MCP",
@@ -1083,6 +1089,8 @@ const ja: TranslationDict = {
   outputDirLabel: "出力フォルダ",
   filenameTemplateLabel: "保存パス・ファイル名テンプレート",
   filenamePreview: "プレビュー",
+  saveIntermediateImages: "中間画像を保存",
+  saveIntermediateImagesHint: "顔・手修復の実行前画像も合わせて保存する",
   enginePort: "エンジンポート",
   mcpPort: "MCP ポート",
   enableMcp: "MCP を有効化",

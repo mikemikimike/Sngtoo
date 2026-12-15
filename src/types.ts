@@ -30,6 +30,8 @@ export interface AppConfig {
   embdDir?: string;
   outputDir: string;
   filenameTemplate: string;
+  /** Keep pre-detailer intermediate images when Face/Hand Fix runs automatically. */
+  saveIntermediateImages?: boolean;
   language: "en" | "zh-TW" | "ja" | string;
   /** UI font-size multiplier (1 = default). */
   uiScale?: number;
@@ -237,6 +239,8 @@ export interface RefineRequest {
   handFix: DetailerOptions | null;
   upscaler: string | null;
   upscaleTileSize: number | null;
+  deleteSource?: boolean;
+  skipIfUnchanged?: boolean;
 }
 
 export interface RefineResponse {
