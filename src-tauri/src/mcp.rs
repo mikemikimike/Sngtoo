@@ -1006,38 +1006,119 @@ async fn handle_http(
     }
 }
 
-pub async fn run_mcp_http_server(ctx: McpServerContext) {
-    let (enabled, port) = {
-        let cfg = ctx.config.lock().await;
-        (cfg.mcp_enabled, cfg.mcp_port)
-    };
-    if !enabled {
-        return;
+struct McpRunning {
+    port: u16,
+    shutdown: tokio::sync::watch::Sender<bool>,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+/// Owns the embedded MCP HTTP server so it can be started / stopped at
+/// runtime whenever `mcp_enabled` or `mcp_port` changes.
+#[derive(Default)]
+pub struct McpController {
+    ctx: Option<McpServerContext>,
+    running: Option<McpRunning>,
+    last_error: Option<String>,
+}
+
+pub type SharedMcpController = Arc<Mutex<McpController>>;
+
+impl McpController {
+    pub fn set_context(&mut self, ctx: McpServerContext) {
+        self.ctx = Some(ctx);
     }
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let listener = match TcpListener::bind(addr).await {
-        Ok(l) => {
-            let mut eng = ctx.engine.lock().await;
-            eng.push_log(format!("[sngtoo] MCP HTTP server listening on http://127.0.0.1:{port}/mcp"));
-            l
-        }
-        Err(e) => {
-            let mut eng = ctx.engine.lock().await;
-            eng.push_log(format!("[sngtoo] Failed to bind MCP HTTP server on {addr}: {e}"));
-            return;
-        }
-    };
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
 
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.clone()
+    }
+
+    /// Starts, stops or rebinds the server to match the current config.
+    pub async fn sync_with_config(&mut self) -> Result<(), String> {
+        let Some(ctx) = self.ctx.clone() else {
+            return Err("MCP server is not initialized yet".into());
+        };
+        let (enabled, port) = {
+            let cfg = ctx.config.lock().await;
+            (cfg.mcp_enabled, cfg.mcp_port)
+        };
+
+        if !enabled {
+            self.stop(&ctx).await;
+            self.last_error = None;
+            return Ok(());
+        }
+        if self.running.as_ref().is_some_and(|r| r.port == port) {
+            return Ok(());
+        }
+        self.stop(&ctx).await;
+
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let listener = match TcpListener::bind(addr).await {
+            Ok(l) => l,
+            Err(e) => {
+                let msg = format!("Failed to bind MCP HTTP server on {addr}: {e}");
+                ctx.engine.lock().await.push_log(format!("[sngtoo] {msg}"));
+                self.last_error = Some(msg.clone());
+                return Err(msg);
+            }
+        };
+        ctx.engine.lock().await.push_log(format!(
+            "[sngtoo] MCP HTTP server listening on http://127.0.0.1:{port}/mcp"
+        ));
+
+        let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+        let task = tauri::async_runtime::spawn(accept_loop(listener, ctx, shutdown_rx));
+        self.running = Some(McpRunning {
+            port,
+            shutdown,
+            task,
+        });
+        self.last_error = None;
+        Ok(())
+    }
+
+    async fn stop(&mut self, ctx: &McpServerContext) {
+        if let Some(r) = self.running.take() {
+            let _ = r.shutdown.send(true);
+            let _ = r.task.await;
+            ctx.engine
+                .lock()
+                .await
+                .push_log(format!("[sngtoo] MCP HTTP server on port {} stopped", r.port));
+        }
+    }
+}
+
+async fn accept_loop(
+    listener: TcpListener,
+    ctx: McpServerContext,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            continue;
+        let stream = tokio::select! {
+            res = listener.accept() => match res {
+                Ok((stream, _)) => stream,
+                Err(_) => continue,
+            },
+            _ = shutdown_rx.wait_for(|stop| *stop) => break,
         };
         let io = TokioIo::new(stream);
         let ctx_clone = ctx.clone();
+        let mut rx = shutdown_rx.clone();
         tokio::spawn(async move {
             let svc = service_fn(move |req| handle_http(req, ctx_clone.clone()));
-            let _ = http1::Builder::new().serve_connection(io, svc).await;
+            let conn = http1::Builder::new().serve_connection(io, svc);
+            // Dropping the connection future on shutdown closes the socket and
+            // cancels any in-flight tool call.
+            tokio::select! {
+                _ = conn => {}
+                _ = rx.wait_for(|stop| *stop) => {}
+            }
         });
     }
+    drop(listener);
 }

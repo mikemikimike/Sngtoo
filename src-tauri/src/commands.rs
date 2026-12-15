@@ -24,6 +24,7 @@ pub struct AppState {
     pub client: reqwest::Client,
     pub pending_meta: Arc<Mutex<HashMap<String, GenerationMeta>>>,
     pub saved_jobs: Arc<Mutex<HashMap<String, Vec<GalleryItem>>>>,
+    pub mcp: crate::mcp::SharedMcpController,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,6 +85,8 @@ pub struct RefineResponse {
 #[serde(rename_all = "camelCase")]
 pub struct McpInfo {
     pub enabled: bool,
+    pub running: bool,
+    pub error: Option<String>,
     pub url: String,
     pub snippet: String,
     pub tools: Vec<String>,
@@ -113,6 +116,9 @@ pub async fn save_config(
         let mut guard = state.config.lock().await;
         *guard = config.clone();
     }
+    // Apply MCP enable/port changes immediately. Bind errors are surfaced via
+    // get_mcp_info rather than failing the whole save.
+    let _ = state.mcp.lock().await.sync_with_config().await;
     if restart {
         start_engine(&state.engine, &config, &state.client).await
     } else {
@@ -171,14 +177,38 @@ pub async fn get_logs(state: State<'_, AppState>) -> Result<Vec<String>, String>
 
 #[tauri::command]
 pub async fn get_mcp_info(state: State<'_, AppState>) -> Result<McpInfo, String> {
+    Ok(build_mcp_info(&state).await)
+}
+
+#[tauri::command]
+pub async fn set_mcp_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<McpInfo, String> {
+    {
+        let mut cfg = state.config.lock().await;
+        cfg.mcp_enabled = enabled;
+        cfg.save()?;
+    }
+    let _ = state.mcp.lock().await.sync_with_config().await;
+    Ok(build_mcp_info(&state).await)
+}
+
+async fn build_mcp_info(state: &State<'_, AppState>) -> McpInfo {
+    let (running, error) = {
+        let ctrl = state.mcp.lock().await;
+        (ctrl.is_running(), ctrl.last_error())
+    };
     let cfg = state.config.lock().await;
     let url = format!("http://127.0.0.1:{}/mcp", cfg.mcp_port);
     let snippet = format!(
         "{{\n  \"mcpServers\": {{\n    \"sngtoo\": {{\n      \"url\": \"{url}\"\n    }}\n  }}\n}}"
     );
 
-    Ok(McpInfo {
+    McpInfo {
         enabled: cfg.mcp_enabled,
+        running,
+        error,
         url,
         snippet,
         tools: vec![
@@ -188,7 +218,7 @@ pub async fn get_mcp_info(state: State<'_, AppState>) -> Result<McpInfo, String>
             "list_gallery".into(),
             "get_engine_status".into(),
         ],
-    })
+    }
 }
 
 #[tauri::command]

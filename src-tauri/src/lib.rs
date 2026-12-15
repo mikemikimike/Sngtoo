@@ -9,7 +9,7 @@ pub mod png_meta;
 use commands::AppState;
 use config::AppConfig;
 use engine::{start_engine, stop_engine, EngineState};
-use mcp::{run_mcp_http_server, McpServerContext};
+use mcp::{McpController, McpServerContext};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::{Manager, RunEvent};
@@ -21,6 +21,7 @@ pub fn run() {
     let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
     let config_arc = Arc::new(Mutex::new(cfg.clone()));
     let client = reqwest::Client::new();
+    let mcp = Arc::new(Mutex::new(McpController::default()));
 
     let state = AppState {
         config: Arc::clone(&config_arc),
@@ -28,6 +29,7 @@ pub fn run() {
         client: client.clone(),
         pending_meta: Arc::new(Mutex::new(HashMap::new())),
         saved_jobs: Arc::new(Mutex::new(HashMap::new())),
+        mcp: Arc::clone(&mcp),
     };
 
     let app = tauri::Builder::default()
@@ -47,8 +49,11 @@ pub fn run() {
                 engine: Arc::clone(&engine),
                 client: client.clone(),
             };
+            let mcp_ctrl = Arc::clone(&mcp);
             tauri::async_runtime::spawn(async move {
-                run_mcp_http_server(mcp_ctx).await;
+                let mut ctrl = mcp_ctrl.lock().await;
+                ctrl.set_context(mcp_ctx);
+                let _ = ctrl.sync_with_config().await;
             });
             Ok(())
         })
@@ -62,6 +67,7 @@ pub fn run() {
             commands::prepare_for_update,
             commands::get_logs,
             commands::get_mcp_info,
+            commands::set_mcp_enabled,
             commands::get_catalog,
             commands::refresh_catalog,
             commands::submit_generation,

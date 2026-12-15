@@ -242,6 +242,9 @@ export interface RefineResponse {
 
 export interface McpInfo {
   enabled: boolean;
+  /** Whether the HTTP listener is actually bound right now. */
+  running: boolean;
+  error?: string | null;
   url: string;
   snippet: string;
   tools: string[];

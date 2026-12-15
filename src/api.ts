@@ -24,6 +24,8 @@ export const api = {
   prepareForUpdate: () => invoke<void>("prepare_for_update"),
   getLogs: () => invoke<string[]>("get_logs"),
   getMcpInfo: () => invoke<McpInfo>("get_mcp_info"),
+  setMcpEnabled: (enabled: boolean) =>
+    invoke<McpInfo>("set_mcp_enabled", { enabled }),
   getCatalog: () => invoke<CatalogResponse>("get_catalog"),
   refreshCatalog: () => invoke<CatalogResponse>("refresh_catalog"),
   submitGeneration: (req: GenerateRequest) =>

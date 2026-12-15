@@ -1667,9 +1667,15 @@ export default function App() {
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium transition ${
               mcpRunning
                 ? "border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-sm shadow-violet-500/20"
+                : config?.mcpEnabled === false
+                ? "border-white/8 bg-white/[0.02] text-zinc-500 hover:border-white/20 hover:text-zinc-300"
                 : "border-white/10 bg-white/5 text-zinc-200 hover:border-indigo-400/40 hover:bg-indigo-500/10"
             }`}
-            title={t.mcpModalTitle}
+            title={
+              config?.mcpEnabled === false
+                ? `${t.mcpModalTitle} (${t.disabled})`
+                : t.mcpModalTitle
+            }
           >
             {mcpRunning ? (
               <>
@@ -1679,7 +1685,21 @@ export default function App() {
               </>
             ) : (
               <>
-                <Plug className="h-3 w-3 text-indigo-400" /> MCP
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    config?.mcpEnabled === false
+                      ? "bg-zinc-600"
+                      : "bg-emerald-400"
+                  }`}
+                />
+                <Plug
+                  className={`h-3 w-3 ${
+                    config?.mcpEnabled === false
+                      ? "text-zinc-500"
+                      : "text-indigo-400"
+                  }`}
+                />{" "}
+                MCP
               </>
             )}
           </button>
@@ -3882,7 +3902,15 @@ export default function App() {
       )}
 
       {showLogs && <LogsDrawer t={t} onClose={() => setShowLogs(false)} />}
-      {showMcp && <McpModal t={t} onClose={() => setShowMcp(false)} />}
+      {showMcp && (
+        <McpModal
+          t={t}
+          onClose={() => setShowMcp(false)}
+          onEnabledChange={(enabled) =>
+            setConfig((prev) => (prev ? { ...prev, mcpEnabled: enabled } : prev))
+          }
+        />
+      )}
     </div>
   );
 }
