@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="24" y1="24" x2="488" y2="488">
+      <stop offset="0%" stop-color="#191624"/>
+      <stop offset="100%" stop-color="#0d0c14"/>
+    </linearGradient>
+    <linearGradient id="accent" gradientUnits="userSpaceOnUse" x1="148" y1="182" x2="364" y2="306">
+      <stop offset="0%" stop-color="#f472b6"/>
+      <stop offset="50%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)"/>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- 竹 -->
+    <path d="M 136 138 L 158 106 L 222 106" stroke="#f5f3f7" stroke-width="26"/>
+    <path d="M 278 138 L 300 106 L 372 106" stroke="#f5f3f7" stroke-width="26"/>
+    <!-- 目 (pink-to-purple gradient frame) -->
+    <rect x="152" y="182" width="208" height="122" rx="28" stroke="url(#accent)" stroke-width="26"/>
+    <line x1="202" y1="243" x2="310" y2="243" stroke="url(#accent)" stroke-width="22"/>
+    <!-- 廾 (parallel vertical straight legs) -->
+    <line x1="118" y1="358" x2="394" y2="358" stroke="#f5f3f7" stroke-width="26"/>
+    <line x1="196" y1="358" x2="196" y2="416" stroke="#f5f3f7" stroke-width="26"/>
+    <line x1="316" y1="358" x2="316" y2="416" stroke="#f5f3f7" stroke-width="26"/>
+  </g>
+</svg>

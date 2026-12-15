@@ -961,9 +961,11 @@ export default function App() {
       <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/8 bg-[#12141a] px-3">
         <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-2 pr-1">
-            <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-500/20 ring-1 ring-indigo-400/40">
-              <Sparkles className="h-3.5 w-3.5 text-indigo-300" />
-            </div>
+            <img
+              src="/sngtoo-icon.svg"
+              alt="Sngtoo"
+              className="h-6 w-6 rounded-md shadow-xs"
+            />
             <span className="text-sm font-semibold tracking-tight text-white">
               Sngtoo
             </span>
