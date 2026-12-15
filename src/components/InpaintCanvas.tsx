@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Eraser, Paintbrush, RotateCcw, Upload } from "lucide-react";
+import type { TranslationDict } from "../i18n";
 
 interface Props {
+  t: TranslationDict;
   imageSrc: string | null;
   onUploadImage: (dataUrl: string, width: number, height: number) => void;
   onMaskChange: (maskDataUrl: string | null) => void;
 }
 
 export function InpaintCanvas({
+  t,
   imageSrc,
   onUploadImage,
   onMaskChange,
@@ -145,11 +148,10 @@ export function InpaintCanvas({
         >
           <Upload className="h-7 w-7 text-indigo-400" />
           <div className="text-sm font-medium text-zinc-200">
-            Load an image to Inpaint
+            {t.loadInpaintTitle}
           </div>
           <div className="text-xs text-zinc-500">
-            Click to choose a file, or click "Inpaint" on any image in your
-            gallery filmstrip below.
+            {t.loadInpaintDesc}
           </div>
         </button>
       </div>
@@ -169,7 +171,7 @@ export function InpaintCanvas({
                 : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
             }`}
           >
-            <Paintbrush className="h-3.5 w-3.5" /> Paint Mask
+            <Paintbrush className="h-3.5 w-3.5" /> {t.paintMask}
           </button>
           <button
             onClick={() => setTool("eraser")}
@@ -179,10 +181,10 @@ export function InpaintCanvas({
                 : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
             }`}
           >
-            <Eraser className="h-3.5 w-3.5" /> Erase
+            <Eraser className="h-3.5 w-3.5" /> {t.erase}
           </button>
           <div className="mx-1 h-4 w-px bg-white/10" />
-          <span className="text-[11px] text-zinc-400">Brush</span>
+          <span className="text-[11px] text-zinc-400">{t.brush}</span>
           <input
             type="range"
             min={8}
@@ -207,7 +209,7 @@ export function InpaintCanvas({
             disabled={!hasStrokes}
             className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-40"
           >
-            <RotateCcw className="h-3.5 w-3.5" /> Clear Mask
+            <RotateCcw className="h-3.5 w-3.5" /> {t.clearMask}
           </button>
           <input
             ref={fileInputRef}
@@ -223,7 +225,7 @@ export function InpaintCanvas({
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/5"
           >
-            <Upload className="h-3.5 w-3.5" /> Replace
+            <Upload className="h-3.5 w-3.5" /> {t.replace}
           </button>
         </div>
       </div>

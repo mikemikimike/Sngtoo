@@ -1,0 +1,646 @@
+export type LanguageCode = "en" | "zh-TW" | "ja";
+
+export const LANGUAGES: { code: LanguageCode; label: string; short: string }[] = [
+  { code: "en", label: "English", short: "EN" },
+  { code: "zh-TW", label: "正體中文 (臺灣)", short: "正體" },
+  { code: "ja", label: "日本語", short: "日本語" },
+];
+
+export interface TranslationDict {
+  // Modes
+  modeCreate: string;
+  modeInpaint: string;
+  modeRefine: string;
+  modeGallery: string;
+
+  // Create tabs
+  tabPrompt: string;
+  tabParams: string;
+  tabEnhance: string;
+
+  // Top bar
+  scanningModels: string;
+  presets: string;
+  saveCurrentAs: string;
+  components: string;
+  llmTextEncoder: string;
+  vae: string;
+  optional: string;
+  builtInAuto: string;
+  none: string;
+  rescanModels: string;
+  aiActive: string;
+  engineReady: string;
+  engineBooting: string;
+  engineOffline: string;
+  openOutputs: string;
+  engineLogs: string;
+  settings: string;
+
+  // Prompt tab
+  promptLabel: string;
+  inpaintPromptLabel: string;
+  promptPlaceholderAnima: string;
+  promptPlaceholderSdxl: string;
+  promptPlaceholderInpaint: string;
+  negativePlaceholder: string;
+  inpaintStrength: string;
+  inpaintStrengthHint: string;
+  loras: string;
+  clear: string;
+  searchLoras: string;
+  match: string;
+  all: string;
+  img2img: string;
+  active: string;
+  chooseInitImage: string;
+  strength: string;
+
+  // Params tab
+  aspectAndSize: string;
+  swap: string;
+  steps: string;
+  cfg: string;
+  sampler: string;
+  scheduler: string;
+  seedLabel: string;
+  randomSeed: string;
+  batch: string;
+  livePreview: string;
+  previewProj: string;
+  previewOff: string;
+  previewVae: string;
+  clipSkip: string;
+
+  // Enhance tab
+  hiresFix: string;
+  upscaler: string;
+  scale: string;
+  denoise: string;
+  secondPassSteps: string;
+  outputApprox: string;
+  faceFix: string;
+  handFix: string;
+  optionalFacePrompt: string;
+  optionalHandPrompt: string;
+
+  // Refine mode
+  refineTitle: string;
+  refineDesc: string;
+  fixFacesYolo: string;
+  fixHandsYolo: string;
+  standaloneUpscale: string;
+  keepResolution: string;
+  detailDenoise: string;
+  runRefinePass: string;
+  refining: string;
+
+  // Buttons & Status
+  generate: string;
+  inpaintMasked: string;
+  cancel: string;
+  readyTitle: string;
+  readySubtitle: string;
+  working: string;
+  aiControlling: string;
+  copyAiPrompt: string;
+
+  // Image hover actions
+  reuseSeed: string;
+  reuseAll: string;
+  showInExplorer: string;
+  delete: string;
+
+  // Gallery
+  galleryTitle: string;
+  filterGallery: string;
+  openFolder: string;
+  noMetadata: string;
+
+  // Inpaint Canvas
+  loadInpaintTitle: string;
+  loadInpaintDesc: string;
+  paintMask: string;
+  erase: string;
+  brush: string;
+  clearMask: string;
+  replace: string;
+
+  // Settings Modal
+  settingsTitle: string;
+  languageLabel: string;
+  modelDirsLabel: string;
+  add: string;
+  upscalerDirLabel: string;
+  engineDirLabel: string;
+  outputDirLabel: string;
+  filenameTemplateLabel: string;
+  filenamePreview: string;
+  enginePort: string;
+  mcpPort: string;
+  enableMcp: string;
+  extraCliFlags: string;
+  memoryAndSpeed: string;
+  flashAttn: string;
+  offloadCpu: string;
+  vaeCpu: string;
+  clipCpu: string;
+  saveOnly: string;
+  saveAndRestart: string;
+  restarting: string;
+
+  // MCP Modal
+  mcpModalTitle: string;
+  mcpModalDesc: string;
+  listening: string;
+  disabled: string;
+  mcpConfigSnippet: string;
+  copyJson: string;
+  copied: string;
+  exposedTools: string;
+
+  // Logs Drawer
+  logsTitle: string;
+  lines: string;
+  copy: string;
+  noLogs: string;
+}
+
+const en: TranslationDict = {
+  modeCreate: "Create",
+  modeInpaint: "Inpaint",
+  modeRefine: "Refine",
+  modeGallery: "Gallery",
+
+  tabPrompt: "Prompt",
+  tabParams: "Params",
+  tabEnhance: "Enhance",
+
+  scanningModels: "Scanning models...",
+  presets: "Presets",
+  saveCurrentAs: "Save current as...",
+  components: "Components",
+  llmTextEncoder: "LLM / Text Encoder",
+  vae: "VAE",
+  optional: "(optional)",
+  builtInAuto: "(built-in / auto)",
+  none: "(none)",
+  rescanModels: "Rescan models",
+  aiActive: "AI Active",
+  engineReady: "CUDA",
+  engineBooting: "Booting",
+  engineOffline: "Offline",
+  openOutputs: "Open outputs folder",
+  engineLogs: "Engine logs",
+  settings: "Settings",
+
+  promptLabel: "Prompt",
+  inpaintPromptLabel: "Inpaint Prompt",
+  promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
+  promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
+  promptPlaceholderInpaint: "Describe what should replace the painted area...",
+  negativePlaceholder: "Negative prompt...",
+  inpaintStrength: "Inpaint Strength",
+  inpaintStrengthHint: "Higher values replace masked content more freely; 0.55–0.75 preserves lighting & structure.",
+  loras: "LoRAs",
+  clear: "Clear",
+  searchLoras: "Search LoRAs...",
+  match: "Match",
+  all: "All",
+  img2img: "Img2Img",
+  active: "Active",
+  chooseInitImage: "Choose init image",
+  strength: "Strength",
+
+  aspectAndSize: "Aspect Ratio & Size",
+  swap: "Swap",
+  steps: "Steps",
+  cfg: "CFG",
+  sampler: "Sampler",
+  scheduler: "Scheduler",
+  seedLabel: "Seed (-1 = random)",
+  randomSeed: "Random seed",
+  batch: "Batch",
+  livePreview: "Live Preview",
+  previewProj: "Fast (proj)",
+  previewOff: "Off",
+  previewVae: "VAE (slow)",
+  clipSkip: "CLIP Skip",
+
+  hiresFix: "Hires Fix",
+  upscaler: "Upscaler",
+  scale: "Scale",
+  denoise: "Denoise",
+  secondPassSteps: "2nd Pass Steps",
+  outputApprox: "Output",
+  faceFix: "Face Fix",
+  handFix: "Hand Fix",
+  optionalFacePrompt: "Optional face prompt (blank = auto)",
+  optionalHandPrompt: "Optional hand prompt (blank = auto)",
+
+  refineTitle: "Post-Process Active Image",
+  refineDesc: "Run face/hand detailing or crisp ESRGAN upscaling on the selected image without changing its composition.",
+  fixFacesYolo: "Fix Faces (YOLOv8)",
+  fixHandsYolo: "Fix Hands (YOLOv8)",
+  standaloneUpscale: "Standalone Upscale (ESRGAN / AnimeSharp)",
+  keepResolution: "None (keep resolution)",
+  detailDenoise: "Detail Denoise",
+  runRefinePass: "Run Refine Pass",
+  refining: "Refining...",
+
+  generate: "Generate",
+  inpaintMasked: "Inpaint Masked Area",
+  cancel: "Cancel",
+  readyTitle: "Ready to generate",
+  readySubtitle: "Pick an Anima or IllustriousXL model above, type your prompt, and hit Ctrl+Enter.",
+  working: "Working",
+  aiControlling: "AI Agent Controlling",
+  copyAiPrompt: "Copy AI Prompt",
+
+  reuseSeed: "Seed",
+  reuseAll: "Reuse",
+  showInExplorer: "Show in Explorer",
+  delete: "Delete",
+
+  galleryTitle: "Gallery",
+  filterGallery: "Filter by prompt or model...",
+  openFolder: "Open Folder",
+  noMetadata: "No metadata",
+
+  loadInpaintTitle: "Load an image to Inpaint",
+  loadInpaintDesc: "Click to choose a file, or click \"Inpaint\" on any image in your gallery.",
+  paintMask: "Paint Mask",
+  erase: "Erase",
+  brush: "Brush",
+  clearMask: "Clear Mask",
+  replace: "Replace",
+
+  settingsTitle: "Settings & Paths",
+  languageLabel: "Language / 語言 / 言語",
+  modelDirsLabel: "Model Directories (read-only ComfyUI layout supported)",
+  add: "Add",
+  upscalerDirLabel: "Upscaler Models Folder (4x-AnimeSharp.pth, RealESRGAN_x2.pth, ...)",
+  engineDirLabel: "Engine Folder (sd-server.exe)",
+  outputDirLabel: "Output Folder",
+  filenameTemplateLabel: "Save Path & Filename Template",
+  filenamePreview: "Preview",
+  enginePort: "Engine Port",
+  mcpPort: "MCP HTTP Port",
+  enableMcp: "Enable MCP",
+  extraCliFlags: "Extra CLI Flags",
+  memoryAndSpeed: "Memory & Speed",
+  flashAttn: "Flash Attention (--diffusion-fa)",
+  offloadCpu: "Offload to CPU (--offload-to-cpu)",
+  vaeCpu: "VAE on CPU (--vae-on-cpu)",
+  clipCpu: "Text Encoder on CPU (--clip-on-cpu)",
+  saveOnly: "Save",
+  saveAndRestart: "Save & Restart Engine",
+  restarting: "Restarting...",
+
+  mcpModalTitle: "Embedded Local MCP Server",
+  mcpModalDesc: "Sngtoo hosts a built-in Streamable HTTP MCP server directly inside the app. It is only available while Sngtoo is open, and shuts down automatically when you close the window.",
+  listening: "Listening",
+  disabled: "Disabled",
+  mcpConfigSnippet: "MCP Config Snippet",
+  copyJson: "Copy JSON",
+  copied: "Copied",
+  exposedTools: "Exposed Tools",
+
+  logsTitle: "sd-server.exe Logs",
+  lines: "lines",
+  copy: "Copy",
+  noLogs: "No log output yet.",
+};
+
+const zhTW: TranslationDict = {
+  modeCreate: "算圖",
+  modeInpaint: "重繪",
+  modeRefine: "精修",
+  modeGallery: "圖庫",
+
+  tabPrompt: "提示詞",
+  tabParams: "參數",
+  tabEnhance: "增強",
+
+  scanningModels: "正在掃描模型...",
+  presets: "預設集",
+  saveCurrentAs: "儲存目前設定為...",
+  components: "元件配置",
+  llmTextEncoder: "LLM / 文字編碼器",
+  vae: "VAE",
+  optional: "（選填）",
+  builtInAuto: "（內建 / 自動）",
+  none: "（無）",
+  rescanModels: "重新掃描模型",
+  aiActive: "AI 控制中",
+  engineReady: "CUDA",
+  engineBooting: "啟動中",
+  engineOffline: "離線",
+  openOutputs: "開啟輸出資料夾",
+  engineLogs: "引擎日誌",
+  settings: "設定",
+
+  promptLabel: "正向提示詞",
+  inpaintPromptLabel: "局部重繪提示詞",
+  promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
+  promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
+  promptPlaceholderInpaint: "描述要替換塗抹區域的內容...",
+  negativePlaceholder: "負面提示詞...",
+  inpaintStrength: "重繪強度",
+  inpaintStrengthHint: "數值越高改動越大；0.55–0.75 可較自然地保留周圍光影與結構。",
+  loras: "LoRA",
+  clear: "清除",
+  searchLoras: "搜尋 LoRA...",
+  match: "符合模型",
+  all: "全部",
+  img2img: "以圖生圖",
+  active: "啟用中",
+  chooseInitImage: "選擇參考底圖",
+  strength: "重繪強度",
+
+  aspectAndSize: "比例與解析度",
+  swap: "對調",
+  steps: "步數",
+  cfg: "CFG",
+  sampler: "採樣器",
+  scheduler: "排程器",
+  seedLabel: "種子碼（-1 為隨機）",
+  randomSeed: "隨機生成",
+  batch: "張數",
+  livePreview: "即時預覽",
+  previewProj: "快速（proj）",
+  previewOff: "關閉",
+  previewVae: "VAE（較慢）",
+  clipSkip: "CLIP 跳層",
+
+  hiresFix: "高解析修復",
+  upscaler: "放大模型",
+  scale: "倍率",
+  denoise: "降噪強度",
+  secondPassSteps: "二階段步數",
+  outputApprox: "輸出約",
+  faceFix: "臉部修復",
+  handFix: "手部修復",
+  optionalFacePrompt: "臉部專用提示詞（留空則自動）",
+  optionalHandPrompt: "手部專用提示詞（留空則自動）",
+
+  refineTitle: "目前圖片後製精修",
+  refineDesc: "在不改變整體構圖的前提下，對目前選取的圖片執行臉部／手部細節修復或 ESRGAN 放大。",
+  fixFacesYolo: "臉部修復（YOLOv8）",
+  fixHandsYolo: "手部修復（YOLOv8）",
+  standaloneUpscale: "獨立放大（ESRGAN / AnimeSharp）",
+  keepResolution: "不放大（維持原尺寸）",
+  detailDenoise: "精修降噪強度",
+  runRefinePass: "開始精修",
+  refining: "精修處理中...",
+
+  generate: "開始算圖",
+  inpaintMasked: "重繪塗抹區域",
+  cancel: "取消",
+  readyTitle: "準備就緒",
+  readySubtitle: "在上方挑選 Anima 或 IllustriousXL 模型，輸入提示詞後按 Ctrl+Enter 即可算圖。",
+  working: "處理中",
+  aiControlling: "AI 代理控制中",
+  copyAiPrompt: "複製 AI 提示詞",
+
+  reuseSeed: "種子碼",
+  reuseAll: "套用參數",
+  showInExplorer: "在檔案總管中顯示",
+  delete: "刪除",
+
+  galleryTitle: "圖庫",
+  filterGallery: "以提示詞或模型篩選...",
+  openFolder: "開啟資料夾",
+  noMetadata: "無中繼資料",
+
+  loadInpaintTitle: "載入要局部重繪的圖片",
+  loadInpaintDesc: "點擊選擇圖片檔案，或直接從下方圖庫點選「重繪」。",
+  paintMask: "塗抹遮罩",
+  erase: "橡皮擦",
+  brush: "筆刷",
+  clearMask: "清除遮罩",
+  replace: "更換圖片",
+
+  settingsTitle: "設定與路徑",
+  languageLabel: "介面語言",
+  modelDirsLabel: "模型資料夾（唯讀相容 ComfyUI 目錄結構）",
+  add: "新增",
+  upscalerDirLabel: "放大模型資料夾（4x-AnimeSharp.pth、RealESRGAN_x2.pth 等）",
+  engineDirLabel: "引擎資料夾（sd-server.exe）",
+  outputDirLabel: "輸出資料夾",
+  filenameTemplateLabel: "存檔路徑與檔名格式",
+  filenamePreview: "預覽",
+  enginePort: "引擎連接埠",
+  mcpPort: "MCP 連接埠",
+  enableMcp: "啟用 MCP",
+  extraCliFlags: "額外啟動參數",
+  memoryAndSpeed: "記憶體與加速",
+  flashAttn: "Flash Attention（--diffusion-fa）",
+  offloadCpu: "權重卸載至 CPU（--offload-to-cpu）",
+  vaeCpu: "VAE 放於 CPU（--vae-on-cpu）",
+  clipCpu: "文字編碼器放於 CPU（--clip-on-cpu）",
+  saveOnly: "儲存",
+  saveAndRestart: "儲存並重啟引擎",
+  restarting: "重啟中...",
+
+  mcpModalTitle: "內建本機 MCP 伺服器",
+  mcpModalDesc: "Sngtoo 內建 Streamable HTTP MCP 伺服器，僅在開啟 Sngtoo 桌面程式時啟用，關閉視窗即自動停止。",
+  listening: "監聽中",
+  disabled: "已停用",
+  mcpConfigSnippet: "MCP 設定檔範例",
+  copyJson: "複製 JSON",
+  copied: "已複製",
+  exposedTools: "提供的工具",
+
+  logsTitle: "sd-server.exe 日誌",
+  lines: "行",
+  copy: "複製",
+  noLogs: "目前尚無日誌輸出。",
+};
+
+const ja: TranslationDict = {
+  modeCreate: "生成",
+  modeInpaint: "部分修正",
+  modeRefine: "仕上げ",
+  modeGallery: "ギャラリー",
+
+  tabPrompt: "プロンプト",
+  tabParams: "パラメータ",
+  tabEnhance: "拡張",
+
+  scanningModels: "モデルをスキャン中...",
+  presets: "プリセット",
+  saveCurrentAs: "現在の設定を保存...",
+  components: "コンポーネント",
+  llmTextEncoder: "LLM / テキストエンコーダー",
+  vae: "VAE",
+  optional: "（任意）",
+  builtInAuto: "（内蔵 / 自動）",
+  none: "（なし）",
+  rescanModels: "モデルを再スキャン",
+  aiActive: "AI 実行中",
+  engineReady: "CUDA",
+  engineBooting: "起動中",
+  engineOffline: "オフライン",
+  openOutputs: "出力フォルダを開く",
+  engineLogs: "エンジンログ",
+  settings: "設定",
+
+  promptLabel: "プロンプト",
+  inpaintPromptLabel: "インペイントプロンプト",
+  promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
+  promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
+  promptPlaceholderInpaint: "マスク領域に描く内容を入力...",
+  negativePlaceholder: "ネガティブプロンプト...",
+  inpaintStrength: "修正強度",
+  inpaintStrengthHint: "高いほど自由に描き換えます。0.55–0.75 で周囲の光を保ちやすくなります。",
+  loras: "LoRA",
+  clear: "クリア",
+  searchLoras: "LoRA を検索...",
+  match: "一致のみ",
+  all: "すべて",
+  img2img: "Img2Img",
+  active: "有効",
+  chooseInitImage: "元画像を選択",
+  strength: "強度",
+
+  aspectAndSize: "比率・解像度",
+  swap: "入替",
+  steps: "ステップ",
+  cfg: "CFG",
+  sampler: "サンプラー",
+  scheduler: "スケジューラー",
+  seedLabel: "シード（-1 = ランダム）",
+  randomSeed: "ランダム",
+  batch: "枚数",
+  livePreview: "プレビュー",
+  previewProj: "高速 (proj)",
+  previewOff: "オフ",
+  previewVae: "VAE (低速)",
+  clipSkip: "CLIP Skip",
+
+  hiresFix: "高解像度修復 (Hires)",
+  upscaler: "アップスケーラー",
+  scale: "倍率",
+  denoise: "ノイズ除去",
+  secondPassSteps: "2パス目ステップ",
+  outputApprox: "出力約",
+  faceFix: "顔修復",
+  handFix: "手修復",
+  optionalFacePrompt: "顔用プロンプト（空欄で自動）",
+  optionalHandPrompt: "手用プロンプト（空欄で自動）",
+
+  refineTitle: "表示中画像の仕上げ",
+  refineDesc: "構図を保ったまま、顔・手の自動修復や ESRGAN アップスケーリングを実行します。",
+  fixFacesYolo: "顔修復 (YOLOv8)",
+  fixHandsYolo: "手修復 (YOLOv8)",
+  standaloneUpscale: "単体アップスケール (ESRGAN / AnimeSharp)",
+  keepResolution: "なし（元の解像度を維持）",
+  detailDenoise: "修復ノイズ除去強度",
+  runRefinePass: "仕上げを実行",
+  refining: "処理中...",
+
+  generate: "生成する",
+  inpaintMasked: "マスク領域を再生成",
+  cancel: "キャンセル",
+  readyTitle: "生成の準備ができました",
+  readySubtitle: "上のモデル一覧から Anima または IllustriousXL を選び、Ctrl+Enter で生成できます。",
+  working: "処理中",
+  aiControlling: "AI エージェント制御中",
+  copyAiPrompt: "AI プロンプトをコピー",
+
+  reuseSeed: "シード",
+  reuseAll: "設定を再利用",
+  showInExplorer: "エクスプローラーで表示",
+  delete: "削除",
+
+  galleryTitle: "ギャラリー",
+  filterGallery: "プロンプトやモデル名で絞り込み...",
+  openFolder: "フォルダを開く",
+  noMetadata: "メタデータなし",
+
+  loadInpaintTitle: "修正する画像を読み込み",
+  loadInpaintDesc: "ファイルを選択するか、下のギャラリーから「部分修正」をクリックしてください。",
+  paintMask: "マスク描画",
+  erase: "消しゴム",
+  brush: "ブラシ",
+  clearMask: "マスク消去",
+  replace: "画像を変更",
+
+  settingsTitle: "設定・パス",
+  languageLabel: "表示言語",
+  modelDirsLabel: "モデルフォルダ（ComfyUI 構成を読み取り専用で参照）",
+  add: "追加",
+  upscalerDirLabel: "アップスケーラーフォルダ（4x-AnimeSharp.pth など）",
+  engineDirLabel: "エンジンフォルダ（sd-server.exe）",
+  outputDirLabel: "出力フォルダ",
+  filenameTemplateLabel: "保存パス・ファイル名テンプレート",
+  filenamePreview: "プレビュー",
+  enginePort: "エンジンポート",
+  mcpPort: "MCP ポート",
+  enableMcp: "MCP を有効化",
+  extraCliFlags: "追加起動オプション",
+  memoryAndSpeed: "メモリ・高速化",
+  flashAttn: "Flash Attention (--diffusion-fa)",
+  offloadCpu: "CPU オフロード (--offload-to-cpu)",
+  vaeCpu: "VAE を CPU で実行 (--vae-on-cpu)",
+  clipCpu: "テキストエンコーダーを CPU へ (--clip-on-cpu)",
+  saveOnly: "保存",
+  saveAndRestart: "保存してエンジン再起動",
+  restarting: "再起動中...",
+
+  mcpModalTitle: "内蔵ローカル MCP サーバー",
+  mcpModalDesc: "Sngtoo アプリ本体に Streamable HTTP MCP サーバーを内蔵しています。アプリ起動中のみ有効で、終了と同時に停止します。",
+  listening: "待機中",
+  disabled: "無効",
+  mcpConfigSnippet: "MCP 設定スニペット",
+  copyJson: "JSON をコピー",
+  copied: "コピー済",
+  exposedTools: "公開ツール",
+
+  logsTitle: "sd-server.exe ログ",
+  lines: "行",
+  copy: "コピー",
+  noLogs: "ログはまだありません。",
+};
+
+const DICTS: Record<LanguageCode, TranslationDict> = {
+  en,
+  "zh-TW": zhTW,
+  ja,
+};
+
+export function normalizeLang(code?: string): LanguageCode {
+  if (code === "zh-TW" || code === "ja" || code === "en") return code;
+  return "en";
+}
+
+export function getDict(code?: string): TranslationDict {
+  return DICTS[normalizeLang(code)];
+}
+
+export function previewFilenameTemplate(tpl: string): string {
+  const now = new Date();
+  const y = String(now.getFullYear());
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const ss = String(now.getSeconds()).padStart(2, "0");
+
+  const raw = (tpl || "{date}/{seq:5d}_{seed}").trim();
+  const replaced = raw
+    .replaceAll("{date}", `${y}-${m}-${d}`)
+    .replaceAll("{time}", `${hh}${mm}${ss}`)
+    .replaceAll("{year}", y)
+    .replaceAll("{month}", m)
+    .replaceAll("{day}", d)
+    .replaceAll("{seed}", "17473910")
+    .replaceAll("{model}", "novaKemonoAM_v1029B")
+    .replaceAll("{suffix}", "face")
+    .replace(/\{seq(?::(\d+)d?)?\}/g, (_, w) => {
+      const pad = Math.min(10, Math.max(1, Number(w) || 5));
+      return "1".padStart(pad, "0");
+    });
+  return `${replaced}.png`;
+}

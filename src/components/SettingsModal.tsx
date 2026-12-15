@@ -1,18 +1,38 @@
 import { useState } from "react";
-import { Plus, Trash2, X, RotateCw } from "lucide-react";
+import { Plus, RotateCw, Save, Trash2, X } from "lucide-react";
+import {
+  LANGUAGES,
+  previewFilenameTemplate,
+  type LanguageCode,
+  type TranslationDict,
+} from "../i18n";
 import type { AppConfig } from "../types";
 
 interface Props {
   config: AppConfig;
+  t: TranslationDict;
   onClose: () => void;
   onSave: (config: AppConfig, restart: boolean) => Promise<void>;
 }
 
-export function SettingsModal({ config, onClose, onSave }: Props) {
+const TEMPLATE_TOKENS = [
+  "{date}",
+  "{seq:5d}",
+  "{seed}",
+  "{model}",
+  "{time}",
+  "{year}",
+  "{month}",
+  "{day}",
+];
+
+export function SettingsModal({ config, t, onClose, onSave }: Props) {
   const [draft, setDraft] = useState<AppConfig>({
     ...config,
     modelDirs: [...config.modelDirs],
     extraArgs: [...config.extraArgs],
+    filenameTemplate: config.filenameTemplate || "{date}/{seq:5d}_{seed}",
+    language: config.language || "en",
   });
   const [newDir, setNewDir] = useState("");
   const [extraText, setExtraText] = useState(config.extraArgs.join(" "));
@@ -52,17 +72,26 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
     }
   };
 
+  const appendToken = (tok: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      filenameTemplate: prev.filenameTemplate
+        ? `${prev.filenameTemplate}_${tok}`
+        : tok,
+    }));
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="w-[580px] max-w-[92vw] rounded-xl border border-white/10 bg-[#15171d] shadow-2xl"
+        className="w-[600px] max-w-[92vw] rounded-xl border border-white/10 bg-[#15171d] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-white/8 px-5 py-3.5">
-          <h2 className="text-sm font-semibold text-white">Engine & Paths</h2>
+          <h2 className="text-sm font-semibold text-white">{t.settingsTitle}</h2>
           <button
             onClick={onClose}
             className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-white"
@@ -78,9 +107,71 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
             </div>
           )}
 
+          {/* Language */}
           <div>
             <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-              Model Directories (read-only ComfyUI layout supported)
+              {t.languageLabel}
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {LANGUAGES.map((lang) => {
+                const active = draft.language === lang.code;
+                return (
+                  <button
+                    key={lang.code}
+                    type="button"
+                    onClick={() =>
+                      setDraft({ ...draft, language: lang.code as LanguageCode })
+                    }
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? "border-indigo-400/60 bg-indigo-500/20 text-white"
+                        : "border-white/10 bg-[#0e0f12] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
+                    }`}
+                  >
+                    {lang.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Save Path & Filename Template */}
+          <div className="rounded-lg border border-white/8 bg-[#0e0f12] p-3 space-y-2">
+            <label className="block text-xs font-medium text-zinc-300">
+              {t.filenameTemplateLabel}
+            </label>
+            <input
+              value={draft.filenameTemplate}
+              onChange={(e) =>
+                setDraft({ ...draft, filenameTemplate: e.target.value })
+              }
+              placeholder="{date}/{seq:5d}_{seed}"
+              className="w-full rounded-md border border-white/10 bg-[#15171d] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
+            />
+            <div className="flex flex-wrap gap-1">
+              {TEMPLATE_TOKENS.map((tok) => (
+                <button
+                  key={tok}
+                  type="button"
+                  onClick={() => appendToken(tok)}
+                  className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-indigo-400/40 hover:text-indigo-200"
+                >
+                  {tok}
+                </button>
+              ))}
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              {t.filenamePreview}:{" "}
+              <span className="font-mono text-indigo-300">
+                {previewFilenameTemplate(draft.filenameTemplate)}
+              </span>
+            </div>
+          </div>
+
+          {/* Model Dirs */}
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+              {t.modelDirsLabel}
             </label>
             <div className="space-y-1.5">
               {draft.modelDirs.map((dir, i) => (
@@ -92,7 +183,6 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
                   <button
                     onClick={() => removeDir(i)}
                     className="text-zinc-500 hover:text-red-400"
-                    title="Remove"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -110,7 +200,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
                   onClick={addDir}
                   className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add
+                  <Plus className="h-3.5 w-3.5" /> {t.add}
                 </button>
               </div>
             </div>
@@ -118,11 +208,13 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
 
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Upscaler Models Folder (`4x-AnimeSharp.pth`, `RealESRGAN_x2.pth`, ...)
+              {t.upscalerDirLabel}
             </label>
             <input
               value={draft.upscalerDir}
-              onChange={(e) => setDraft({ ...draft, upscalerDir: e.target.value })}
+              onChange={(e) =>
+                setDraft({ ...draft, upscalerDir: e.target.value })
+              }
               placeholder="E:\Projects\ComfyUI\models\upscale_models"
               className="w-full rounded-lg border border-white/10 bg-[#0e0f12] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
             />
@@ -131,21 +223,25 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-zinc-400">
-                Engine Folder (`sd-server.exe`)
+                {t.engineDirLabel}
               </label>
               <input
                 value={draft.engineDir}
-                onChange={(e) => setDraft({ ...draft, engineDir: e.target.value })}
+                onChange={(e) =>
+                  setDraft({ ...draft, engineDir: e.target.value })
+                }
                 className="w-full rounded-lg border border-white/10 bg-[#0e0f12] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
               />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-zinc-400">
-                Output Folder
+                {t.outputDirLabel}
               </label>
               <input
                 value={draft.outputDir}
-                onChange={(e) => setDraft({ ...draft, outputDir: e.target.value })}
+                onChange={(e) =>
+                  setDraft({ ...draft, outputDir: e.target.value })
+                }
                 className="w-full rounded-lg border border-white/10 bg-[#0e0f12] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
               />
             </div>
@@ -154,7 +250,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-zinc-400">
-                Engine Port
+                {t.enginePort}
               </label>
               <input
                 type="number"
@@ -167,7 +263,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-zinc-400">
-                MCP HTTP Port
+                {t.mcpPort}
               </label>
               <input
                 type="number"
@@ -190,14 +286,14 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
                     setDraft({ ...draft, mcpEnabled: e.target.checked })
                   }
                 />
-                Enable MCP
+                {t.enableMcp}
               </label>
             </div>
           </div>
 
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Extra CLI Flags
+              {t.extraCliFlags}
             </label>
             <input
               value={extraText}
@@ -209,7 +305,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
 
           <div className="rounded-lg border border-white/8 bg-[#0e0f12] p-3">
             <div className="mb-2 text-xs font-medium text-zinc-300">
-              Memory & Speed
+              {t.memoryAndSpeed}
             </div>
             <div className="grid grid-cols-2 gap-2.5 text-xs text-zinc-300">
               <label className="flex cursor-pointer items-center gap-2">
@@ -220,7 +316,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
                     setDraft({ ...draft, flashAttn: e.target.checked })
                   }
                 />
-                Flash Attention (`--diffusion-fa`)
+                {t.flashAttn}
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -230,7 +326,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
                     setDraft({ ...draft, offloadToCpu: e.target.checked })
                   }
                 />
-                Offload to CPU (`--offload-to-cpu`)
+                {t.offloadCpu}
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -240,7 +336,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
                     setDraft({ ...draft, vaeOnCpu: e.target.checked })
                   }
                 />
-                VAE on CPU (`--vae-on-cpu`)
+                {t.vaeCpu}
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -250,7 +346,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
                     setDraft({ ...draft, clipOnCpu: e.target.checked })
                   }
                 />
-                Text Encoder on CPU (`--clip-on-cpu`)
+                {t.clipCpu}
               </label>
             </div>
           </div>
@@ -261,7 +357,15 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
             onClick={onClose}
             className="rounded-lg px-3 py-1.5 text-xs text-zinc-400 hover:bg-white/5 hover:text-white"
           >
-            Cancel
+            {t.cancel}
+          </button>
+          <button
+            disabled={saving}
+            onClick={() => handleSave(false)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-white/10 disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {t.saveOnly}
           </button>
           <button
             disabled={saving}
@@ -269,7 +373,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
           >
             <RotateCw className={`h-3.5 w-3.5 ${saving ? "animate-spin" : ""}`} />
-            {saving ? "Restarting..." : "Save & Restart Engine"}
+            {saving ? t.restarting : t.saveAndRestart}
           </button>
         </div>
       </div>

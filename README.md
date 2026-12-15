@@ -13,6 +13,8 @@ Designed for fast, zero-bloat local generation with **Anima**, **IllustriousXL /
 - **Pure-Rust Face Fix & Hand Fix** — YOLOv8 ONNX detection (`tract-onnx`) + padded crop img2img refinement + smooth feathered blending (usable automatically after generation or on demand in **Refine** mode).
 - **Interactive Inpaint Canvas** — paint/erase masks directly over any generated or uploaded image.
 - **Standalone Upscale & Presets** — crisp ESRGAN/AnimeSharp upscaling via `sd-cli` and reusable prompt/parameter presets.
+- **Configurable Save Templates** — defaults to `{date}/{seq:5d}_{seed}` (e.g. `2026-12-15/00001_17473910.png`) with recursive gallery scanning and live preview in Settings.
+- **Multi-Language UI** — instant switching between **English**, **正體中文 (臺灣)**, and **日本語**.
 - **Embedded Local MCP Server** — built-in Streamable HTTP MCP endpoint (`http://127.0.0.1:17861/mcp`) hosted directly inside `sngtoo.exe` (only available while the app is open).
 
 ## Setup

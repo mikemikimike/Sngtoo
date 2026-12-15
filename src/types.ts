@@ -21,6 +21,8 @@ export interface AppConfig {
   modelDirs: string[];
   upscalerDir: string;
   outputDir: string;
+  filenameTemplate: string;
+  language: "en" | "zh-TW" | "ja" | string;
   port: number;
   mcpEnabled: boolean;
   mcpPort: number;

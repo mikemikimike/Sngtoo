@@ -32,6 +32,10 @@ pub struct AppConfig {
     #[serde(default)]
     pub upscaler_dir: String,
     pub output_dir: String,
+    #[serde(default = "default_filename_template")]
+    pub filename_template: String,
+    #[serde(default = "default_language")]
+    pub language: String,
     pub port: u16,
     #[serde(default = "default_true")]
     pub mcp_enabled: bool,
@@ -57,6 +61,14 @@ fn default_true() -> bool {
 
 fn default_mcp_port() -> u16 {
     17861
+}
+
+fn default_filename_template() -> String {
+    "{date}/{seq:5d}_{seed}".to_string()
+}
+
+fn default_language() -> String {
+    "en".to_string()
 }
 
 pub fn default_presets() -> Vec<PromptPreset> {
@@ -177,6 +189,8 @@ impl AppConfig {
             model_dirs,
             upscaler_dir,
             output_dir,
+            filename_template: default_filename_template(),
+            language: default_language(),
             port: 17860,
             mcp_enabled: true,
             mcp_port: 17861,

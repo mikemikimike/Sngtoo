@@ -722,7 +722,13 @@ async fn handle_tool_call(
                 },
             };
 
-            let item = save_png_and_meta(&cfg.output_dir, &final_bytes, Some(meta), "refined")?;
+            let item = save_png_and_meta(
+                &cfg.output_dir,
+                &cfg.filename_template,
+                &final_bytes,
+                Some(meta),
+                "refined",
+            )?;
             ctx.emit_activity(json!({
                 "active": false,
                 "tool": "refine_image",

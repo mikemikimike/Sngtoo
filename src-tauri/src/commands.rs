@@ -336,7 +336,10 @@ pub async fn poll_job(
             });
         }
 
-        let output_dir = state.config.lock().await.output_dir.clone();
+        let (output_dir, filename_template) = {
+            let cfg = state.config.lock().await;
+            (cfg.output_dir.clone(), cfg.filename_template.clone())
+        };
         let mut meta = state.pending_meta.lock().await.remove(&job_id);
         let started = raw.get("started").and_then(|v| v.as_u64());
         let completed = raw.get("completed").and_then(|v| v.as_u64());
@@ -366,9 +369,13 @@ pub async fn poll_job(
                             }
                             cloned
                         });
-                        if let Ok(item) =
-                            save_png_and_meta(&output_dir, &bytes, item_meta, &idx.to_string())
-                        {
+                        if let Ok(item) = save_png_and_meta(
+                            &output_dir,
+                            &filename_template,
+                            &bytes,
+                            item_meta,
+                            &idx.to_string(),
+                        ) {
                             saved_items.push(item);
                         }
                     }
@@ -548,7 +555,13 @@ pub async fn refine_image(
         upscaled_with: upscaled_with.clone(),
     };
 
-    let item = save_png_and_meta(&cfg.output_dir, &final_bytes, Some(meta), &suffix)?;
+    let item = save_png_and_meta(
+        &cfg.output_dir,
+        &cfg.filename_template,
+        &final_bytes,
+        Some(meta),
+        &suffix,
+    )?;
     Ok(RefineResponse {
         item,
         faces_fixed,
@@ -563,16 +576,20 @@ pub async fn list_gallery(state: State<'_, AppState>) -> Result<Vec<GalleryItem>
     list_gallery_dir(&output_dir, 200)
 }
 
-pub fn list_gallery_dir(output_dir: &str, limit: usize) -> Result<Vec<GalleryItem>, String> {
-    let dir = PathBuf::from(output_dir);
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let mut entries: Vec<(std::time::SystemTime, GalleryItem)> = Vec::new();
-    let read_dir = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
+fn collect_gallery_recursive(
+    root: &Path,
+    dir: &Path,
+    entries: &mut Vec<(std::time::SystemTime, GalleryItem)>,
+) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in read_dir.flatten() {
         let path = entry.path();
+        if path.is_dir() {
+            collect_gallery_recursive(root, &path, entries);
+            continue;
+        }
         let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
         if fname.starts_with("_tmp_") {
             continue;
@@ -589,11 +606,13 @@ pub fn list_gallery_dir(output_dir: &str, limit: usize) -> Result<Vec<GalleryIte
             .metadata()
             .and_then(|m| m.modified())
             .unwrap_or(std::time::UNIX_EPOCH);
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
+
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
 
         let json_path = path.with_extension("json");
         let meta = std::fs::read_to_string(&json_path)
@@ -611,7 +630,7 @@ pub fn list_gallery_dir(output_dir: &str, limit: usize) -> Result<Vec<GalleryIte
         entries.push((
             mtime,
             GalleryItem {
-                id: stem,
+                id: rel,
                 file_path: path.to_string_lossy().to_string(),
                 file_name: fname.to_string(),
                 created_at,
@@ -619,6 +638,16 @@ pub fn list_gallery_dir(output_dir: &str, limit: usize) -> Result<Vec<GalleryIte
             },
         ));
     }
+}
+
+pub fn list_gallery_dir(output_dir: &str, limit: usize) -> Result<Vec<GalleryItem>, String> {
+    let dir = PathBuf::from(output_dir);
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut entries: Vec<(std::time::SystemTime, GalleryItem)> = Vec::new();
+    collect_gallery_recursive(&dir, &dir, &mut entries);
 
     entries.sort_by(|a, b| b.0.cmp(&a.0));
     Ok(entries

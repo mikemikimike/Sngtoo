@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Plug, X } from "lucide-react";
 import { api } from "../api";
+import type { TranslationDict } from "../i18n";
 import type { McpInfo } from "../types";
 
 interface Props {
+  t: TranslationDict;
   onClose: () => void;
 }
 
-export function McpModal({ onClose }: Props) {
+export function McpModal({ t, onClose }: Props) {
   const [info, setInfo] = useState<McpInfo | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -35,7 +37,7 @@ export function McpModal({ onClose }: Props) {
           <div className="flex items-center gap-2">
             <Plug className="h-4 w-4 text-indigo-400" />
             <h2 className="text-sm font-semibold text-white">
-              Embedded Local MCP Server
+              {t.mcpModalTitle}
             </h2>
           </div>
           <button
@@ -48,9 +50,7 @@ export function McpModal({ onClose }: Props) {
 
         <div className="space-y-4 px-5 py-4">
           <p className="text-xs leading-relaxed text-zinc-400">
-            Sngtoo hosts a built-in Streamable HTTP MCP server directly inside
-            the app. It is only available while Sngtoo is open, and shuts down
-            automatically when you close the window.
+            {t.mcpModalDesc}
           </p>
 
           {info && (
@@ -66,14 +66,14 @@ export function McpModal({ onClose }: Props) {
                       : "bg-zinc-500/20 text-zinc-400"
                   }`}
                 >
-                  {info.enabled ? "Listening" : "Disabled"}
+                  {info.enabled ? t.listening : t.disabled}
                 </span>
               </div>
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="text-[11px] font-medium text-zinc-400">
-                    MCP Config Snippet
+                    {t.mcpConfigSnippet}
                   </span>
                   <button
                     onClick={copyConfig}
@@ -84,7 +84,7 @@ export function McpModal({ onClose }: Props) {
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
-                    {copied ? "Copied" : "Copy JSON"}
+                    {copied ? t.copied : t.copyJson}
                   </button>
                 </div>
                 <pre className="overflow-x-auto rounded-lg border border-white/8 bg-[#0b0c0f] p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
@@ -94,15 +94,15 @@ export function McpModal({ onClose }: Props) {
 
               <div>
                 <div className="mb-1.5 text-[11px] font-medium text-zinc-400">
-                  Exposed Tools
+                  {t.exposedTools}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {info.tools.map((t) => (
+                  {info.tools.map((tool) => (
                     <span
-                      key={t}
+                      key={tool}
                       className="rounded-md border border-white/8 bg-white/5 px-2 py-0.5 font-mono text-[11px] text-zinc-200"
                     >
-                      {t}
+                      {tool}
                     </span>
                   ))}
                 </div>

@@ -222,22 +222,158 @@ pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
     body
 }
 
+fn sanitize_segment(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\0' | '\r' | '\n' => '_',
+            _ => c,
+        })
+        .collect();
+    cleaned.trim().trim_matches('.').to_string()
+}
+
+fn next_sequence_in_dir(dir: &std::path::Path) -> u64 {
+    let mut max_seq: u64 = 0;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if ext != "png" && ext != "jpg" && ext != "jpeg" && ext != "webp" {
+                continue;
+            }
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                let leading: String = stem.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !leading.is_empty() && leading.len() <= 8 {
+                    if let Ok(num) = leading.parse::<u64>() {
+                        if num > max_seq {
+                            max_seq = num;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    max_seq + 1
+}
+
+fn replace_seq_tokens(template: &str, seq: u64) -> String {
+    let mut out = String::with_capacity(template.len() + 8);
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if template[i..].starts_with("{seq") {
+            if let Some(rel_end) = template[i..].find('}') {
+                let token = &template[i + 1..i + rel_end]; // e.g. "seq" or "seq:5d"
+                let width: usize = if let Some(spec) = token.strip_prefix("seq:") {
+                    spec.trim_end_matches('d').parse::<usize>().unwrap_or(5).clamp(1, 10)
+                } else {
+                    5
+                };
+                out.push_str(&format!("{seq:0>width$}"));
+                i += rel_end + 1;
+                continue;
+            }
+        }
+        let ch = template[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 pub fn save_png_and_meta(
     output_dir: &str,
+    filename_template: &str,
     png_bytes: &[u8],
     meta: Option<GenerationMeta>,
     suffix: &str,
 ) -> Result<GalleryItem, String> {
-    let _ = std::fs::create_dir_all(output_dir);
-    let ts = Local::now().format("%Y%m%d_%H%M%S").to_string();
+    let now = Local::now();
+    let date_str = now.format("%Y-%m-%d").to_string();
+    let time_str = now.format("%H%M%S").to_string();
+    let year_str = now.format("%Y").to_string();
+    let month_str = now.format("%m").to_string();
+    let day_str = now.format("%d").to_string();
     let seed = meta.as_ref().map(|m| m.seed).unwrap_or(0);
-    let stem = if suffix.is_empty() {
-        format!("{ts}_{seed}")
+    let model_raw = meta
+        .as_ref()
+        .map(|m| m.model_label.as_str())
+        .unwrap_or("image");
+    let model_clean = sanitize_segment(model_raw);
+
+    let tpl = if filename_template.trim().is_empty() {
+        "{date}/{seq:5d}_{seed}"
     } else {
-        format!("{ts}_{seed}_{suffix}")
+        filename_template.trim()
     };
-    let png_path = PathBuf::from(output_dir).join(format!("{stem}.png"));
-    let json_path = PathBuf::from(output_dir).join(format!("{stem}.json"));
+
+    let pre = tpl
+        .replace("{date}", &date_str)
+        .replace("{time}", &time_str)
+        .replace("{year}", &year_str)
+        .replace("{month}", &month_str)
+        .replace("{day}", &day_str)
+        .replace("{seed}", &seed.to_string())
+        .replace("{model}", &model_clean)
+        .replace("{suffix}", suffix);
+
+    // Split normalized path segments safely (prevent escaping output_dir)
+    let normalized = pre.replace('\\', "/");
+    let raw_parts: Vec<String> = normalized
+        .split('/')
+        .map(sanitize_segment)
+        .filter(|s| !s.is_empty() && s != "." && s != "..")
+        .collect();
+
+    let (dir_parts, file_tpl) = if raw_parts.is_empty() {
+        (vec![date_str.clone()], format!("{{seq:5d}}_{seed}"))
+    } else if raw_parts.len() == 1 {
+        (Vec::new(), raw_parts[0].clone())
+    } else {
+        (
+            raw_parts[..raw_parts.len() - 1].to_vec(),
+            raw_parts[raw_parts.len() - 1].clone(),
+        )
+    };
+
+    let mut target_dir = PathBuf::from(output_dir);
+    for seg in &dir_parts {
+        target_dir.push(seg);
+    }
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed to create output directory {}: {e}", target_dir.display()))?;
+
+    let mut seq = next_sequence_in_dir(&target_dir);
+    let has_suffix_token = tpl.contains("{suffix}");
+
+    let (png_path, stem) = loop {
+        let mut candidate = replace_seq_tokens(&file_tpl, seq);
+        if !suffix.is_empty() && !has_suffix_token && suffix != "0" {
+            candidate.push('_');
+            candidate.push_str(suffix);
+        }
+        let candidate = sanitize_segment(&candidate);
+        let candidate = if candidate.is_empty() {
+            format!("{seq:05}_{seed}")
+        } else {
+            candidate
+        };
+        let p = target_dir.join(format!("{candidate}.png"));
+        if !p.exists() {
+            break (p, candidate);
+        }
+        seq += 1;
+    };
+
+    let json_path = png_path.with_extension("json");
 
     std::fs::write(&png_path, png_bytes)
         .map_err(|e| format!("Failed to save {}: {e}", png_path.display()))?;
@@ -248,11 +384,17 @@ pub fn save_png_and_meta(
         }
     }
 
+    let rel_id = if dir_parts.is_empty() {
+        stem.clone()
+    } else {
+        format!("{}/{stem}", dir_parts.join("/"))
+    };
+
     Ok(GalleryItem {
-        id: stem.clone(),
+        id: rel_id,
         file_path: png_path.to_string_lossy().to_string(),
         file_name: format!("{stem}.png"),
-        created_at: Local::now().to_rfc3339(),
+        created_at: now.to_rfc3339(),
         meta,
     })
 }
@@ -600,7 +742,13 @@ where
             upscaled_with: None,
         };
 
-        let item = save_png_and_meta(&cfg.output_dir, &out_bytes.into_inner(), Some(meta), &idx.to_string())?;
+        let item = save_png_and_meta(
+            &cfg.output_dir,
+            &cfg.filename_template,
+            &out_bytes.into_inner(),
+            Some(meta),
+            &idx.to_string(),
+        )?;
         saved.push(item);
     }
 

@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Dices,
   FolderOpen,
+  Globe,
   Grid2x2,
   Hand,
   Image as ImageIcon,
@@ -37,6 +38,7 @@ import { InpaintCanvas } from "./components/InpaintCanvas";
 import { LogsDrawer } from "./components/LogsDrawer";
 import { McpModal } from "./components/McpModal";
 import { SettingsModal } from "./components/SettingsModal";
+import { getDict, LANGUAGES, normalizeLang, type LanguageCode } from "./i18n";
 import {
   buildSmartModels,
   type AppConfig,
@@ -231,6 +233,20 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [showMcp, setShowMcp] = useState(false);
+
+  const lang: LanguageCode = normalizeLang(config?.language);
+  const t = useMemo(() => getDict(lang), [lang]);
+
+  const switchLanguage = async (nextLang: LanguageCode) => {
+    if (!config) return;
+    const updated = { ...config, language: nextLang };
+    setConfig(updated);
+    try {
+      await api.saveConfig(updated, false);
+    } catch {
+      // keep local state even if disk write fails
+    }
+  };
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -987,7 +1003,7 @@ export default function App() {
               className="max-w-[260px] rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
             >
               {parsedCatalog.models.length === 0 && (
-                <option value="">Scanning models...</option>
+                <option value="">{t.scanningModels}</option>
               )}
               {groupedModels.anima.length > 0 && (
                 <optgroup label="Anima">
@@ -1049,14 +1065,14 @@ export default function App() {
                     : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
                 }`}
               >
-                <Bookmark className="h-3 w-3" /> Presets
+                <Bookmark className="h-3 w-3" /> {t.presets}
               </button>
 
               {showPresets && (
                 <div className="absolute top-9 left-0 z-40 w-72 rounded-xl border border-white/10 bg-[#161922] p-3 shadow-2xl">
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-xs font-semibold text-white">
-                      Presets
+                      {t.presets}
                     </span>
                     <button
                       onClick={() => setShowPresets(false)}
@@ -1100,7 +1116,7 @@ export default function App() {
                       value={newPresetName}
                       onChange={(e) => setNewPresetName(e.target.value)}
                       onKeyDown={(e) => e.key === "Enter" && saveCurrentPreset()}
-                      placeholder="Save current as..."
+                      placeholder={t.saveCurrentAs}
                       className="flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
                     />
                     <button
@@ -1124,7 +1140,7 @@ export default function App() {
                 }
               }}
               className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-              title="Rescan models"
+              title={t.rescanModels}
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
@@ -1134,7 +1150,7 @@ export default function App() {
               <div className="absolute top-9 left-0 z-40 w-80 rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
                 <div className="mb-2.5 flex items-center justify-between">
                   <span className="text-xs font-semibold text-white">
-                    Components ({currentModel.recipeId})
+                    {t.components} ({currentModel.recipeId})
                   </span>
                   <button
                     onClick={() => setShowComponents(false)}
@@ -1147,7 +1163,7 @@ export default function App() {
                   {currentModel.family !== "sdxl" && (
                     <div>
                       <label className="mb-1 block text-[11px] text-zinc-400">
-                        LLM / Text Encoder
+                        {t.llmTextEncoder}
                       </label>
                       <select
                         value={effectiveSlots.llm ?? ""}
@@ -1159,7 +1175,7 @@ export default function App() {
                         }
                         className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
                       >
-                        <option value="">(none)</option>
+                        <option value="">{t.none}</option>
                         {parsedCatalog.textEncoders.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.name}
@@ -1170,7 +1186,7 @@ export default function App() {
                   )}
                   <div>
                     <label className="mb-1 block text-[11px] text-zinc-400">
-                      VAE {currentModel.family === "sdxl" ? "(optional)" : ""}
+                      {t.vae} {currentModel.family === "sdxl" ? t.optional : ""}
                     </label>
                     <select
                       value={effectiveSlots.vae ?? ""}
@@ -1182,7 +1198,7 @@ export default function App() {
                       }
                       className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
                     >
-                      <option value="">(built-in / auto)</option>
+                      <option value="">{t.builtInAuto}</option>
                       {parsedCatalog.vaes.map((f) => (
                         <option key={f.id} value={f.id}>
                           {f.name}
@@ -1198,6 +1214,27 @@ export default function App() {
 
         {/* Right Actions */}
         <div className="flex items-center gap-1.5">
+          {/* Quick Language Selector */}
+          <div className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-[11px] text-zinc-300">
+            <Globe className="h-3 w-3 text-zinc-500" />
+            <select
+              value={lang}
+              onChange={(e) => switchLanguage(e.target.value as LanguageCode)}
+              aria-label={t.languageLabel}
+              className="cursor-pointer bg-transparent text-[11px] text-zinc-200 outline-none"
+            >
+              {LANGUAGES.map((l) => (
+                <option
+                  key={l.code}
+                  value={l.code}
+                  className="bg-[#15171d] text-zinc-100"
+                >
+                  {l.short}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
             onClick={() => setShowMcp(true)}
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
@@ -1205,13 +1242,13 @@ export default function App() {
                 ? "border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-sm shadow-violet-500/20"
                 : "border-white/10 bg-white/5 text-zinc-200 hover:border-indigo-400/40 hover:bg-indigo-500/10"
             }`}
-            title="Embedded Local MCP Server"
+            title={t.mcpModalTitle}
           >
             {mcpRunning ? (
               <>
                 <span className="h-2 w-2 animate-ping rounded-full bg-violet-400" />
                 <Bot className="h-3.5 w-3.5 text-violet-300" />
-                AI Active
+                {t.aiActive}
               </>
             ) : (
               <>
@@ -1235,31 +1272,31 @@ export default function App() {
             />
             <span className="text-zinc-300">
               {serverStatus.state === "ready"
-                ? "CUDA"
+                ? t.engineReady
                 : serverStatus.state === "starting"
-                ? "Booting"
-                : "Offline"}
+                ? t.engineBooting
+                : t.engineOffline}
             </span>
           </div>
 
           <button
             onClick={() => api.openOutputFolder()}
             className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title="Open outputs folder"
+            title={t.openOutputs}
           >
             <FolderOpen className="h-4 w-4" />
           </button>
           <button
             onClick={() => setShowLogs(true)}
             className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title="Engine logs"
+            title={t.engineLogs}
           >
             <Terminal className="h-4 w-4" />
           </button>
           <button
             onClick={() => setShowSettings(true)}
             className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title="Settings"
+            title={t.settings}
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -1272,10 +1309,10 @@ export default function App() {
         <nav className="flex w-13 shrink-0 flex-col items-center gap-1.5 border-r border-white/8 bg-[#101218] py-3">
           {(
             [
-              { id: "create", icon: Sparkles, label: "Create" },
-              { id: "inpaint", icon: Paintbrush, label: "Inpaint" },
-              { id: "refine", icon: Wand2, label: "Refine" },
-              { id: "gallery", icon: Grid2x2, label: "Gallery" },
+              { id: "create", icon: Sparkles, label: t.modeCreate },
+              { id: "inpaint", icon: Paintbrush, label: t.modeInpaint },
+              { id: "refine", icon: Wand2, label: t.modeRefine },
+              { id: "gallery", icon: Grid2x2, label: t.modeGallery },
             ] as const
           ).map((nav) => {
             const Icon = nav.icon;
@@ -1306,11 +1343,11 @@ export default function App() {
               <div className="grid grid-cols-3 gap-1 border-b border-white/8 p-2">
                 {(
                   [
-                    { id: "prompt", label: "Prompt" },
-                    { id: "params", label: "Params" },
+                    { id: "prompt", label: t.tabPrompt },
+                    { id: "params", label: t.tabParams },
                     {
                       id: "enhance",
-                      label: "Enhance",
+                      label: t.tabEnhance,
                       badge: activeEnhanceCount,
                     },
                   ] as const
@@ -1359,7 +1396,7 @@ export default function App() {
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <label className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
-                        {mode === "inpaint" ? "Inpaint Prompt" : "Prompt"}
+                        {mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
                       </label>
                       <span className="text-[10px] text-zinc-500">Ctrl+Enter</span>
                     </div>
@@ -1369,10 +1406,10 @@ export default function App() {
                       onChange={(e) => setPrompt(e.target.value)}
                       placeholder={
                         mode === "inpaint"
-                          ? "Describe what should replace the painted area..."
+                          ? t.promptPlaceholderInpaint
                           : currentModel?.family === "anima"
-                          ? "1girl, solo, anime illustration, soft lighting..."
-                          : "masterpiece, best quality, 1girl, solo..."
+                          ? t.promptPlaceholderAnima
+                          : t.promptPlaceholderSdxl
                       }
                       className="w-full resize-none rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
                     />
@@ -1398,7 +1435,7 @@ export default function App() {
                       rows={2}
                       value={negativePrompt}
                       onChange={(e) => setNegativePrompt(e.target.value)}
-                      placeholder="Negative prompt..."
+                      placeholder={t.negativePlaceholder}
                       className="w-full resize-none rounded-lg border border-white/8 bg-[#0c0d11] p-2 text-xs leading-relaxed text-zinc-300 placeholder-zinc-600 outline-none focus:border-indigo-400/50"
                     />
                   </div>
@@ -1406,7 +1443,7 @@ export default function App() {
                   {mode === "inpaint" && (
                     <div className="rounded-lg border border-white/8 bg-[#0c0d11]/80 p-3">
                       <div className="mb-1 flex justify-between text-xs">
-                        <span className="text-zinc-400">Inpaint Strength</span>
+                        <span className="text-zinc-400">{t.inpaintStrength}</span>
                         <span className="font-mono text-zinc-200">
                           {inpaintStrength.toFixed(2)}
                         </span>
@@ -1423,8 +1460,7 @@ export default function App() {
                         className="h-1 w-full cursor-pointer"
                       />
                       <p className="mt-1.5 text-[11px] text-zinc-500">
-                        Higher values replace masked content more freely; 0.55–0.75
-                        preserves nearby lighting & structure.
+                        {t.inpaintStrengthHint}
                       </p>
                     </div>
                   )}
@@ -1437,7 +1473,7 @@ export default function App() {
                         className="flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white"
                       >
                         <Layers className="h-3.5 w-3.5 text-indigo-400" />
-                        LoRAs
+                        {t.loras}
                         {selectedLoras.length > 0 && (
                           <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
                             {selectedLoras.length}
@@ -1454,7 +1490,7 @@ export default function App() {
                           onClick={() => setSelectedLoras([])}
                           className="text-[11px] text-zinc-500 hover:text-zinc-300"
                         >
-                          Clear
+                          {t.clear}
                         </button>
                       )}
                     </div>
@@ -1521,7 +1557,7 @@ export default function App() {
                             <input
                               value={loraQuery}
                               onChange={(e) => setLoraQuery(e.target.value)}
-                              placeholder="Search LoRAs..."
+                              placeholder={t.searchLoras}
                               className="w-full rounded-md border border-white/10 bg-[#141720] py-1 pr-2 pl-7 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
                             />
                           </div>
@@ -1533,7 +1569,7 @@ export default function App() {
                                 : "border-white/10 bg-white/5 text-zinc-400"
                             }`}
                           >
-                            {loraMatchOnly ? "Match" : "All"}
+                            {loraMatchOnly ? t.match : t.all}
                           </button>
                         </div>
                         <div className="max-h-48 space-y-0.5 overflow-y-auto pr-1">
@@ -1572,10 +1608,10 @@ export default function App() {
                       >
                         <span className="flex items-center gap-1.5">
                           <ImageIcon className="h-3.5 w-3.5 text-indigo-400" />
-                          Img2Img
+                          {t.img2img}
                           {initImageDataUrl && (
                             <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                              Active
+                              {t.active}
                             </span>
                           )}
                         </span>
@@ -1625,13 +1661,13 @@ export default function App() {
                               className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-white/15 py-4 text-xs text-zinc-400 hover:border-indigo-400/50 hover:text-zinc-200"
                             >
                               <Upload className="h-4 w-4" />
-                              Choose init image
+                              {t.chooseInitImage}
                             </button>
                           )}
 
                           <div>
                             <div className="mb-1 flex justify-between text-xs">
-                              <span className="text-zinc-400">Strength</span>
+                              <span className="text-zinc-400">{t.strength}</span>
                               <span className="font-mono text-zinc-200">
                                 {strength.toFixed(2)}
                               </span>
@@ -1661,7 +1697,7 @@ export default function App() {
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <label className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
-                        Aspect Ratio & Size
+                        {t.aspectAndSize}
                       </label>
                       <button
                         onClick={() => {
@@ -1670,7 +1706,7 @@ export default function App() {
                         }}
                         className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
                       >
-                        <ArrowLeftRight className="h-3 w-3" /> Swap
+                        <ArrowLeftRight className="h-3 w-3" /> {t.swap}
                       </button>
                     </div>
                     <div className="grid grid-cols-5 gap-1">
@@ -1733,7 +1769,7 @@ export default function App() {
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <div className="mb-1 flex justify-between text-xs">
-                          <span className="text-zinc-400">Steps</span>
+                          <span className="text-zinc-400">{t.steps}</span>
                           <span className="font-mono text-zinc-200">{steps}</span>
                         </div>
                         <input
@@ -1747,7 +1783,7 @@ export default function App() {
                       </div>
                       <div>
                         <div className="mb-1 flex justify-between text-xs">
-                          <span className="text-zinc-400">CFG</span>
+                          <span className="text-zinc-400">{t.cfg}</span>
                           <span className="font-mono text-zinc-200">
                             {cfgScale.toFixed(1)}
                           </span>
@@ -1767,7 +1803,7 @@ export default function App() {
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <span className="mb-1 block text-[11px] text-zinc-500">
-                          Sampler
+                          {t.sampler}
                         </span>
                         <select
                           value={samplingMethod}
@@ -1783,7 +1819,7 @@ export default function App() {
                       </div>
                       <div>
                         <span className="mb-1 block text-[11px] text-zinc-500">
-                          Scheduler
+                          {t.scheduler}
                         </span>
                         <select
                           value={scheduler}
@@ -1802,7 +1838,7 @@ export default function App() {
                     <div className="grid grid-cols-3 gap-2">
                       <div className="col-span-2">
                         <span className="mb-1 block text-[11px] text-zinc-500">
-                          Seed (-1 = random)
+                          {t.seedLabel}
                         </span>
                         <div className="flex gap-1">
                           <input
@@ -1814,7 +1850,7 @@ export default function App() {
                           <button
                             onClick={() => setSeed(-1)}
                             className="rounded-md border border-white/10 bg-[#0c0d11] px-2 text-zinc-400 hover:text-white"
-                            title="Random seed"
+                            title={t.randomSeed}
                           >
                             <Dices className="h-3.5 w-3.5" />
                           </button>
@@ -1822,7 +1858,7 @@ export default function App() {
                       </div>
                       <div>
                         <span className="mb-1 block text-[11px] text-zinc-500">
-                          Batch
+                          {t.batch}
                         </span>
                         <input
                           type="number"
@@ -1842,22 +1878,22 @@ export default function App() {
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <span className="mb-1 block text-[11px] text-zinc-500">
-                          Live Preview
+                          {t.livePreview}
                         </span>
                         <select
                           value={previewMode}
                           onChange={(e) => setPreviewMode(e.target.value)}
                           className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none"
                         >
-                          <option value="proj">Fast (proj)</option>
-                          <option value="none">Off</option>
-                          <option value="vae">VAE (slow)</option>
+                          <option value="proj">{t.previewProj}</option>
+                          <option value="none">{t.previewOff}</option>
+                          <option value="vae">{t.previewVae}</option>
                         </select>
                       </div>
                       {currentModel?.family === "sdxl" && (
                         <div>
                           <span className="mb-1 block text-[11px] text-zinc-500">
-                            CLIP Skip
+                            {t.clipSkip}
                           </span>
                           <input
                             type="number"
@@ -1888,7 +1924,7 @@ export default function App() {
                     <label className="flex cursor-pointer items-center justify-between">
                       <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
                         <Maximize2 className="h-3.5 w-3.5 text-indigo-400" />
-                        Hires Fix
+                        {t.hiresFix}
                       </span>
                       <input
                         type="checkbox"
@@ -1903,7 +1939,7 @@ export default function App() {
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div>
                           <span className="mb-1 block text-[11px] text-zinc-400">
-                            Upscaler
+                            {t.upscaler}
                           </span>
                           <select
                             value={hires.upscaler}
@@ -1922,7 +1958,7 @@ export default function App() {
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
                             <div className="mb-1 flex justify-between text-[11px]">
-                              <span className="text-zinc-400">Scale</span>
+                              <span className="text-zinc-400">{t.scale}</span>
                               <span className="font-mono text-zinc-200">
                                 {hires.scale.toFixed(2)}×
                               </span>
@@ -1944,7 +1980,7 @@ export default function App() {
                           </div>
                           <div>
                             <div className="mb-1 flex justify-between text-[11px]">
-                              <span className="text-zinc-400">Denoise</span>
+                              <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {hires.denoisingStrength.toFixed(2)}
                               </span>
@@ -1967,7 +2003,7 @@ export default function App() {
                         </div>
                         <div>
                           <div className="mb-1 flex justify-between text-[11px]">
-                            <span className="text-zinc-400">2nd Pass Steps</span>
+                            <span className="text-zinc-400">{t.secondPassSteps}</span>
                             <span className="font-mono text-zinc-200">
                               {hires.steps}
                             </span>
@@ -1987,7 +2023,7 @@ export default function App() {
                           />
                         </div>
                         <div className="text-[10px] text-zinc-500">
-                          Output ≈ {Math.round((width * hires.scale) / 64) * 64}×
+                          {t.outputApprox} {Math.round((width * hires.scale) / 64) * 64}×
                           {Math.round((height * hires.scale) / 64) * 64}
                         </div>
                       </div>
@@ -2005,7 +2041,7 @@ export default function App() {
                     <label className="flex cursor-pointer items-center justify-between">
                       <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
                         <ScanFace className="h-3.5 w-3.5 text-emerald-400" />
-                        Face Fix
+                        {t.faceFix}
                         {catalog?.detectorsReady?.face && (
                           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
                             YOLOv8
@@ -2026,7 +2062,7 @@ export default function App() {
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
                             <div className="mb-1 flex justify-between text-[11px]">
-                              <span className="text-zinc-400">Denoise</span>
+                              <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {faceFix.denoisingStrength.toFixed(2)}
                               </span>
@@ -2048,7 +2084,7 @@ export default function App() {
                           </div>
                           <div>
                             <div className="mb-1 flex justify-between text-[11px]">
-                              <span className="text-zinc-400">Steps</span>
+                              <span className="text-zinc-400">{t.steps}</span>
                               <span className="font-mono text-zinc-200">
                                 {faceFix.steps}
                               </span>
@@ -2076,7 +2112,7 @@ export default function App() {
                               promptOverride: e.target.value,
                             })
                           }
-                          placeholder="Optional face prompt (blank = auto)"
+                          placeholder={t.optionalFacePrompt}
                           className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none"
                         />
                       </div>
@@ -2094,7 +2130,7 @@ export default function App() {
                     <label className="flex cursor-pointer items-center justify-between">
                       <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
                         <Hand className="h-3.5 w-3.5 text-amber-400" />
-                        Hand Fix
+                        {t.handFix}
                         {catalog?.detectorsReady?.hand && (
                           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300">
                             YOLOv8
@@ -2115,7 +2151,7 @@ export default function App() {
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
                             <div className="mb-1 flex justify-between text-[11px]">
-                              <span className="text-zinc-400">Denoise</span>
+                              <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {handFix.denoisingStrength.toFixed(2)}
                               </span>
@@ -2137,7 +2173,7 @@ export default function App() {
                           </div>
                           <div>
                             <div className="mb-1 flex justify-between text-[11px]">
-                              <span className="text-zinc-400">Steps</span>
+                              <span className="text-zinc-400">{t.steps}</span>
                               <span className="font-mono text-zinc-200">
                                 {handFix.steps}
                               </span>
@@ -2165,7 +2201,7 @@ export default function App() {
                               promptOverride: e.target.value,
                             })
                           }
-                          placeholder="Optional hand prompt (blank = auto)"
+                          placeholder={t.optionalHandPrompt}
                           className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none"
                         />
                       </div>
@@ -2179,11 +2215,10 @@ export default function App() {
                 <div className="space-y-3">
                   <div>
                     <div className="text-xs font-semibold text-white">
-                      Post-Process Active Image
+                      {t.refineTitle}
                     </div>
                     <p className="mt-1 text-[11px] text-zinc-400">
-                      Run face/hand detailing or crisp ESRGAN upscaling on the
-                      currently selected image without changing its composition.
+                      {t.refineDesc}
                     </p>
                   </div>
 
@@ -2196,7 +2231,7 @@ export default function App() {
                   <label className="flex cursor-pointer items-center justify-between rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
                     <span className="flex items-center gap-2 text-xs text-zinc-200">
                       <ScanFace className="h-4 w-4 text-emerald-400" />
-                      Fix Faces (YOLOv8)
+                      {t.fixFacesYolo}
                     </span>
                     <input
                       type="checkbox"
@@ -2209,7 +2244,7 @@ export default function App() {
                   <label className="flex cursor-pointer items-center justify-between rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
                     <span className="flex items-center gap-2 text-xs text-zinc-200">
                       <Hand className="h-4 w-4 text-amber-400" />
-                      Fix Hands (YOLOv8)
+                      {t.fixHandsYolo}
                     </span>
                     <input
                       type="checkbox"
@@ -2221,14 +2256,14 @@ export default function App() {
 
                   <div className="rounded-lg border border-white/8 bg-[#0c0d11] p-3">
                     <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                      Standalone Upscale (ESRGAN / AnimeSharp)
+                      {t.standaloneUpscale}
                     </label>
                     <select
                       value={refineUpscaler}
                       onChange={(e) => setRefineUpscaler(e.target.value)}
                       className="w-full rounded-md border border-white/10 bg-[#141720] px-2.5 py-1.5 text-xs text-zinc-100"
                     >
-                      <option value="None">None (keep resolution)</option>
+                      <option value="None">{t.keepResolution}</option>
                       {modelUpscalers.map((u) => (
                         <option key={u.name} value={u.name}>
                           {u.name}
@@ -2240,7 +2275,7 @@ export default function App() {
                   {(refineFace || refineHand) && (
                     <div className="rounded-lg border border-white/8 bg-[#0c0d11] p-3">
                       <div className="mb-1 flex justify-between text-xs">
-                        <span className="text-zinc-400">Detail Denoise</span>
+                        <span className="text-zinc-400">{t.detailDenoise}</span>
                         <span className="font-mono text-zinc-200">
                           {faceFix.denoisingStrength.toFixed(2)}
                         </span>
@@ -2285,22 +2320,22 @@ export default function App() {
                     )}
                     {hires.enabled && (
                       <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-200">
-                        Hires {hires.scale.toFixed(2)}×
+                        {t.hiresFix} {hires.scale.toFixed(2)}×
                       </span>
                     )}
                     {faceFix.enabled && (
                       <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-200">
-                        Face Fix
+                        {t.faceFix}
                       </span>
                     )}
                     {handFix.enabled && (
                       <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
-                        Hand Fix
+                        {t.handFix}
                       </span>
                     )}
                     {showImg2Img && initImageDataUrl && (
                       <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-200">
-                        Img2Img
+                        {t.img2img}
                       </span>
                     )}
                   </div>
@@ -2315,12 +2350,12 @@ export default function App() {
                   {refineBusy ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Refining...
+                      {t.refining}
                     </>
                   ) : (
                     <>
                       <Wand2 className="h-3.5 w-3.5" />
-                      Run Refine Pass
+                      {t.runRefinePass}
                     </>
                   )}
                 </button>
@@ -2338,7 +2373,7 @@ export default function App() {
                   ) : (
                     <>
                       <Square className="h-3.5 w-3.5 fill-current" />
-                      Cancel ({jobStage || "running"}
+                      {t.cancel} ({jobStage || t.working}
                       {jobProgress && jobProgress.steps > 0
                         ? ` ${jobProgress.step}/${jobProgress.steps}`
                         : ""}
@@ -2354,11 +2389,11 @@ export default function App() {
                 >
                   {mode === "inpaint" ? (
                     <>
-                      <Paintbrush className="h-3.5 w-3.5" /> Inpaint Masked Area
+                      <Paintbrush className="h-3.5 w-3.5" /> {t.inpaintMasked}
                     </>
                   ) : (
                     <>
-                      <Sparkles className="h-3.5 w-3.5" /> Generate
+                      <Sparkles className="h-3.5 w-3.5" /> {t.generate}
                     </>
                   )}
                 </button>
@@ -2380,7 +2415,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/40">
                     <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
-                    AI Agent Controlling
+                    {t.aiControlling}
                   </span>
                   {mcpActivity.model && (
                     <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-[11px] text-zinc-200">
@@ -2421,7 +2456,7 @@ export default function App() {
                     onClick={() => setPrompt(mcpActivity.prompt ?? "")}
                     className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/25"
                   >
-                    Copy AI Prompt
+                    {t.copyAiPrompt}
                   </button>
                 )}
               </div>
@@ -2438,14 +2473,14 @@ export default function App() {
               <div className="flex items-center justify-between border-b border-white/8 bg-[#12141a] px-4 py-2.5">
                 <div className="flex items-center gap-3">
                   <span className="text-xs font-semibold text-white">
-                    Gallery ({filteredGallery.length})
+                    {t.galleryTitle} ({filteredGallery.length})
                   </span>
                   <div className="relative w-64">
                     <Search className="pointer-events-none absolute top-1.5 left-2.5 h-3.5 w-3.5 text-zinc-500" />
                     <input
                       value={gallerySearch}
                       onChange={(e) => setGallerySearch(e.target.value)}
-                      placeholder="Filter by prompt or model..."
+                      placeholder={t.filterGallery}
                       className="w-full rounded-md border border-white/10 bg-[#0c0d11] py-1 pr-2.5 pl-8 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
                     />
                   </div>
@@ -2454,7 +2489,7 @@ export default function App() {
                   onClick={() => api.openOutputFolder()}
                   className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/10"
                 >
-                  <FolderOpen className="h-3.5 w-3.5" /> Open Folder
+                  <FolderOpen className="h-3.5 w-3.5" /> {t.openFolder}
                 </button>
               </div>
 
@@ -2483,7 +2518,7 @@ export default function App() {
                         {item.meta?.modelLabel ?? item.fileName}
                       </div>
                       <div className="truncate text-[10px] text-zinc-500">
-                        {item.meta?.prompt || "No metadata"}
+                        {item.meta?.prompt || t.noMetadata}
                       </div>
                     </div>
                     <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition group-hover:opacity-100">
@@ -2519,6 +2554,7 @@ export default function App() {
           ) : mode === "inpaint" ? (
             /* Inpaint Interactive Canvas */
             <InpaintCanvas
+              t={t}
               imageSrc={inpaintBaseSrc}
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
@@ -2560,19 +2596,19 @@ export default function App() {
                       onClick={() => openInInpaint(activeItem)}
                       className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
                     >
-                      <Paintbrush className="h-3.5 w-3.5" /> Inpaint
+                      <Paintbrush className="h-3.5 w-3.5" /> {t.modeInpaint}
                     </button>
                     <button
                       onClick={() => setMode("refine")}
                       className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
                     >
-                      <Wand2 className="h-3.5 w-3.5" /> Refine
+                      <Wand2 className="h-3.5 w-3.5" /> {t.modeRefine}
                     </button>
                     <button
                       onClick={() => sendToImg2Img(activeItem)}
                       className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
                     >
-                      <ImageIcon className="h-3.5 w-3.5" /> Img2Img
+                      <ImageIcon className="h-3.5 w-3.5" /> {t.img2img}
                     </button>
                     {activeItem.meta && (
                       <>
@@ -2580,27 +2616,27 @@ export default function App() {
                           onClick={() => setSeed(activeItem.meta!.seed)}
                           className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
                         >
-                          <Dices className="h-3.5 w-3.5" /> Seed
+                          <Dices className="h-3.5 w-3.5" /> {t.reuseSeed}
                         </button>
                         <button
                           onClick={() => reuseParams(activeItem)}
                           className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
                         >
-                          <RotateCcw className="h-3.5 w-3.5" /> Reuse
+                          <RotateCcw className="h-3.5 w-3.5" /> {t.reuseAll}
                         </button>
                       </>
                     )}
                     <button
                       onClick={() => api.revealFile(activeItem.filePath)}
                       className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
-                      title="Show in Explorer"
+                      title={t.showInExplorer}
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                     </button>
                     <button
                       onClick={() => handleDelete(activeItem)}
                       className="rounded p-1 text-zinc-300 hover:bg-red-500/20 hover:text-red-300"
-                      title="Delete"
+                      title={t.delete}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -2610,11 +2646,10 @@ export default function App() {
                 <div className="flex flex-col items-center gap-2 text-center text-zinc-500">
                   <Sparkles className="h-8 w-8 text-zinc-700" />
                   <div className="text-sm font-medium text-zinc-400">
-                    Ready to generate
+                    {t.readyTitle}
                   </div>
                   <div className="max-w-xs text-xs text-zinc-600">
-                    Pick an Anima or IllustriousXL model above, type your
-                    prompt, and hit Ctrl+Enter.
+                    {t.readySubtitle}
                   </div>
                 </div>
               )}
@@ -2760,20 +2795,21 @@ export default function App() {
       {showSettings && config && (
         <SettingsModal
           config={config}
+          t={t}
           onClose={() => setShowSettings(false)}
           onSave={async (nextCfg, restart) => {
             const st = await api.saveConfig(nextCfg, restart);
             setConfig(nextCfg);
             setServerStatus(st);
-            if (st.state === "ready") {
+            if (restart && st.state === "ready") {
               await loadCatalogAndGallery();
             }
           }}
         />
       )}
 
-      {showLogs && <LogsDrawer onClose={() => setShowLogs(false)} />}
-      {showMcp && <McpModal onClose={() => setShowMcp(false)} />}
+      {showLogs && <LogsDrawer t={t} onClose={() => setShowLogs(false)} />}
+      {showMcp && <McpModal t={t} onClose={() => setShowMcp(false)} />}
     </div>
   );
 }
