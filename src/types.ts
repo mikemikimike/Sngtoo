@@ -161,6 +161,9 @@ export interface GenerationMeta {
   modelSlots: Record<string, string>;
   width: number;
   height: number;
+  /** Pre-Hires base dimensions when recorded. */
+  baseWidth?: number | null;
+  baseHeight?: number | null;
   steps: number;
   cfgScale: number;
   samplingMethod: string;
@@ -173,8 +176,11 @@ export interface GenerationMeta {
   createdAt: string;
   elapsedMs?: number | null;
   hiresEnabled?: boolean;
+  hires?: HiresOptions | null;
   facesFixed?: number;
+  faceFix?: DetailerOptions | null;
   handsFixed?: number;
+  handFix?: DetailerOptions | null;
   upscaledWith?: string | null;
   controlNetLabel?: string | null;
   controlType?: string | null;

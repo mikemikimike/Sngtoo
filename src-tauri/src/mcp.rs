@@ -806,33 +806,76 @@ async fn handle_tool_call(
                 model_slots: used_slots,
                 width: fw,
                 height: fh,
-                steps: 16,
-                cfg_scale: 4.5,
-                sampling_method: "euler".into(),
-                scheduler: "discrete".into(),
-                clip_skip: -1,
+                base_width: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.base_width.or(Some(m.width))),
+                base_height: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.base_height.or(Some(m.height))),
+                steps: existing_meta.as_ref().map(|m| m.steps).unwrap_or(16),
+                cfg_scale: existing_meta.as_ref().map(|m| m.cfg_scale).unwrap_or(4.5),
+                sampling_method: existing_meta
+                    .as_ref()
+                    .map(|m| m.sampling_method.clone())
+                    .unwrap_or_else(|| "euler".into()),
+                scheduler: existing_meta
+                    .as_ref()
+                    .map(|m| m.scheduler.clone())
+                    .unwrap_or_else(|| "discrete".into()),
+                clip_skip: existing_meta.as_ref().map(|m| m.clip_skip).unwrap_or(-1),
                 seed: existing_meta.as_ref().map(|m| m.seed).unwrap_or(0),
-                batch_count: 1,
-                strength: 0.38,
+                batch_count: existing_meta.as_ref().map(|m| m.batch_count).unwrap_or(1),
+                strength: existing_meta.as_ref().map(|m| m.strength).unwrap_or(0.38),
                 loras: existing_meta
                     .as_ref()
                     .map(|m| m.loras.clone())
                     .unwrap_or_default(),
                 created_at: chrono::Local::now().to_rfc3339(),
-                elapsed_ms: None,
-                hires_enabled: false,
-                faces_fixed,
-                hands_fixed,
+                elapsed_ms: existing_meta.as_ref().and_then(|m| m.elapsed_ms),
+                hires_enabled: existing_meta.as_ref().map(|m| m.hires_enabled).unwrap_or(false),
+                hires: existing_meta.as_ref().and_then(|m| m.hires.clone()),
+                faces_fixed: existing_meta.as_ref().map(|m| m.faces_fixed).unwrap_or(0) + faces_fixed,
+                face_fix: if face_enabled {
+                    Some(DetailerOptions {
+                        enabled: true,
+                        confidence: 0.35,
+                        denoising_strength: 0.38,
+                        steps: 16,
+                        padding: 0.35,
+                        crop_size: 512,
+                        max_detections: 4,
+                        prompt_override: String::new(),
+                    })
+                } else {
+                    existing_meta.as_ref().and_then(|m| m.face_fix.clone())
+                },
+                hands_fixed: existing_meta.as_ref().map(|m| m.hands_fixed).unwrap_or(0) + hands_fixed,
+                hand_fix: if hand_enabled {
+                    Some(DetailerOptions {
+                        enabled: true,
+                        confidence: 0.35,
+                        denoising_strength: 0.42,
+                        steps: 18,
+                        padding: 0.4,
+                        crop_size: 512,
+                        max_detections: 4,
+                        prompt_override: String::new(),
+                    })
+                } else {
+                    existing_meta.as_ref().and_then(|m| m.hand_fix.clone())
+                },
                 upscaled_with: if upscaler.is_empty() {
-                    None
+                    existing_meta.as_ref().and_then(|m| m.upscaled_with.clone())
                 } else {
                     Some(upscaler.to_string())
                 },
-                control_net_label: None,
-                control_type: None,
-                control_strength: None,
-                vae_tiling: false,
-                circular_mode: None,
+                control_net_label: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.control_net_label.clone()),
+                control_type: existing_meta.as_ref().and_then(|m| m.control_type.clone()),
+                control_strength: existing_meta.as_ref().and_then(|m| m.control_strength),
+                vae_tiling: existing_meta.as_ref().map(|m| m.vae_tiling).unwrap_or(false),
+                circular_mode: existing_meta.as_ref().and_then(|m| m.circular_mode.clone()),
             };
 
             let item = save_png_and_meta(

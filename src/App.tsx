@@ -1158,14 +1158,24 @@ export default function App() {
         ? Math.max(256, Math.round(inpaintExportDims.h / 64) * 64)
         : height;
 
+    const cleanFaceFix: DetailerOptions | null =
+      !isInpaint && faceFix.enabled
+        ? { ...faceFix, promptOverride: stripPromptComments(faceFix.promptOverride) }
+        : null;
+    const cleanHandFix: DetailerOptions | null =
+      !isInpaint && handFix.enabled
+        ? { ...handFix, promptOverride: stripPromptComments(handFix.promptOverride) }
+        : null;
+
     const job: QueuedGeneration = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      detailer: isInpaint
-        ? null
-        : {
-            faceFix: { ...faceFix },
-            handFix: { ...handFix },
-          },
+      detailer:
+        cleanFaceFix || cleanHandFix
+          ? {
+              faceFix: cleanFaceFix ?? { ...faceFix, enabled: false },
+              handFix: cleanHandFix ?? { ...handFix, enabled: false },
+            }
+          : null,
       req: {
         prompt: cleanPrompt,
         negativePrompt: cleanNegative,
@@ -1194,8 +1204,8 @@ export default function App() {
         strength: isInpaint ? inpaintStrength : strength,
         preview: previewMode,
         hires: !isInpaint && hires.enabled ? { ...hires } : null,
-        faceFix: null,
-        handFix: null,
+        faceFix: cleanFaceFix,
+        handFix: cleanHandFix,
         vaeTiling,
         circularMode: isInpaint ? "none" : circularMode,
       },
@@ -1463,8 +1473,17 @@ export default function App() {
     promptNeedsFitRef.current = true;
     setPrompt(m.prompt);
     setNegativePrompt(m.negativePrompt);
-    setWidth(m.width);
-    setHeight(m.height);
+    // Restore pre-Hires base dimensions when recorded so enabling Hires does not double-scale.
+    if (m.baseWidth && m.baseHeight) {
+      setWidth(m.baseWidth);
+      setHeight(m.baseHeight);
+    } else if (m.hires?.enabled && m.hires.scale > 1) {
+      setWidth(Math.max(256, Math.round(m.width / m.hires.scale / 64) * 64));
+      setHeight(Math.max(256, Math.round(m.height / m.hires.scale / 64) * 64));
+    } else {
+      setWidth(m.width);
+      setHeight(m.height);
+    }
     setSteps(m.steps);
     setCfgScale(m.cfgScale);
     setSamplingMethod(m.samplingMethod);
@@ -1475,8 +1494,32 @@ export default function App() {
       setStrength(m.strength);
     }
     setSelectedLoras(m.loras ?? []);
-    if (typeof m.hiresEnabled === "boolean") {
+    if (m.hires) {
+      setHires((prev) => ({
+        ...prev,
+        ...m.hires,
+        enabled: Boolean(m.hires?.enabled),
+      }));
+    } else if (typeof m.hiresEnabled === "boolean") {
       setHires((prev) => ({ ...prev, enabled: Boolean(m.hiresEnabled) }));
+    }
+    if (m.faceFix) {
+      setFaceFix((prev) => ({
+        ...prev,
+        ...m.faceFix,
+        enabled: Boolean(m.faceFix?.enabled),
+      }));
+    } else {
+      setFaceFix((prev) => ({ ...prev, enabled: (m.facesFixed ?? 0) > 0 }));
+    }
+    if (m.handFix) {
+      setHandFix((prev) => ({
+        ...prev,
+        ...m.handFix,
+        enabled: Boolean(m.handFix?.enabled),
+      }));
+    } else {
+      setHandFix((prev) => ({ ...prev, enabled: (m.handsFixed ?? 0) > 0 }));
     }
     if (typeof m.vaeTiling === "boolean") setVaeTiling(m.vaeTiling);
     if (m.circularMode && ["none", "both", "x", "y"].includes(m.circularMode)) {
@@ -4267,21 +4310,41 @@ export default function App() {
                 </span>
                 <span className="text-zinc-600">·</span>
                 <span className="font-mono">seed {activeItem.meta.seed}</span>
-                {activeItem.meta.hiresEnabled && (
+                {(activeItem.meta.hiresEnabled || activeItem.meta.hires?.enabled) && (
                   <span className="rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
                     Hires
+                    {activeItem.meta.hires?.scale
+                      ? ` ${activeItem.meta.hires.scale.toFixed(2)}×`
+                      : ""}
                   </span>
                 )}
-                {(activeItem.meta.facesFixed ?? 0) > 0 && (
+                {((activeItem.meta.facesFixed ?? 0) > 0 ||
+                  activeItem.meta.faceFix?.enabled) && (
                   <span className="rounded bg-emerald-500/20 px-1.5 text-xs text-emerald-200">
-                    Face×{activeItem.meta.facesFixed}
+                    {(activeItem.meta.facesFixed ?? 0) > 0
+                      ? `Face×${activeItem.meta.facesFixed}`
+                      : "Face"}
                   </span>
                 )}
-                {(activeItem.meta.handsFixed ?? 0) > 0 && (
+                {((activeItem.meta.handsFixed ?? 0) > 0 ||
+                  activeItem.meta.handFix?.enabled) && (
                   <span className="rounded bg-amber-500/20 px-1.5 text-xs text-amber-200">
-                    Hand×{activeItem.meta.handsFixed}
+                    {(activeItem.meta.handsFixed ?? 0) > 0
+                      ? `Hand×${activeItem.meta.handsFixed}`
+                      : "Hand"}
                   </span>
                 )}
+                {activeItem.meta.vaeTiling && (
+                  <span className="rounded bg-cyan-500/20 px-1.5 text-xs text-cyan-200">
+                    VAE Tile
+                  </span>
+                )}
+                {activeItem.meta.circularMode &&
+                  activeItem.meta.circularMode !== "none" && (
+                    <span className="rounded bg-teal-500/20 px-1.5 text-xs text-teal-200">
+                      Tile:{String(activeItem.meta.circularMode).toUpperCase()}
+                    </span>
+                  )}
                 {activeItem.meta.controlType && (
                   <span className="rounded bg-fuchsia-500/20 px-1.5 text-xs text-fuchsia-200">
                     CN: {activeItem.meta.controlType}

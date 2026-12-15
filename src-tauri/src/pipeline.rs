@@ -56,6 +56,10 @@ pub struct GenerationMeta {
     pub model_slots: HashMap<String, String>,
     pub width: u32,
     pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_height: Option<u32>,
     pub steps: u32,
     pub cfg_scale: f32,
     pub sampling_method: String,
@@ -69,10 +73,16 @@ pub struct GenerationMeta {
     pub elapsed_ms: Option<u64>,
     #[serde(default)]
     pub hires_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hires: Option<HiresOptions>,
     #[serde(default)]
     pub faces_fixed: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_fix: Option<DetailerOptions>,
     #[serde(default)]
     pub hands_fixed: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_fix: Option<DetailerOptions>,
     #[serde(default)]
     pub upscaled_with: Option<String>,
     #[serde(default)]
@@ -907,6 +917,12 @@ where
 {
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    if let Some(ref mut ff) = req.face_fix {
+        ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
+    }
+    if let Some(ref mut hf) = req.hand_fix {
+        hf.prompt_override = strip_prompt_comments(&hf.prompt_override);
+    }
     let actual_seed = resolve_seed(req.seed);
     let body = build_img_gen_payload(&req, actual_seed);
 
@@ -1071,6 +1087,8 @@ where
             model_slots: req.model_slots.clone(),
             width: final_w,
             height: final_h,
+            base_width: Some(req.width),
+            base_height: Some(req.height),
             steps: req.steps,
             cfg_scale: req.cfg_scale,
             sampling_method: req.sampling_method.clone(),
@@ -1083,8 +1101,11 @@ where
             created_at: Local::now().to_rfc3339(),
             elapsed_ms: Some(started_wall.elapsed().as_millis() as u64),
             hires_enabled: req.hires.as_ref().map(|h| h.enabled).unwrap_or(false),
+            hires: req.hires.clone().filter(|h| h.enabled),
             faces_fixed,
+            face_fix: req.face_fix.clone().filter(|f| f.enabled),
             hands_fixed,
+            hand_fix: req.hand_fix.clone().filter(|h| h.enabled),
             upscaled_with: None,
             control_net_label: req.model_slots.get("control_net").cloned(),
             control_type: req.control_type.clone(),

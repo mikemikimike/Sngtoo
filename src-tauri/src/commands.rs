@@ -287,6 +287,12 @@ pub async fn submit_generation(
 ) -> Result<Value, String> {
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    if let Some(ref mut ff) = req.face_fix {
+        ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
+    }
+    if let Some(ref mut hf) = req.hand_fix {
+        hf.prompt_override = strip_prompt_comments(&hf.prompt_override);
+    }
     if req.prompt.is_empty() {
         return Err("Prompt is empty after removing comments.".into());
     }
@@ -332,6 +338,8 @@ pub async fn submit_generation(
             model_slots: req.model_slots,
             width: req.width,
             height: req.height,
+            base_width: Some(req.width),
+            base_height: Some(req.height),
             steps: req.steps,
             cfg_scale: req.cfg_scale,
             sampling_method: req.sampling_method,
@@ -344,8 +352,11 @@ pub async fn submit_generation(
             created_at: Local::now().to_rfc3339(),
             elapsed_ms: None,
             hires_enabled: req.hires.as_ref().map(|h| h.enabled).unwrap_or(false),
+            hires: req.hires.clone().filter(|h| h.enabled),
             faces_fixed: 0,
+            face_fix: req.face_fix.clone().filter(|f| f.enabled),
             hands_fixed: 0,
+            hand_fix: req.hand_fix.clone().filter(|h| h.enabled),
             upscaled_with: None,
             control_net_label,
             control_type: req.control_type.clone(),
@@ -473,6 +484,12 @@ pub async fn refine_image(
 ) -> Result<RefineResponse, String> {
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    if let Some(ref mut ff) = req.face_fix {
+        ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
+    }
+    if let Some(ref mut hf) = req.hand_fix {
+        hf.prompt_override = strip_prompt_comments(&hf.prompt_override);
+    }
     let base = engine_base_url(&state).await?;
     let cfg = state.config.lock().await.clone();
 
@@ -587,6 +604,14 @@ pub async fn refine_image(
         tag_parts.join("_")
     };
 
+    let existing_meta = crate::png_meta::read_meta_for_image(&src_path);
+    let refine_ms = started.elapsed().as_millis() as u64;
+    let total_elapsed = existing_meta
+        .as_ref()
+        .and_then(|m| m.elapsed_ms)
+        .map(|prev| prev.saturating_add(refine_ms))
+        .or(Some(refine_ms));
+
     let meta = GenerationMeta {
         prompt: req.prompt,
         negative_prompt: req.negative_prompt,
@@ -595,30 +620,58 @@ pub async fn refine_image(
         model_slots: req.model_slots,
         width: fw,
         height: fh,
-        steps: req.face_fix.as_ref().map(|f| f.steps).unwrap_or(16),
+        base_width: existing_meta
+            .as_ref()
+            .and_then(|m| m.base_width.or(Some(m.width))),
+        base_height: existing_meta
+            .as_ref()
+            .and_then(|m| m.base_height.or(Some(m.height))),
+        steps: existing_meta
+            .as_ref()
+            .map(|m| m.steps)
+            .unwrap_or_else(|| req.face_fix.as_ref().map(|f| f.steps).unwrap_or(16)),
         cfg_scale: req.cfg_scale,
         sampling_method: req.sampling_method,
         scheduler: req.scheduler,
         clip_skip: req.clip_skip,
         seed: actual_seed,
-        batch_count: 1,
-        strength: req
-            .face_fix
+        batch_count: existing_meta.as_ref().map(|m| m.batch_count).unwrap_or(1),
+        strength: existing_meta
             .as_ref()
-            .map(|f| f.denoising_strength)
-            .unwrap_or(0.38),
+            .map(|m| m.strength)
+            .unwrap_or_else(|| {
+                req.face_fix
+                    .as_ref()
+                    .map(|f| f.denoising_strength)
+                    .unwrap_or(0.38)
+            }),
         loras: req.loras,
         created_at: Local::now().to_rfc3339(),
-        elapsed_ms: Some(started.elapsed().as_millis() as u64),
-        hires_enabled: false,
-        faces_fixed,
-        hands_fixed,
-        upscaled_with: upscaled_with.clone(),
-        control_net_label: None,
-        control_type: None,
-        control_strength: None,
-        vae_tiling: false,
-        circular_mode: None,
+        elapsed_ms: total_elapsed,
+        hires_enabled: existing_meta.as_ref().map(|m| m.hires_enabled).unwrap_or(false),
+        hires: existing_meta.as_ref().and_then(|m| m.hires.clone()),
+        faces_fixed: existing_meta.as_ref().map(|m| m.faces_fixed).unwrap_or(0) + faces_fixed,
+        face_fix: req
+            .face_fix
+            .clone()
+            .filter(|f| f.enabled)
+            .or_else(|| existing_meta.as_ref().and_then(|m| m.face_fix.clone())),
+        hands_fixed: existing_meta.as_ref().map(|m| m.hands_fixed).unwrap_or(0) + hands_fixed,
+        hand_fix: req
+            .hand_fix
+            .clone()
+            .filter(|h| h.enabled)
+            .or_else(|| existing_meta.as_ref().and_then(|m| m.hand_fix.clone())),
+        upscaled_with: upscaled_with
+            .clone()
+            .or_else(|| existing_meta.as_ref().and_then(|m| m.upscaled_with.clone())),
+        control_net_label: existing_meta
+            .as_ref()
+            .and_then(|m| m.control_net_label.clone()),
+        control_type: existing_meta.as_ref().and_then(|m| m.control_type.clone()),
+        control_strength: existing_meta.as_ref().and_then(|m| m.control_strength),
+        vae_tiling: existing_meta.as_ref().map(|m| m.vae_tiling).unwrap_or(false),
+        circular_mode: existing_meta.as_ref().and_then(|m| m.circular_mode.clone()),
     };
 
     let item = save_png_and_meta(
