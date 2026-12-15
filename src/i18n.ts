@@ -2,7 +2,7 @@ export type LanguageCode = "en" | "zh-TW" | "ja";
 
 export const LANGUAGES: { code: LanguageCode; label: string; short: string }[] = [
   { code: "en", label: "English", short: "EN" },
-  { code: "zh-TW", label: "正體中文 (臺灣)", short: "正體" },
+  { code: "zh-TW", label: "正體中文", short: "正體" },
   { code: "ja", label: "日本語", short: "日本語" },
 ];
 
