@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+/*
+ * Font-size scale. All UI text sizes go through these tokens so they can be
+ * enlarged together via the `--ui-scale` variable (set from Settings).
+ * Spacing is rem-based on the 13px root and intentionally left unchanged.
+ */
+@theme {
+  --text-2xs: calc(11px * var(--ui-scale, 1));
+  --text-2xs--line-height: 1.35;
+  --text-xs: calc(12px * var(--ui-scale, 1));
+  --text-xs--line-height: 1.4;
+  --text-sm: calc(13px * var(--ui-scale, 1));
+  --text-sm--line-height: 1.45;
+  --text-base: calc(14px * var(--ui-scale, 1));
+  --text-base--line-height: 1.5;
+}
+
 @layer base {
   * {
     box-sizing: border-box;
@@ -15,6 +31,11 @@
     color: #e6e8ec;
     font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
     font-size: 13px;
+  }
+
+  body,
+  #root {
+    font-size: var(--text-base);
   }
 
   ::-webkit-scrollbar {

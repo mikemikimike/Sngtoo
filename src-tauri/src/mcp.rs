@@ -9,7 +9,8 @@ use crate::detailer::{
 use crate::engine::{ensure_engine_circular_mode, is_server_alive, EngineState};
 use crate::pipeline::{
     build_lora_json, fetch_resolved_models, resolve_seed, run_full_generation_sync,
-    save_png_and_meta, GenerateRequest, GenerationMeta, HiresOptions, LoraSelection,
+    save_png_and_meta, strip_prompt_comments, GenerateRequest, GenerationMeta, HiresOptions,
+    LoraSelection,
 };
 use base64::Engine as _;
 use bytes::Bytes;
@@ -633,9 +634,7 @@ async fn handle_tool_call(
                 return Err("Enable at least one of face_fix, hand_fix, or upscaler.".into());
             }
 
-            let existing_meta = std::fs::read_to_string(src.with_extension("json"))
-                .ok()
-                .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok());
+            let existing_meta = crate::png_meta::read_meta_for_image(&src);
 
             let mut cur_img = image::open(&src).map_err(|e| e.to_string())?;
             let mut faces_fixed = 0usize;
@@ -651,18 +650,22 @@ async fn handle_tool_call(
                 "totalSteps": 0,
             }));
 
-            let prompt = args
-                .get("prompt")
-                .and_then(|v| v.as_str())
-                .map(String::from)
-                .or_else(|| existing_meta.as_ref().map(|m| m.prompt.clone()))
-                .unwrap_or_else(|| "masterpiece, best quality, detailed".into());
-            let negative_prompt = args
-                .get("negative_prompt")
-                .and_then(|v| v.as_str())
-                .map(String::from)
-                .or_else(|| existing_meta.as_ref().map(|m| m.negative_prompt.clone()))
-                .unwrap_or_else(|| "lowres, bad anatomy, bad hands, blurry".into());
+            let prompt = strip_prompt_comments(
+                &args
+                    .get("prompt")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .or_else(|| existing_meta.as_ref().map(|m| m.prompt.clone()))
+                    .unwrap_or_else(|| "masterpiece, best quality, detailed".into()),
+            );
+            let negative_prompt = strip_prompt_comments(
+                &args
+                    .get("negative_prompt")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .or_else(|| existing_meta.as_ref().map(|m| m.negative_prompt.clone()))
+                    .unwrap_or_else(|| "lowres, bad anatomy, bad hands, blurry".into()),
+            );
 
             let mut used_model_label = existing_meta
                 .as_ref()
@@ -676,6 +679,9 @@ async fn handle_tool_call(
                 .as_ref()
                 .map(|m| m.model_slots.clone())
                 .unwrap_or_default();
+
+            let mut used_face_opts: Option<DetailerOptions> = None;
+            let mut used_hand_opts: Option<DetailerOptions> = None;
 
             if face_enabled || hand_enabled {
                 let models = fetch_resolved_models(&base, &ctx.client).await?;
@@ -748,6 +754,7 @@ async fn handle_tool_call(
                     let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, &opts, &dctx).await?;
                     cur_img = next;
                     faces_fixed = cnt;
+                    used_face_opts = Some(opts);
                 }
                 if hand_enabled {
                     let opts = DetailerOptions {
@@ -763,6 +770,7 @@ async fn handle_tool_call(
                     let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, &opts, &dctx).await?;
                     cur_img = next;
                     hands_fixed = cnt;
+                    used_hand_opts = Some(opts);
                 }
             }
 
@@ -803,33 +811,52 @@ async fn handle_tool_call(
                 model_slots: used_slots,
                 width: fw,
                 height: fh,
-                steps: 16,
-                cfg_scale: 4.5,
-                sampling_method: "euler".into(),
-                scheduler: "discrete".into(),
-                clip_skip: -1,
+                base_width: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.base_width.or(Some(m.width))),
+                base_height: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.base_height.or(Some(m.height))),
+                steps: existing_meta.as_ref().map(|m| m.steps).unwrap_or(16),
+                cfg_scale: existing_meta.as_ref().map(|m| m.cfg_scale).unwrap_or(4.5),
+                sampling_method: existing_meta
+                    .as_ref()
+                    .map(|m| m.sampling_method.clone())
+                    .unwrap_or_else(|| "euler".into()),
+                scheduler: existing_meta
+                    .as_ref()
+                    .map(|m| m.scheduler.clone())
+                    .unwrap_or_else(|| "discrete".into()),
+                clip_skip: existing_meta.as_ref().map(|m| m.clip_skip).unwrap_or(-1),
                 seed: existing_meta.as_ref().map(|m| m.seed).unwrap_or(0),
-                batch_count: 1,
-                strength: 0.38,
+                batch_count: existing_meta.as_ref().map(|m| m.batch_count).unwrap_or(1),
+                strength: existing_meta.as_ref().map(|m| m.strength).unwrap_or(0.38),
                 loras: existing_meta
                     .as_ref()
                     .map(|m| m.loras.clone())
                     .unwrap_or_default(),
                 created_at: chrono::Local::now().to_rfc3339(),
-                elapsed_ms: None,
-                hires_enabled: false,
-                faces_fixed,
-                hands_fixed,
+                elapsed_ms: existing_meta.as_ref().and_then(|m| m.elapsed_ms),
+                hires_enabled: existing_meta.as_ref().map(|m| m.hires_enabled).unwrap_or(false),
+                hires: existing_meta.as_ref().and_then(|m| m.hires.clone()),
+                faces_fixed: existing_meta.as_ref().map(|m| m.faces_fixed).unwrap_or(0) + faces_fixed,
+                face_fix: used_face_opts
+                    .or_else(|| existing_meta.as_ref().and_then(|m| m.face_fix.clone())),
+                hands_fixed: existing_meta.as_ref().map(|m| m.hands_fixed).unwrap_or(0) + hands_fixed,
+                hand_fix: used_hand_opts
+                    .or_else(|| existing_meta.as_ref().and_then(|m| m.hand_fix.clone())),
                 upscaled_with: if upscaler.is_empty() {
-                    None
+                    existing_meta.as_ref().and_then(|m| m.upscaled_with.clone())
                 } else {
                     Some(upscaler.to_string())
                 },
-                control_net_label: None,
-                control_type: None,
-                control_strength: None,
-                vae_tiling: false,
-                circular_mode: None,
+                control_net_label: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.control_net_label.clone()),
+                control_type: existing_meta.as_ref().and_then(|m| m.control_type.clone()),
+                control_strength: existing_meta.as_ref().and_then(|m| m.control_strength),
+                vae_tiling: existing_meta.as_ref().map(|m| m.vae_tiling).unwrap_or(false),
+                circular_mode: existing_meta.as_ref().and_then(|m| m.circular_mode.clone()),
             };
 
             let item = save_png_and_meta(
@@ -1008,38 +1035,119 @@ async fn handle_http(
     }
 }
 
-pub async fn run_mcp_http_server(ctx: McpServerContext) {
-    let (enabled, port) = {
-        let cfg = ctx.config.lock().await;
-        (cfg.mcp_enabled, cfg.mcp_port)
-    };
-    if !enabled {
-        return;
+struct McpRunning {
+    port: u16,
+    shutdown: tokio::sync::watch::Sender<bool>,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+/// Owns the embedded MCP HTTP server so it can be started / stopped at
+/// runtime whenever `mcp_enabled` or `mcp_port` changes.
+#[derive(Default)]
+pub struct McpController {
+    ctx: Option<McpServerContext>,
+    running: Option<McpRunning>,
+    last_error: Option<String>,
+}
+
+pub type SharedMcpController = Arc<Mutex<McpController>>;
+
+impl McpController {
+    pub fn set_context(&mut self, ctx: McpServerContext) {
+        self.ctx = Some(ctx);
     }
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let listener = match TcpListener::bind(addr).await {
-        Ok(l) => {
-            let mut eng = ctx.engine.lock().await;
-            eng.push_log(format!("[sngtoo] MCP HTTP server listening on http://127.0.0.1:{port}/mcp"));
-            l
-        }
-        Err(e) => {
-            let mut eng = ctx.engine.lock().await;
-            eng.push_log(format!("[sngtoo] Failed to bind MCP HTTP server on {addr}: {e}"));
-            return;
-        }
-    };
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
 
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.clone()
+    }
+
+    /// Starts, stops or rebinds the server to match the current config.
+    pub async fn sync_with_config(&mut self) -> Result<(), String> {
+        let Some(ctx) = self.ctx.clone() else {
+            return Err("MCP server is not initialized yet".into());
+        };
+        let (enabled, port) = {
+            let cfg = ctx.config.lock().await;
+            (cfg.mcp_enabled, cfg.mcp_port)
+        };
+
+        if !enabled {
+            self.stop(&ctx).await;
+            self.last_error = None;
+            return Ok(());
+        }
+        if self.running.as_ref().is_some_and(|r| r.port == port) {
+            return Ok(());
+        }
+        self.stop(&ctx).await;
+
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let listener = match TcpListener::bind(addr).await {
+            Ok(l) => l,
+            Err(e) => {
+                let msg = format!("Failed to bind MCP HTTP server on {addr}: {e}");
+                ctx.engine.lock().await.push_log(format!("[sngtoo] {msg}"));
+                self.last_error = Some(msg.clone());
+                return Err(msg);
+            }
+        };
+        ctx.engine.lock().await.push_log(format!(
+            "[sngtoo] MCP HTTP server listening on http://127.0.0.1:{port}/mcp"
+        ));
+
+        let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+        let task = tauri::async_runtime::spawn(accept_loop(listener, ctx, shutdown_rx));
+        self.running = Some(McpRunning {
+            port,
+            shutdown,
+            task,
+        });
+        self.last_error = None;
+        Ok(())
+    }
+
+    async fn stop(&mut self, ctx: &McpServerContext) {
+        if let Some(r) = self.running.take() {
+            let _ = r.shutdown.send(true);
+            let _ = r.task.await;
+            ctx.engine
+                .lock()
+                .await
+                .push_log(format!("[sngtoo] MCP HTTP server on port {} stopped", r.port));
+        }
+    }
+}
+
+async fn accept_loop(
+    listener: TcpListener,
+    ctx: McpServerContext,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            continue;
+        let stream = tokio::select! {
+            res = listener.accept() => match res {
+                Ok((stream, _)) => stream,
+                Err(_) => continue,
+            },
+            _ = shutdown_rx.wait_for(|stop| *stop) => break,
         };
         let io = TokioIo::new(stream);
         let ctx_clone = ctx.clone();
+        let mut rx = shutdown_rx.clone();
         tokio::spawn(async move {
             let svc = service_fn(move |req| handle_http(req, ctx_clone.clone()));
-            let _ = http1::Builder::new().serve_connection(io, svc).await;
+            let conn = http1::Builder::new().serve_connection(io, svc);
+            // Dropping the connection future on shutdown closes the socket and
+            // cancels any in-flight tool call.
+            tokio::select! {
+                _ = conn => {}
+                _ = rx.wait_for(|stop| *stop) => {}
+            }
         });
     }
+    drop(listener);
 }

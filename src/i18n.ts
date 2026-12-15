@@ -2,7 +2,7 @@ export type LanguageCode = "en" | "zh-TW" | "ja";
 
 export const LANGUAGES: { code: LanguageCode; label: string; short: string }[] = [
   { code: "en", label: "English", short: "EN" },
-  { code: "zh-TW", label: "正體中文 (臺灣)", short: "正體" },
+  { code: "zh-TW", label: "正體中文", short: "正體" },
   { code: "ja", label: "日本語", short: "日本語" },
 ];
 
@@ -35,6 +35,11 @@ export interface TranslationDict {
   engineReady: string;
   engineBooting: string;
   engineOffline: string;
+  updateShort: string;
+  unloadModel: string;
+  unloadingModel: string;
+  noModelLoaded: string;
+  modelUnloaded: string;
   openOutputs: string;
   engineLogs: string;
   settings: string;
@@ -42,6 +47,11 @@ export interface TranslationDict {
   // Prompt tab
   promptLabel: string;
   inpaintPromptLabel: string;
+  promptHelpTitle: string;
+  promptHelpComments: string;
+  promptHelpToggleComment: string;
+  promptHelpGenerate: string;
+  promptHelpWeight: string;
   promptPlaceholderAnima: string;
   promptPlaceholderSdxl: string;
   promptPlaceholderInpaint: string;
@@ -70,8 +80,11 @@ export interface TranslationDict {
   batch: string;
   livePreview: string;
   previewProj: string;
+  previewTae: string;
   previewOff: string;
   previewVae: string;
+  taeSlot: string;
+  taeMissingHint: string;
   clipSkip: string;
 
   // Enhance tab
@@ -99,6 +112,9 @@ export interface TranslationDict {
 
   // Buttons & Status
   generate: string;
+  addToQueue: string;
+  queuedJobs: string;
+  clearQueue: string;
   inpaintMasked: string;
   cancel: string;
   readyTitle: string;
@@ -110,7 +126,17 @@ export interface TranslationDict {
   // Image hover actions
   reuseSeed: string;
   reuseAll: string;
+  applySettings: string;
+  applyAllWithSeed: string;
+  applyAllRandomSeed: string;
+  applyPromptOnly: string;
+  applySeedOnly: string;
+  settingsApplied: string;
+  applyModelMissing: string;
   showInExplorer: string;
+  enlargeImage: string;
+  zoomFit: string;
+  dragToResize: string;
   delete: string;
 
   // Gallery
@@ -211,7 +237,22 @@ export interface TranslationDict {
 
   // Settings Modal
   settingsTitle: string;
+  settingsTabGeneral: string;
+  settingsTabPaths: string;
+  settingsTabEngine: string;
+  settingsTabMcp: string;
+  settingsTabAbout: string;
+  settingsAppearance: string;
+  settingsOutput: string;
+  settingsPerformance: string;
+  settingsAdvancedEngine: string;
+  restartPromptTitle: string;
+  restartPromptDesc: string;
+  restartLater: string;
+  restartNow: string;
+  aboutTagline: string;
   languageLabel: string;
+  uiScaleLabel: string;
   modelDirsLabel: string;
   add: string;
   upscalerDirLabel: string;
@@ -219,6 +260,8 @@ export interface TranslationDict {
   outputDirLabel: string;
   filenameTemplateLabel: string;
   filenamePreview: string;
+  saveIntermediateImages: string;
+  saveIntermediateImagesHint: string;
   enginePort: string;
   mcpPort: string;
   enableMcp: string;
@@ -237,6 +280,9 @@ export interface TranslationDict {
   mcpModalDesc: string;
   listening: string;
   disabled: string;
+  mcpServer: string;
+  mcpStopped: string;
+  mcpToggleHint: string;
   mcpConfigSnippet: string;
   copyJson: string;
   copied: string;
@@ -289,12 +335,22 @@ const en: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "Booting",
   engineOffline: "Offline",
+  updateShort: "Update",
+  unloadModel: "Unload",
+  unloadingModel: "Unloading...",
+  noModelLoaded: "No model loaded",
+  modelUnloaded: "Model unloaded",
   openOutputs: "Open outputs folder",
   engineLogs: "Engine logs",
   settings: "Settings",
 
   promptLabel: "Prompt",
   inpaintPromptLabel: "Inpaint Prompt",
+  promptHelpTitle: "Prompt tips",
+  promptHelpComments: "Line & block comments (stripped before generation and never saved in PNG)",
+  promptHelpToggleComment: "Toggle // comment on current or selected lines",
+  promptHelpGenerate: "Generate now, or add to queue while busy",
+  promptHelpWeight: "Adjust tag emphasis, e.g. (eyes:1.2) or (blur:0.8)",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "Describe what should replace the painted area...",
@@ -322,8 +378,11 @@ const en: TranslationDict = {
   batch: "Batch",
   livePreview: "Live Preview",
   previewProj: "Fast (proj)",
+  previewTae: "TAESD (Fast HD)",
   previewOff: "Off",
   previewVae: "VAE (slow)",
+  taeSlot: "TAESD Preview (optional)",
+  taeMissingHint: "No TAESD selected — put models in vae_approx/ or pick one in Components (falls back to proj).",
   clipSkip: "CLIP Skip",
 
   hiresFix: "Hires Fix",
@@ -348,6 +407,9 @@ const en: TranslationDict = {
   refining: "Refining...",
 
   generate: "Generate",
+  addToQueue: "Add to Queue",
+  queuedJobs: "Queued",
+  clearQueue: "Clear queue",
   inpaintMasked: "Inpaint Masked Area",
   cancel: "Cancel",
   readyTitle: "Ready to generate",
@@ -358,7 +420,17 @@ const en: TranslationDict = {
 
   reuseSeed: "Seed",
   reuseAll: "Reuse",
+  applySettings: "Apply settings",
+  applyAllWithSeed: "All settings (same seed)",
+  applyAllRandomSeed: "All settings (random seed)",
+  applyPromptOnly: "Prompts only",
+  applySeedOnly: "Seed only",
+  settingsApplied: "Applied generation settings from this image",
+  applyModelMissing: "Original model not found ({model}); other settings applied",
   showInExplorer: "Show in Explorer",
+  enlargeImage: "Enlarge image",
+  zoomFit: "Fit",
+  dragToResize: "Drag to resize (double-click to reset)",
   delete: "Delete",
 
   galleryTitle: "Gallery",
@@ -453,8 +525,23 @@ const en: TranslationDict = {
   generateFromDraft: "Generate from Draft",
   img2imgNeedInput: "Add a draft image, draw a sketch/pose, enable ControlNet, or add a reference image first.",
 
-  settingsTitle: "Settings & Paths",
+  settingsTitle: "Settings",
+  settingsTabGeneral: "General",
+  settingsTabPaths: "Paths",
+  settingsTabEngine: "Engine",
+  settingsTabMcp: "MCP",
+  settingsTabAbout: "About",
+  settingsAppearance: "Appearance",
+  settingsOutput: "Output",
+  settingsPerformance: "Performance",
+  settingsAdvancedEngine: "Advanced",
+  restartPromptTitle: "Restart engine?",
+  restartPromptDesc: "You changed paths, port, or engine options. Restart the engine now to apply them.",
+  restartLater: "Save only",
+  restartNow: "Restart now",
+  aboutTagline: "Local desktop studio for stable-diffusion.cpp",
   languageLabel: "Language / 語言 / 言語",
+  uiScaleLabel: "Text size",
   modelDirsLabel: "Model Directories (read-only ComfyUI layout supported)",
   add: "Add",
   upscalerDirLabel: "Upscaler Models Folder (4x-AnimeSharp.pth, RealESRGAN_x2.pth, ...)",
@@ -462,6 +549,8 @@ const en: TranslationDict = {
   outputDirLabel: "Output Folder",
   filenameTemplateLabel: "Save Path & Filename Template",
   filenamePreview: "Preview",
+  saveIntermediateImages: "Keep intermediate images",
+  saveIntermediateImagesHint: "Also save the pre-detailer image before Face/Hand Fix runs",
   enginePort: "Engine Port",
   mcpPort: "MCP HTTP Port",
   enableMcp: "Enable MCP",
@@ -479,6 +568,9 @@ const en: TranslationDict = {
   mcpModalDesc: "Sngtoo hosts a built-in Streamable HTTP MCP server directly inside the app. It is only available while Sngtoo is open, and shuts down automatically when you close the window.",
   listening: "Listening",
   disabled: "Disabled",
+  mcpServer: "MCP server",
+  mcpStopped: "Stopped",
+  mcpToggleHint: "Turn the built-in MCP server on or off (takes effect immediately)",
   mcpConfigSnippet: "MCP Config Snippet",
   copyJson: "Copy JSON",
   copied: "Copied",
@@ -529,12 +621,22 @@ const zhTW: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "啟動中",
   engineOffline: "離線",
+  updateShort: "更新",
+  unloadModel: "卸載",
+  unloadingModel: "卸載中...",
+  noModelLoaded: "未載入模型",
+  modelUnloaded: "已卸載模型",
   openOutputs: "開啟輸出資料夾",
   engineLogs: "引擎日誌",
   settings: "設定",
 
   promptLabel: "正向提示詞",
   inpaintPromptLabel: "局部重繪提示詞",
+  promptHelpTitle: "提示詞輸入說明",
+  promptHelpComments: "支援行註解與區塊註解（算圖前會自動移除，不會存進 PNG）",
+  promptHelpToggleComment: "快速註解／取消註解目前行或選取行",
+  promptHelpGenerate: "立即算圖（算圖中會自動加入佇列）",
+  promptHelpWeight: "括號權重調整，例：(eyes:1.2)、(blur:0.8)",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "描述要替換塗抹區域的內容...",
@@ -562,8 +664,11 @@ const zhTW: TranslationDict = {
   batch: "張數",
   livePreview: "即時預覽",
   previewProj: "快速（proj）",
+  previewTae: "TAESD（快速高清）",
   previewOff: "關閉",
   previewVae: "VAE（較慢）",
+  taeSlot: "TAESD 預覽模型（選填）",
+  taeMissingHint: "尚未選擇 TAESD — 請放入 models/vae_approx/ 或於模型組件指定（未選時改用 proj）。",
   clipSkip: "CLIP 跳層",
 
   hiresFix: "高解析修復",
@@ -588,6 +693,9 @@ const zhTW: TranslationDict = {
   refining: "精修處理中...",
 
   generate: "開始算圖",
+  addToQueue: "加入佇列",
+  queuedJobs: "排程佇列",
+  clearQueue: "清空佇列",
   inpaintMasked: "重繪塗抹區域",
   cancel: "取消",
   readyTitle: "準備就緒",
@@ -598,7 +706,17 @@ const zhTW: TranslationDict = {
 
   reuseSeed: "種子碼",
   reuseAll: "套用參數",
+  applySettings: "套用設定",
+  applyAllWithSeed: "全部設定（相同種子碼）",
+  applyAllRandomSeed: "全部設定（隨機種子碼）",
+  applyPromptOnly: "僅提示詞",
+  applySeedOnly: "僅種子碼",
+  settingsApplied: "已套用這張圖的生成設定",
+  applyModelMissing: "找不到原本的模型（{model}），其餘設定已套用",
   showInExplorer: "在檔案總管中顯示",
+  enlargeImage: "放大檢視",
+  zoomFit: "符合視窗",
+  dragToResize: "拖曳調整寬度（雙擊重設）",
   delete: "刪除",
 
   galleryTitle: "圖庫",
@@ -693,8 +811,23 @@ const zhTW: TranslationDict = {
   generateFromDraft: "依草稿開始算圖",
   img2imgNeedInput: "請先載入草稿圖片、繪製塗鴉／骨架、啟用 ControlNet，或加入參考圖。",
 
-  settingsTitle: "設定與路徑",
+  settingsTitle: "設定",
+  settingsTabGeneral: "一般",
+  settingsTabPaths: "路徑",
+  settingsTabEngine: "引擎",
+  settingsTabMcp: "MCP",
+  settingsTabAbout: "關於",
+  settingsAppearance: "外觀",
+  settingsOutput: "輸出",
+  settingsPerformance: "效能",
+  settingsAdvancedEngine: "進階",
+  restartPromptTitle: "要重啟引擎嗎？",
+  restartPromptDesc: "你變更了路徑、連接埠或引擎參數，需要重啟引擎才會生效。",
+  restartLater: "稍後重啟",
+  restartNow: "立即重啟",
+  aboutTagline: "stable-diffusion.cpp 本機繪圖工作站",
   languageLabel: "介面語言",
+  uiScaleLabel: "文字大小",
   modelDirsLabel: "模型資料夾（唯讀相容 ComfyUI 目錄結構）",
   add: "新增",
   upscalerDirLabel: "放大模型資料夾（4x-AnimeSharp.pth、RealESRGAN_x2.pth 等）",
@@ -702,6 +835,8 @@ const zhTW: TranslationDict = {
   outputDirLabel: "輸出資料夾",
   filenameTemplateLabel: "存檔路徑與檔名格式",
   filenamePreview: "預覽",
+  saveIntermediateImages: "保留中間圖",
+  saveIntermediateImagesHint: "啟用臉部／手部修復時，額外保留修復前的原圖",
   enginePort: "引擎連接埠",
   mcpPort: "MCP 連接埠",
   enableMcp: "啟用 MCP",
@@ -719,6 +854,9 @@ const zhTW: TranslationDict = {
   mcpModalDesc: "Sngtoo 內建 Streamable HTTP MCP 伺服器，僅在開啟 Sngtoo 桌面程式時啟用，關閉視窗即自動停止。",
   listening: "監聽中",
   disabled: "已停用",
+  mcpServer: "MCP 伺服器",
+  mcpStopped: "已停止",
+  mcpToggleHint: "開啟或關閉內建 MCP 伺服器（立即生效）",
   mcpConfigSnippet: "MCP 設定檔範例",
   copyJson: "複製 JSON",
   copied: "已複製",
@@ -769,12 +907,22 @@ const ja: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "起動中",
   engineOffline: "オフライン",
+  updateShort: "更新",
+  unloadModel: "解除",
+  unloadingModel: "解除中...",
+  noModelLoaded: "モデル未読込",
+  modelUnloaded: "モデルを解除しました",
   openOutputs: "出力フォルダを開く",
   engineLogs: "エンジンログ",
   settings: "設定",
 
   promptLabel: "プロンプト",
   inpaintPromptLabel: "インペイントプロンプト",
+  promptHelpTitle: "プロンプト入力のヒント",
+  promptHelpComments: "行・ブロックコメント対応（生成前に自動除去され PNG に残りません）",
+  promptHelpToggleComment: "現在行または選択行の // コメントを切り替え",
+  promptHelpGenerate: "すぐに生成（生成中はキューに追加）",
+  promptHelpWeight: "重み付け構文：例 (eyes:1.2) / (blur:0.8)",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "マスク領域に描く内容を入力...",
@@ -802,8 +950,11 @@ const ja: TranslationDict = {
   batch: "枚数",
   livePreview: "プレビュー",
   previewProj: "高速 (proj)",
+  previewTae: "TAESD (高速・高画質)",
   previewOff: "オフ",
   previewVae: "VAE (低速)",
+  taeSlot: "TAESD プレビュー (任意)",
+  taeMissingHint: "TAESD 未選択 — models/vae_approx/ に配置するかモデル構成で選択してください（未選択時は proj を使用）。",
   clipSkip: "CLIP Skip",
 
   hiresFix: "高解像度修復 (Hires)",
@@ -828,6 +979,9 @@ const ja: TranslationDict = {
   refining: "処理中...",
 
   generate: "生成する",
+  addToQueue: "キューに追加",
+  queuedJobs: "待機キュー",
+  clearQueue: "キューをクリア",
   inpaintMasked: "マスク領域を再生成",
   cancel: "キャンセル",
   readyTitle: "生成の準備ができました",
@@ -838,7 +992,17 @@ const ja: TranslationDict = {
 
   reuseSeed: "シード",
   reuseAll: "設定を再利用",
+  applySettings: "設定を適用",
+  applyAllWithSeed: "すべての設定（同じシード）",
+  applyAllRandomSeed: "すべての設定（ランダムシード）",
+  applyPromptOnly: "プロンプトのみ",
+  applySeedOnly: "シードのみ",
+  settingsApplied: "この画像の生成設定を適用しました",
+  applyModelMissing: "元のモデル（{model}）が見つかりません。その他の設定は適用しました",
   showInExplorer: "エクスプローラーで表示",
+  enlargeImage: "拡大表示",
+  zoomFit: "画面に合わせる",
+  dragToResize: "ドラッグで幅を調整（ダブルクリックでリセット）",
   delete: "削除",
 
   galleryTitle: "ギャラリー",
@@ -933,8 +1097,23 @@ const ja: TranslationDict = {
   generateFromDraft: "下書きから生成",
   img2imgNeedInput: "下書き画像、スケッチ／ポーズ、ControlNet、または参照画像を用意してください。",
 
-  settingsTitle: "設定・パス",
+  settingsTitle: "設定",
+  settingsTabGeneral: "一般",
+  settingsTabPaths: "パス",
+  settingsTabEngine: "エンジン",
+  settingsTabMcp: "MCP",
+  settingsTabAbout: "情報",
+  settingsAppearance: "外観",
+  settingsOutput: "出力",
+  settingsPerformance: "パフォーマンス",
+  settingsAdvancedEngine: "詳細",
+  restartPromptTitle: "エンジンを再起動しますか？",
+  restartPromptDesc: "パス・ポート・エンジン設定を変更しました。反映するにはエンジンの再起動が必要です。",
+  restartLater: "後で再起動",
+  restartNow: "今すぐ再起動",
+  aboutTagline: "stable-diffusion.cpp ローカル描画スタジオ",
   languageLabel: "表示言語",
+  uiScaleLabel: "文字サイズ",
   modelDirsLabel: "モデルフォルダ（ComfyUI 構成を読み取り専用で参照）",
   add: "追加",
   upscalerDirLabel: "アップスケーラーフォルダ（4x-AnimeSharp.pth など）",
@@ -942,6 +1121,8 @@ const ja: TranslationDict = {
   outputDirLabel: "出力フォルダ",
   filenameTemplateLabel: "保存パス・ファイル名テンプレート",
   filenamePreview: "プレビュー",
+  saveIntermediateImages: "中間画像を保存",
+  saveIntermediateImagesHint: "顔・手修復の実行前画像も合わせて保存する",
   enginePort: "エンジンポート",
   mcpPort: "MCP ポート",
   enableMcp: "MCP を有効化",
@@ -959,6 +1140,9 @@ const ja: TranslationDict = {
   mcpModalDesc: "Sngtoo アプリ本体に Streamable HTTP MCP サーバーを内蔵しています。アプリ起動中のみ有効で、終了と同時に停止します。",
   listening: "待機中",
   disabled: "無効",
+  mcpServer: "MCP サーバー",
+  mcpStopped: "停止中",
+  mcpToggleHint: "内蔵 MCP サーバーのオン/オフ（即時反映）",
   mcpConfigSnippet: "MCP 設定スニペット",
   copyJson: "JSON をコピー",
   copied: "コピー済",

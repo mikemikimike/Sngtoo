@@ -5,14 +5,14 @@ use crate::engine::{
     ServerStatus,
 };
 use crate::pipeline::{
-    build_img_gen_payload, build_lora_json, resolve_seed, save_png_and_meta, GalleryItem,
-    GenerateRequest, GenerationMeta, LoraSelection,
+    build_img_gen_payload, build_lora_json, resolve_seed, save_png_and_meta,
+    strip_prompt_comments, GalleryItem, GenerateRequest, GenerationMeta, LoraSelection,
 };
 use base64::Engine as _;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::State;
@@ -24,6 +24,8 @@ pub struct AppState {
     pub client: reqwest::Client,
     pub pending_meta: Arc<Mutex<HashMap<String, GenerationMeta>>>,
     pub saved_jobs: Arc<Mutex<HashMap<String, Vec<GalleryItem>>>>,
+    pub saving_jobs: Arc<Mutex<HashSet<String>>>,
+    pub mcp: crate::mcp::SharedMcpController,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,6 +71,12 @@ pub struct RefineRequest {
     pub hand_fix: Option<DetailerOptions>,
     pub upscaler: Option<String>,
     pub upscale_tile_size: Option<u32>,
+    /// When true, remove the intermediate source image once refined output is saved.
+    #[serde(default)]
+    pub delete_source: bool,
+    /// When true and nothing was modified (0 detections & no upscaler), skip writing a duplicate file.
+    #[serde(default)]
+    pub skip_if_unchanged: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,6 +92,8 @@ pub struct RefineResponse {
 #[serde(rename_all = "camelCase")]
 pub struct McpInfo {
     pub enabled: bool,
+    pub running: bool,
+    pub error: Option<String>,
     pub url: String,
     pub snippet: String,
     pub tools: Vec<String>,
@@ -113,6 +123,9 @@ pub async fn save_config(
         let mut guard = state.config.lock().await;
         *guard = config.clone();
     }
+    // Apply MCP enable/port changes immediately. Bind errors are surfaced via
+    // get_mcp_info rather than failing the whole save.
+    let _ = state.mcp.lock().await.sync_with_config().await;
     if restart {
         start_engine(&state.engine, &config, &state.client).await
     } else {
@@ -158,6 +171,28 @@ pub async fn restart_server(state: State<'_, AppState>) -> Result<ServerStatus, 
 }
 
 #[tauri::command]
+pub async fn get_model_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let base = engine_base_url(&state).await?;
+    let resp = state
+        .client
+        .get(format!("{base}/sdcpp/v1/models/status"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn unload_model(state: State<'_, AppState>) -> Result<ServerStatus, String> {
+    let cfg = state.config.lock().await.clone();
+    let circular = {
+        let g = state.engine.lock().await;
+        g.circular_mode.clone()
+    };
+    crate::engine::start_engine_with_circular(&state.engine, &cfg, &state.client, &circular).await
+}
+
+#[tauri::command]
 pub async fn prepare_for_update(state: State<'_, AppState>) -> Result<(), String> {
     stop_engine(&state.engine).await;
     Ok(())
@@ -171,14 +206,38 @@ pub async fn get_logs(state: State<'_, AppState>) -> Result<Vec<String>, String>
 
 #[tauri::command]
 pub async fn get_mcp_info(state: State<'_, AppState>) -> Result<McpInfo, String> {
+    Ok(build_mcp_info(&state).await)
+}
+
+#[tauri::command]
+pub async fn set_mcp_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<McpInfo, String> {
+    {
+        let mut cfg = state.config.lock().await;
+        cfg.mcp_enabled = enabled;
+        cfg.save()?;
+    }
+    let _ = state.mcp.lock().await.sync_with_config().await;
+    Ok(build_mcp_info(&state).await)
+}
+
+async fn build_mcp_info(state: &State<'_, AppState>) -> McpInfo {
+    let (running, error) = {
+        let ctrl = state.mcp.lock().await;
+        (ctrl.is_running(), ctrl.last_error())
+    };
     let cfg = state.config.lock().await;
     let url = format!("http://127.0.0.1:{}/mcp", cfg.mcp_port);
     let snippet = format!(
         "{{\n  \"mcpServers\": {{\n    \"sngtoo\": {{\n      \"url\": \"{url}\"\n    }}\n  }}\n}}"
     );
 
-    Ok(McpInfo {
+    McpInfo {
         enabled: cfg.mcp_enabled,
+        running,
+        error,
         url,
         snippet,
         tools: vec![
@@ -188,7 +247,7 @@ pub async fn get_mcp_info(state: State<'_, AppState>) -> Result<McpInfo, String>
             "list_gallery".into(),
             "get_engine_status".into(),
         ],
-    })
+    }
 }
 
 #[tauri::command]
@@ -241,6 +300,12 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
 
 #[tauri::command]
 pub async fn refresh_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, String> {
+    let model_dirs = state.config.lock().await.model_dirs.clone();
+    let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs, &cache_root)
+    })
+    .await;
     let base = engine_base_url(&state).await?;
     let _ = state
         .client
@@ -253,8 +318,19 @@ pub async fn refresh_catalog(state: State<'_, AppState>) -> Result<CatalogRespon
 #[tauri::command]
 pub async fn submit_generation(
     state: State<'_, AppState>,
-    req: GenerateRequest,
+    mut req: GenerateRequest,
 ) -> Result<Value, String> {
+    req.prompt = strip_prompt_comments(&req.prompt);
+    req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    if let Some(ref mut ff) = req.face_fix {
+        ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
+    }
+    if let Some(ref mut hf) = req.hand_fix {
+        hf.prompt_override = strip_prompt_comments(&hf.prompt_override);
+    }
+    if req.prompt.is_empty() {
+        return Err("Prompt is empty after removing comments.".into());
+    }
     let cfg = state.config.lock().await.clone();
     ensure_engine_circular_mode(&state.engine, &cfg, &state.client, &req.circular_mode).await?;
     let base = engine_base_url(&state).await?;
@@ -297,6 +373,8 @@ pub async fn submit_generation(
             model_slots: req.model_slots,
             width: req.width,
             height: req.height,
+            base_width: Some(req.width),
+            base_height: Some(req.height),
             steps: req.steps,
             cfg_scale: req.cfg_scale,
             sampling_method: req.sampling_method,
@@ -309,8 +387,11 @@ pub async fn submit_generation(
             created_at: Local::now().to_rfc3339(),
             elapsed_ms: None,
             hires_enabled: req.hires.as_ref().map(|h| h.enabled).unwrap_or(false),
+            hires: req.hires.clone().filter(|h| h.enabled),
             faces_fixed: 0,
+            face_fix: req.face_fix.clone().filter(|f| f.enabled),
             hands_fixed: 0,
+            hand_fix: req.hand_fix.clone().filter(|h| h.enabled),
             upscaled_with: None,
             control_net_label,
             control_type: req.control_type.clone(),
@@ -353,11 +434,24 @@ pub async fn poll_job(
 
     let mut saved_items = Vec::new();
     if status == "completed" {
-        if let Some(existing) = state.saved_jobs.lock().await.get(&job_id) {
-            return Ok(PollJobResponse {
-                raw,
-                saved_items: existing.clone(),
-            });
+        {
+            let saved = state.saved_jobs.lock().await;
+            if let Some(existing) = saved.get(&job_id) {
+                return Ok(PollJobResponse {
+                    raw,
+                    saved_items: existing.clone(),
+                });
+            }
+            let mut saving = state.saving_jobs.lock().await;
+            if !saving.insert(job_id.clone()) {
+                // Another poll is currently saving this completed job; wait for it to finish.
+                let mut pending_raw = raw;
+                pending_raw["status"] = Value::String("generating".to_string());
+                return Ok(PollJobResponse {
+                    raw: pending_raw,
+                    saved_items: Vec::new(),
+                });
+            }
         }
 
         let (output_dir, filename_template) = {
@@ -407,11 +501,11 @@ pub async fn poll_job(
             }
         }
 
-        state
-            .saved_jobs
-            .lock()
-            .await
-            .insert(job_id.clone(), saved_items.clone());
+        {
+            let mut saved = state.saved_jobs.lock().await;
+            saved.insert(job_id.clone(), saved_items.clone());
+            state.saving_jobs.lock().await.remove(&job_id);
+        }
     } else if status == "failed" || status == "cancelled" {
         state.pending_meta.lock().await.remove(&job_id);
     }
@@ -434,8 +528,16 @@ pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<Va
 #[tauri::command]
 pub async fn refine_image(
     state: State<'_, AppState>,
-    req: RefineRequest,
+    mut req: RefineRequest,
 ) -> Result<RefineResponse, String> {
+    req.prompt = strip_prompt_comments(&req.prompt);
+    req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    if let Some(ref mut ff) = req.face_fix {
+        ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
+    }
+    if let Some(ref mut hf) = req.hand_fix {
+        hf.prompt_override = strip_prompt_comments(&hf.prompt_override);
+    }
     let base = engine_base_url(&state).await?;
     let cfg = state.config.lock().await.clone();
 
@@ -550,6 +652,46 @@ pub async fn refine_image(
         tag_parts.join("_")
     };
 
+    let existing_meta = crate::png_meta::read_meta_for_image(&src_path);
+
+    if req.skip_if_unchanged && faces_fixed == 0 && hands_fixed == 0 && upscaled_with.is_none() {
+        let out_root = PathBuf::from(&cfg.output_dir);
+        let rel = src_path
+            .strip_prefix(&out_root)
+            .unwrap_or(&src_path)
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let file_name = src_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let created_at = existing_meta
+            .as_ref()
+            .map(|m| m.created_at.clone())
+            .unwrap_or_else(|| Local::now().to_rfc3339());
+        return Ok(RefineResponse {
+            item: GalleryItem {
+                id: rel,
+                file_path: src_path.to_string_lossy().to_string(),
+                file_name,
+                created_at,
+                meta: existing_meta,
+            },
+            faces_fixed: 0,
+            hands_fixed: 0,
+            upscaled: false,
+        });
+    }
+
+    let refine_ms = started.elapsed().as_millis() as u64;
+    let total_elapsed = existing_meta
+        .as_ref()
+        .and_then(|m| m.elapsed_ms)
+        .map(|prev| prev.saturating_add(refine_ms))
+        .or(Some(refine_ms));
+
     let meta = GenerationMeta {
         prompt: req.prompt,
         negative_prompt: req.negative_prompt,
@@ -558,30 +700,58 @@ pub async fn refine_image(
         model_slots: req.model_slots,
         width: fw,
         height: fh,
-        steps: req.face_fix.as_ref().map(|f| f.steps).unwrap_or(16),
+        base_width: existing_meta
+            .as_ref()
+            .and_then(|m| m.base_width.or(Some(m.width))),
+        base_height: existing_meta
+            .as_ref()
+            .and_then(|m| m.base_height.or(Some(m.height))),
+        steps: existing_meta
+            .as_ref()
+            .map(|m| m.steps)
+            .unwrap_or_else(|| req.face_fix.as_ref().map(|f| f.steps).unwrap_or(16)),
         cfg_scale: req.cfg_scale,
         sampling_method: req.sampling_method,
         scheduler: req.scheduler,
         clip_skip: req.clip_skip,
         seed: actual_seed,
-        batch_count: 1,
-        strength: req
-            .face_fix
+        batch_count: existing_meta.as_ref().map(|m| m.batch_count).unwrap_or(1),
+        strength: existing_meta
             .as_ref()
-            .map(|f| f.denoising_strength)
-            .unwrap_or(0.38),
+            .map(|m| m.strength)
+            .unwrap_or_else(|| {
+                req.face_fix
+                    .as_ref()
+                    .map(|f| f.denoising_strength)
+                    .unwrap_or(0.38)
+            }),
         loras: req.loras,
         created_at: Local::now().to_rfc3339(),
-        elapsed_ms: Some(started.elapsed().as_millis() as u64),
-        hires_enabled: false,
-        faces_fixed,
-        hands_fixed,
-        upscaled_with: upscaled_with.clone(),
-        control_net_label: None,
-        control_type: None,
-        control_strength: None,
-        vae_tiling: false,
-        circular_mode: None,
+        elapsed_ms: total_elapsed,
+        hires_enabled: existing_meta.as_ref().map(|m| m.hires_enabled).unwrap_or(false),
+        hires: existing_meta.as_ref().and_then(|m| m.hires.clone()),
+        faces_fixed: existing_meta.as_ref().map(|m| m.faces_fixed).unwrap_or(0) + faces_fixed,
+        face_fix: req
+            .face_fix
+            .clone()
+            .filter(|f| f.enabled)
+            .or_else(|| existing_meta.as_ref().and_then(|m| m.face_fix.clone())),
+        hands_fixed: existing_meta.as_ref().map(|m| m.hands_fixed).unwrap_or(0) + hands_fixed,
+        hand_fix: req
+            .hand_fix
+            .clone()
+            .filter(|h| h.enabled)
+            .or_else(|| existing_meta.as_ref().and_then(|m| m.hand_fix.clone())),
+        upscaled_with: upscaled_with
+            .clone()
+            .or_else(|| existing_meta.as_ref().and_then(|m| m.upscaled_with.clone())),
+        control_net_label: existing_meta
+            .as_ref()
+            .and_then(|m| m.control_net_label.clone()),
+        control_type: existing_meta.as_ref().and_then(|m| m.control_type.clone()),
+        control_strength: existing_meta.as_ref().and_then(|m| m.control_strength),
+        vae_tiling: existing_meta.as_ref().map(|m| m.vae_tiling).unwrap_or(false),
+        circular_mode: existing_meta.as_ref().and_then(|m| m.circular_mode.clone()),
     };
 
     let item = save_png_and_meta(
@@ -591,6 +761,23 @@ pub async fn refine_image(
         Some(meta),
         &suffix,
     )?;
+
+    if req.delete_source {
+        if let (Ok(canon_out), Ok(canon_src), Ok(canon_saved)) = (
+            std::fs::canonicalize(&cfg.output_dir),
+            std::fs::canonicalize(&src_path),
+            std::fs::canonicalize(&item.file_path),
+        ) {
+            if canon_src.starts_with(&canon_out) && canon_src != canon_saved {
+                let _ = std::fs::remove_file(&canon_src);
+                let legacy_json = canon_src.with_extension("json");
+                if legacy_json.exists() {
+                    let _ = std::fs::remove_file(&legacy_json);
+                }
+            }
+        }
+    }
+
     Ok(RefineResponse {
         item,
         faces_fixed,
@@ -643,10 +830,7 @@ fn collect_gallery_recursive(
             .to_string_lossy()
             .replace('\\', "/");
 
-        let json_path = path.with_extension("json");
-        let meta = std::fs::read_to_string(&json_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok());
+        let meta = crate::png_meta::read_meta_for_image(&path);
 
         let created_at = meta
             .as_ref()

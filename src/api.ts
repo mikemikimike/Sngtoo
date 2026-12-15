@@ -5,6 +5,7 @@ import type {
   GalleryItem,
   GenerateRequest,
   McpInfo,
+  ModelStatus,
   PollJobResponse,
   PromptPreset,
   RefineRequest,
@@ -21,9 +22,13 @@ export const api = {
   deletePreset: (id: string) => invoke<PromptPreset[]>("delete_preset", { id }),
   getServerStatus: () => invoke<ServerStatus>("get_server_status"),
   restartServer: () => invoke<ServerStatus>("restart_server"),
+  getModelStatus: () => invoke<ModelStatus>("get_model_status"),
+  unloadModel: () => invoke<ServerStatus>("unload_model"),
   prepareForUpdate: () => invoke<void>("prepare_for_update"),
   getLogs: () => invoke<string[]>("get_logs"),
   getMcpInfo: () => invoke<McpInfo>("get_mcp_info"),
+  setMcpEnabled: (enabled: boolean) =>
+    invoke<McpInfo>("set_mcp_enabled", { enabled }),
   getCatalog: () => invoke<CatalogResponse>("get_catalog"),
   refreshCatalog: () => invoke<CatalogResponse>("refresh_catalog"),
   submitGeneration: (req: GenerateRequest) =>

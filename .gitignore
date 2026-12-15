@@ -2,6 +2,7 @@ node_modules/
 dist/
 engine/
 outputs/
+cache/
 src-tauri/target/
 sngtoo.json
 *.log

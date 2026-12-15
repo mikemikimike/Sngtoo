@@ -2,30 +2,36 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   ArrowLeftRight,
   Bookmark,
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Dices,
   Download,
   FolderOpen,
-  Globe,
   Grid2x2,
   Hand,
   Image as ImageIcon,
   ImagePlus,
   Images,
+  Info,
   Layers,
+  ListOrdered,
   Loader2,
   Maximize2,
+  Minus,
   Network,
   Paintbrush,
   Plug,
   Plus,
+  Power,
   RefreshCw,
   RotateCcw,
   ScanFace,
@@ -34,13 +40,17 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
-  Terminal,
   Trash2,
   Upload,
   Wand2,
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { applyUiScale } from "./utils/uiScale";
+import {
+  stripPromptComments,
+  toggleLineComments,
+} from "./utils/promptComments";
 import {
   DraftStudioCanvas,
   type DraftSourceMode,
@@ -50,14 +60,15 @@ import {
   type InpaintExportPayload,
   type OutpaintPadding,
 } from "./components/InpaintCanvas";
-import { LogsDrawer } from "./components/LogsDrawer";
+import { GalleryMasonry } from "./components/GalleryMasonry";
+import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import {
   SettingsModal,
   type UpdateStatus,
   type UpdateSummary,
 } from "./components/SettingsModal";
-import { getDict, LANGUAGES, normalizeLang, type LanguageCode } from "./i18n";
+import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import {
   preprocessControlImage,
   type ControlPreprocessor,
@@ -70,15 +81,46 @@ import {
   type ComponentSlotId,
   type DetailerOptions,
   type GalleryItem,
+  type GenerateRequest,
   type HiresOptions,
   type LoraSelection,
+  type ModelStatus,
   type PromptPreset,
   type ServerStatus,
   type SmartModelOption,
 } from "./types";
 
+function formatStatusStage(raw: string): string {
+  const cleaned = raw.replace(/[_]+/g, " ").trim();
+  if (!cleaned) return "";
+  const acronyms: Record<string, string> = {
+    vae: "VAE",
+    tae: "TAESD",
+    taesd: "TAESD",
+    lora: "LoRA",
+    clip: "CLIP",
+    ai: "AI",
+    mcp: "MCP",
+    yolo: "YOLO",
+  };
+  return cleaned
+    .split(/\s+/)
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (acronyms[lower]) return acronyms[lower];
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(" ");
+}
+
 type WorkspaceMode = "create" | "img2img" | "inpaint" | "refine" | "gallery";
 type CreateTab = "prompt" | "params" | "enhance";
+
+interface QueuedGeneration {
+  id: string;
+  req: GenerateRequest;
+  detailer: { faceFix: DetailerOptions; handFix: DetailerOptions } | null;
+}
 
 const CONTROL_TYPES = [
   { id: "openpose", label: "OpenPose" },
@@ -98,22 +140,6 @@ const SIZE_PRESETS = [
   { label: "4:3", sub: "1152×896", w: 1152, h: 896 },
   { label: "3:2", sub: "1216×832", w: 1216, h: 832 },
 ];
-
-const QUICK_TAGS: Record<string, string[]> = {
-  anima: [
-    "masterpiece, best quality",
-    "anime illustration",
-    "soft cinematic lighting",
-    "detailed eyes",
-    "crisp lineart",
-  ],
-  sdxl: [
-    "masterpiece, best quality, newest, absurdres",
-    "highres, detailed background",
-    "dynamic lighting",
-    "expressive eyes",
-  ],
-};
 
 const DEFAULT_SAMPLERS = [
   "euler",
@@ -137,6 +163,71 @@ const DEFAULT_SCHEDULERS = [
   "ays",
 ];
 
+function LoraWeightInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+}) {
+  const [text, setText] = useState(() => value.toFixed(2));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(value.toFixed(2));
+    }
+  }, [value, focused]);
+
+  const commit = (raw: string) => {
+    const parsed = Number.parseFloat(raw.trim());
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.round(Math.min(3, Math.max(-3, parsed)) * 100) / 100;
+      onChange(clamped);
+      setText(clamped.toFixed(2));
+    } else {
+      setText(value.toFixed(2));
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label="LoRA weight"
+      value={text}
+      onFocus={(e) => {
+        setFocused(true);
+        e.currentTarget.select();
+      }}
+      onChange={(e) => {
+        const nextText = e.target.value;
+        setText(nextText);
+        if (/^-?\d*\.?\d+$/.test(nextText.trim())) {
+          const parsed = Number.parseFloat(nextText);
+          if (Number.isFinite(parsed)) {
+            onChange(Math.min(3, Math.max(-3, parsed)));
+          }
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        commit(text);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commit(text);
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          setText(value.toFixed(2));
+          e.currentTarget.blur();
+        }
+      }}
+      className="w-14 rounded border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-right font-mono text-xs text-indigo-300 outline-none focus:border-indigo-400/60"
+    />
+  );
+}
+
 export default function App() {
   const [mode, setMode] = useState<WorkspaceMode>("create");
   const [createTab, setCreateTab] = useState<CreateTab>("prompt");
@@ -150,6 +241,8 @@ export default function App() {
     enginePath: "",
   });
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
+  const [loadedModelStatus, setLoadedModelStatus] = useState<ModelStatus | null>(null);
+  const [unloadingModel, setUnloadingModel] = useState(false);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [gallerySearch, setGallerySearch] = useState("");
   const [activeItem, setActiveItem] = useState<GalleryItem | null>(null);
@@ -175,7 +268,24 @@ export default function App() {
   const [clipSkip, setClipSkip] = useState(-1);
   const [seed, setSeed] = useState(-1);
   const [batchCount, setBatchCount] = useState(1);
-  const [previewMode, setPreviewMode] = useState("proj");
+  const [previewMode, setPreviewMode] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem("sngtoo.previewMode");
+      if (saved === "none" || saved === "proj" || saved === "tae" || saved === "vae") {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return "proj";
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("sngtoo.previewMode", previewMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [previewMode]);
   const [vaeTiling, setVaeTiling] = useState(false);
   const [circularMode, setCircularMode] = useState<CircularMode>("none");
 
@@ -269,6 +379,7 @@ export default function App() {
 
   // Active Job state
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [postProcessStage, setPostProcessStage] = useState<string | null>(null);
   const [jobStage, setJobStage] = useState<string>("");
   const [jobProgress, setJobProgress] = useState<{
@@ -298,14 +409,57 @@ export default function App() {
     previewB64?: string | null;
   } | null>(null);
   const [mcpItemIds, setMcpItemIds] = useState<Set<string>>(() => new Set());
+  const mcpRunning = Boolean(mcpActivity?.active);
 
   // Modals
   const [showSettings, setShowSettings] = useState(false);
-  const [showLogs, setShowLogs] = useState(false);
   const [showMcp, setShowMcp] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [showApplyMenu, setShowApplyMenu] = useState(false);
+  const [showPromptHelp, setShowPromptHelp] = useState(false);
+  const promptHelpRef = useRef<HTMLDivElement | null>(null);
+  const [genQueue, setGenQueue] = useState<QueuedGeneration[]>([]);
+  const [showQueueList, setShowQueueList] = useState(false);
+  const submittingRef = useRef(false);
+  const saveIntermediateRef = useRef(false);
+  saveIntermediateRef.current = Boolean(config?.saveIntermediateImages);
+
+  // Resizable control sidebar (persisted; wider default so controls breathe)
+  const DEFAULT_SIDEBAR_WIDTH = 480;
+  const MIN_SIDEBAR_WIDTH = 320;
+  const MIN_PREVIEW_WIDTH = 300;
+  const clampSidebarWidth = useCallback((w: number) => {
+    const maxW = Math.max(
+      MIN_SIDEBAR_WIDTH,
+      window.innerWidth - 72 - MIN_PREVIEW_WIDTH
+    );
+    return Math.round(Math.min(maxW, Math.max(MIN_SIDEBAR_WIDTH, w)));
+  }, []);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("sngtoo.sidebarWidth"));
+      if (Number.isFinite(saved) && saved >= MIN_SIDEBAR_WIDTH) {
+        return Math.min(saved, Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - 72 - MIN_PREVIEW_WIDTH));
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_SIDEBAR_WIDTH;
+  });
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [applyNotice, setApplyNotice] = useState<{
+    text: string;
+    warn?: boolean;
+  } | null>(null);
+  const applyMenuRef = useRef<HTMLDivElement | null>(null);
+  const applyNoticeTimerRef = useRef<number | null>(null);
+  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const negativeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const promptNeedsFitRef = useRef(false);
 
   // Auto-updater state
   const [appVersion, setAppVersion] = useState("0.2.0");
+  const [isMaximized, setIsMaximized] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>("idle");
   const [updateInfo, setUpdateInfo] = useState<UpdateSummary | null>(null);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
@@ -316,16 +470,99 @@ export default function App() {
   const lang: LanguageCode = normalizeLang(config?.language);
   const t = useMemo(() => getDict(lang), [lang]);
 
-  const switchLanguage = async (nextLang: LanguageCode) => {
-    if (!config) return;
-    const updated = { ...config, language: nextLang };
-    setConfig(updated);
-    try {
-      await api.saveConfig(updated, false);
-    } catch {
-      // keep local state even if disk write fails
-    }
-  };
+  // Apply the saved UI text size (re-applied when Settings closes so a
+  // cancelled live preview is reverted).
+  useEffect(() => {
+    applyUiScale(config?.uiScale);
+  }, [config?.uiScale, showSettings]);
+
+  // Auto-grow prompt textareas when long prompts are imported, pasted, or wrap.
+  useEffect(() => {
+    const shrinkToFit = promptNeedsFitRef.current;
+    promptNeedsFitRef.current = false;
+
+    const fit = (
+      el: HTMLTextAreaElement | null,
+      minH: number,
+      maxH: number
+    ) => {
+      if (!el) return;
+      if (shrinkToFit) {
+        el.style.height = "auto";
+        const target = Math.min(maxH, Math.max(minH, el.scrollHeight + 2));
+        el.style.height = `${target}px`;
+      } else if (el.scrollHeight > el.clientHeight + 2) {
+        const target = Math.min(maxH, Math.max(minH, el.scrollHeight + 2));
+        el.style.height = `${target}px`;
+      }
+    };
+
+    const raf = requestAnimationFrame(() => {
+      fit(promptTextareaRef.current, mode === "img2img" ? 76 : 108, 420);
+      fit(negativeTextareaRef.current, 52, 240);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [prompt, negativePrompt, mode, createTab, sidebarWidth]);
+
+  // Keep sidebar width clamped when window resizes
+  useEffect(() => {
+    const onResize = () => setSidebarWidth((w) => clampSidebarWidth(w));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [clampSidebarWidth]);
+
+  const startSidebarResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = sidebarWidth;
+      setResizingSidebar(true);
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      let latest = startW;
+      const onMove = (ev: PointerEvent) => {
+        latest = clampSidebarWidth(startW + (ev.clientX - startX));
+        setSidebarWidth(latest);
+      };
+      const onUp = () => {
+        setResizingSidebar(false);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        try {
+          localStorage.setItem("sngtoo.sidebarWidth", String(latest));
+        } catch {
+          // ignore
+        }
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [clampSidebarWidth, sidebarWidth]
+  );
+
+  // Track window maximized state for the custom title bar restore/maximize icon.
+  useEffect(() => {
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | null = null;
+    win.isMaximized().then(setIsMaximized).catch(() => {});
+    win
+      .onResized(() => {
+        win.isMaximized().then(setIsMaximized).catch(() => {});
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   const handleCheckUpdate = useCallback(async (silent = false) => {
     if (!silent) {
@@ -397,6 +634,7 @@ export default function App() {
       return {
         models: [],
         vaes: [],
+        taes: [],
         textEncoders: [],
         controlNets: [],
         loras: [],
@@ -497,10 +735,20 @@ export default function App() {
     []
   );
 
+  const refreshModelStatus = useCallback(async () => {
+    try {
+      const ms = await api.getModelStatus();
+      setLoadedModelStatus(ms);
+    } catch {
+      // ignore while engine is starting/restarting
+    }
+  }, []);
+
   const loadCatalogAndGallery = useCallback(async () => {
     try {
       const [cat, gal] = await Promise.all([api.getCatalog(), api.listGallery()]);
       setCatalog(cat);
+      setLoadedModelStatus(cat.modelStatus ?? null);
       setGallery(gal);
       setActiveItem((prev) => prev ?? gal[0] ?? null);
 
@@ -672,16 +920,53 @@ export default function App() {
     };
   }, []);
 
+  // Keep latest fallback detailer params in a ref so the polling effect never restarts on edits
+  const pollFallbackRef = useRef({
+    recipeId: "anima",
+    modelLabel: "",
+    effectiveSlots: {} as Record<string, string>,
+    prompt: "",
+    negativePrompt: "",
+    cfgScale: 4.5,
+    samplingMethod: "euler",
+    scheduler: "discrete",
+    clipSkip: -1,
+    seed: -1,
+    selectedLoras: [] as LoraSelection[],
+  });
+  pollFallbackRef.current = {
+    recipeId: currentModel?.recipeId ?? "anima",
+    modelLabel: currentModel?.label ?? "",
+    effectiveSlots,
+    prompt,
+    negativePrompt,
+    cfgScale,
+    samplingMethod,
+    scheduler,
+    clipSkip,
+    seed,
+    selectedLoras,
+  };
+
   // Poll active generation job + auto-run Face/Hand detailer if enabled
   useEffect(() => {
     if (!activeJobId) return;
     let alive = true;
+    let inFlight = false;
+    let fetchedLoadedOnce = false;
     const timer = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const res = await api.pollJob(activeJobId);
         if (!alive) return;
         const raw = res.raw;
         const st = raw.status ?? "";
+
+        if (!fetchedLoadedOnce && st === "generating") {
+          fetchedLoadedOnce = true;
+          void refreshModelStatus();
+        }
 
         if (raw.progress) {
           const step = raw.progress.completed ?? raw.progress.step ?? 0;
@@ -705,6 +990,24 @@ export default function App() {
 
         if (st === "completed") {
           clearInterval(timer);
+          const det = pendingDetailerRef.current;
+          pendingDetailerRef.current = null;
+          const willRefine = Boolean(
+            res.savedItems.length > 0 &&
+              det &&
+              (det.faceFix.enabled || det.handFix.enabled)
+          );
+          if (willRefine && det) {
+            const labels = [
+              det.faceFix.enabled ? "faces" : "",
+              det.handFix.enabled ? "hands" : "",
+            ]
+              .filter(Boolean)
+              .join(" & ");
+            // Set postProcessStage BEFORE clearing activeJobId so the queue
+            // drainer never sees a transient idle gap during detailer pass.
+            setPostProcessStage(`Refining ${labels}...`);
+          }
           setActiveJobId(null);
           setJobProgress(null);
           setJobStage("");
@@ -719,49 +1022,53 @@ export default function App() {
             setActiveItem(finalItems[0]);
 
             // Optional post-generation Face / Hand Fix pass
-            const det = pendingDetailerRef.current;
-            pendingDetailerRef.current = null;
-            if (det && (det.faceFix.enabled || det.handFix.enabled)) {
-              const labels = [
-                det.faceFix.enabled ? "faces" : "",
-                det.handFix.enabled ? "hands" : "",
-              ]
-                .filter(Boolean)
-                .join(" & ");
-              setPostProcessStage(`Refining ${labels}...`);
+            if (willRefine && det) {
+              const dropIntermediate = !saveIntermediateRef.current;
+              const fb = pollFallbackRef.current;
+              const refinedList: GalleryItem[] = [];
+              const removedPaths = new Set<string>();
               try {
-                const refinedList: GalleryItem[] = [];
                 for (const item of finalItems) {
                   const m = item.meta;
                   const refRes = await api.refineImage({
                     filePath: item.filePath,
-                    recipe: m?.recipe ?? currentModel?.recipeId ?? "anima",
-                    modelLabel: m?.modelLabel ?? currentModel?.label ?? "",
-                    modelSlots: m?.modelSlots ?? effectiveSlots,
-                    prompt: m?.prompt ?? prompt,
-                    negativePrompt: m?.negativePrompt ?? negativePrompt,
-                    cfgScale: m?.cfgScale ?? cfgScale,
-                    samplingMethod: m?.samplingMethod ?? samplingMethod,
-                    scheduler: m?.scheduler ?? scheduler,
-                    clipSkip: m?.clipSkip ?? clipSkip,
-                    seed: m?.seed ?? seed,
-                    loras: m?.loras ?? selectedLoras,
+                    recipe: m?.recipe ?? fb.recipeId,
+                    modelLabel: m?.modelLabel ?? fb.modelLabel,
+                    modelSlots: m?.modelSlots ?? fb.effectiveSlots,
+                    prompt: m?.prompt ?? fb.prompt,
+                    negativePrompt: m?.negativePrompt ?? fb.negativePrompt,
+                    cfgScale: m?.cfgScale ?? fb.cfgScale,
+                    samplingMethod: m?.samplingMethod ?? fb.samplingMethod,
+                    scheduler: m?.scheduler ?? fb.scheduler,
+                    clipSkip: m?.clipSkip ?? fb.clipSkip,
+                    seed: m?.seed ?? fb.seed,
+                    loras: m?.loras ?? fb.selectedLoras,
                     faceFix: det.faceFix.enabled ? det.faceFix : null,
                     handFix: det.handFix.enabled ? det.handFix : null,
                     upscaler: null,
                     upscaleTileSize: null,
+                    deleteSource: dropIntermediate,
+                    skipIfUnchanged: true,
                   });
                   if (refRes.facesFixed > 0 || refRes.handsFixed > 0) {
                     refinedList.push(refRes.item);
+                    if (dropIntermediate && refRes.item.filePath !== item.filePath) {
+                      removedPaths.add(item.filePath);
+                    }
                   }
-                }
-                if (refinedList.length > 0) {
-                  setGallery((prev) => [...refinedList, ...prev]);
-                  setActiveItem(refinedList[0]);
                 }
               } catch (e) {
                 setErrorMsg(`Detailer error: ${String(e)}`);
               } finally {
+                if (refinedList.length > 0 || removedPaths.size > 0) {
+                  setGallery((prev) => [
+                    ...refinedList,
+                    ...prev.filter((g) => !removedPaths.has(g.filePath)),
+                  ]);
+                  if (refinedList.length > 0) {
+                    setActiveItem(refinedList[0]);
+                  }
+                }
                 setPostProcessStage(null);
               }
             }
@@ -778,9 +1085,7 @@ export default function App() {
           setJobStage("");
           setPreviewB64(null);
           if (st === "failed") {
-            setErrorMsg(
-              raw.error?.message ?? "Generation failed (check Logs for details)"
-            );
+            setErrorMsg(raw.error?.message ?? "Generation failed");
           }
         }
       } catch (e) {
@@ -788,6 +1093,8 @@ export default function App() {
         setErrorMsg(String(e));
         clearInterval(timer);
         setActiveJobId(null);
+      } finally {
+        inFlight = false;
       }
     }, 350);
 
@@ -795,19 +1102,7 @@ export default function App() {
       alive = false;
       clearInterval(timer);
     };
-  }, [
-    activeJobId,
-    currentModel,
-    effectiveSlots,
-    prompt,
-    negativePrompt,
-    cfgScale,
-    samplingMethod,
-    scheduler,
-    clipSkip,
-    seed,
-    selectedLoras,
-  ]);
+  }, [activeJobId, refreshModelStatus]);
 
   const handleDraftSourceModeChange = useCallback(
     (next: DraftSourceMode) => {
@@ -841,11 +1136,64 @@ export default function App() {
     [parsedCatalog.controlNets, controlNetId, controlEnabled, useInitImage]
   );
 
-  const handleGenerate = useCallback(async () => {
-    if (!currentModel || serverStatus.state !== "ready" || activeJobId || postProcessStage) {
+  const startQueuedGeneration = useCallback(async (job: QueuedGeneration) => {
+    submittingRef.current = true;
+    setSubmitting(true);
+    setErrorMsg(null);
+    setPreviewB64(null);
+    setJobStage("submitting");
+    setJobProgress({ step: 0, steps: job.req.steps, percent: 0 });
+    pendingDetailerRef.current = job.detailer;
+    try {
+      const res = await api.submitGeneration(job.req);
+      setActiveJobId(res.id);
+    } catch (e) {
+      pendingDetailerRef.current = null;
+      setErrorMsg(String(e));
+      setJobStage("");
+      setJobProgress(null);
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, []);
+
+  // Automatically start the next queued generation when the engine becomes idle.
+  useEffect(() => {
+    if (
+      genQueue.length === 0 ||
+      activeJobId ||
+      postProcessStage ||
+      refineBusy ||
+      mcpRunning ||
+      submitting ||
+      submittingRef.current ||
+      serverStatus.state !== "ready"
+    ) {
       return;
     }
-    if (!prompt.trim()) {
+    const [next, ...rest] = genQueue;
+    setGenQueue(rest);
+    if (rest.length === 0) setShowQueueList(false);
+    void startQueuedGeneration(next);
+  }, [
+    genQueue,
+    activeJobId,
+    postProcessStage,
+    refineBusy,
+    mcpRunning,
+    submitting,
+    serverStatus.state,
+    startQueuedGeneration,
+  ]);
+
+  const handleGenerate = useCallback(async () => {
+    if (!currentModel || serverStatus.state !== "ready") {
+      return;
+    }
+    const cleanPrompt = stripPromptComments(prompt);
+    const cleanNegative = stripPromptComments(negativePrompt);
+    if (!cleanPrompt) {
       setErrorMsg("Enter a prompt first.");
       return;
     }
@@ -891,7 +1239,7 @@ export default function App() {
         submitSlots = { ...effectiveSlots, control_net: controlNetId };
       }
       if (refImages.length > 0) {
-        submitRefImages = refImages;
+        submitRefImages = [...refImages];
         if (currentModel.family === "anima") {
           submitRecipe = "anima-edit";
         }
@@ -902,31 +1250,46 @@ export default function App() {
       }
     }
 
-    setErrorMsg(null);
-    setPreviewB64(null);
-    setJobStage("submitting");
-    setJobProgress({ step: 0, steps, percent: 0 });
+    const submitW =
+      isInpaint && inpaintExportDims && inpaintExportDims.w > 0
+        ? Math.max(256, Math.round(inpaintExportDims.w / 64) * 64)
+        : width;
+    const submitH =
+      isInpaint && inpaintExportDims && inpaintExportDims.h > 0
+        ? Math.max(256, Math.round(inpaintExportDims.h / 64) * 64)
+        : height;
 
-    pendingDetailerRef.current = isInpaint
-      ? null
-      : {
-          faceFix: { ...faceFix },
-          handFix: { ...handFix },
-        };
+    const cleanFaceFix: DetailerOptions | null =
+      !isInpaint && faceFix.enabled
+        ? { ...faceFix, promptOverride: stripPromptComments(faceFix.promptOverride) }
+        : null;
+    const cleanHandFix: DetailerOptions | null =
+      !isInpaint && handFix.enabled
+        ? { ...handFix, promptOverride: stripPromptComments(handFix.promptOverride) }
+        : null;
 
-    try {
-      const submitW =
-        isInpaint && inpaintExportDims && inpaintExportDims.w > 0
-          ? Math.max(256, Math.round(inpaintExportDims.w / 64) * 64)
-          : width;
-      const submitH =
-        isInpaint && inpaintExportDims && inpaintExportDims.h > 0
-          ? Math.max(256, Math.round(inpaintExportDims.h / 64) * 64)
-          : height;
+    let effectivePreview = previewMode;
+    if (previewMode === "tae") {
+      if (!submitSlots.tae?.trim()) {
+        delete submitSlots.tae;
+        effectivePreview = "proj";
+      }
+    } else {
+      delete submitSlots.tae;
+    }
 
-      const res = await api.submitGeneration({
-        prompt: prompt.trim(),
-        negativePrompt: negativePrompt.trim(),
+    const job: QueuedGeneration = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      detailer:
+        cleanFaceFix || cleanHandFix
+          ? {
+              faceFix: cleanFaceFix ?? { ...faceFix, enabled: false },
+              handFix: cleanHandFix ?? { ...handFix, enabled: false },
+            }
+          : null,
+      req: {
+        prompt: cleanPrompt,
+        negativePrompt: cleanNegative,
         recipe: submitRecipe,
         modelLabel: currentModel.label,
         modelSlots: submitSlots,
@@ -942,7 +1305,7 @@ export default function App() {
             : -1,
         seed,
         batchCount: isInpaint ? 1 : batchCount,
-        loras: selectedLoras,
+        loras: selectedLoras.map((l) => ({ ...l })),
         initImage: submitInitImage,
         maskImage: isInpaint ? inpaintMaskDataUrl : null,
         refImages: submitRefImages,
@@ -950,25 +1313,31 @@ export default function App() {
         controlStrength: submitControlStrength,
         controlType: submitControlType,
         strength: isInpaint ? inpaintStrength : strength,
-        preview: previewMode,
-        hires: !isInpaint && hires.enabled ? hires : null,
-        faceFix: null,
-        handFix: null,
+        preview: effectivePreview,
+        hires: !isInpaint && hires.enabled ? { ...hires } : null,
+        faceFix: cleanFaceFix,
+        handFix: cleanHandFix,
         vaeTiling,
         circularMode: isInpaint ? "none" : circularMode,
-      });
-      setActiveJobId(res.id);
-    } catch (e) {
-      pendingDetailerRef.current = null;
-      setErrorMsg(String(e));
-      setJobStage("");
-      setJobProgress(null);
+      },
+    };
+
+    const busyNow = Boolean(
+      activeJobId || postProcessStage || refineBusy || mcpRunning || submittingRef.current
+    );
+    if (busyNow) {
+      setGenQueue((prev) => [...prev, job]);
+    } else {
+      await startQueuedGeneration(job);
     }
   }, [
     currentModel,
     serverStatus.state,
     activeJobId,
     postProcessStage,
+    refineBusy,
+    mcpRunning,
+    startQueuedGeneration,
     prompt,
     negativePrompt,
     mode,
@@ -1008,7 +1377,16 @@ export default function App() {
   ]);
 
   const handleRunRefine = async () => {
-    if (!activeItem || !currentModel || refineBusy) return;
+    if (
+      !activeItem ||
+      !currentModel ||
+      refineBusy ||
+      isBusy ||
+      unloadingModel ||
+      serverStatus.state !== "ready"
+    ) {
+      return;
+    }
     if (!refineFace && !refineHand && refineUpscaler === "None") {
       setErrorMsg("Enable Face Fix, Hand Fix, or pick an Upscaler.");
       return;
@@ -1018,13 +1396,15 @@ export default function App() {
     setRefineBusy(true);
     try {
       const m = activeItem.meta;
+      const cleanPrompt = stripPromptComments(prompt);
+      const cleanNegative = stripPromptComments(negativePrompt);
       const res = await api.refineImage({
         filePath: activeItem.filePath,
         recipe: m?.recipe ?? currentModel.recipeId,
         modelLabel: m?.modelLabel ?? currentModel.label,
         modelSlots: m?.modelSlots ?? effectiveSlots,
-        prompt: prompt.trim() || m?.prompt || "masterpiece, best quality, detailed",
-        negativePrompt: negativePrompt.trim() || m?.negativePrompt || "",
+        prompt: cleanPrompt || m?.prompt || "masterpiece, best quality, detailed",
+        negativePrompt: cleanNegative || m?.negativePrompt || "",
         cfgScale: m?.cfgScale ?? cfgScale,
         samplingMethod: m?.samplingMethod ?? samplingMethod,
         scheduler: m?.scheduler ?? scheduler,
@@ -1074,14 +1454,54 @@ export default function App() {
       } else if (e.key === "Escape") {
         setShowComponents(false);
         setShowPresets(false);
-        setShowSettings(false);
-        setShowLogs(false);
         setShowMcp(false);
+        setShowApplyMenu(false);
+        setShowPromptHelp(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [handleGenerate, mode]);
+
+  useEffect(() => {
+    if (!showApplyMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        applyMenuRef.current &&
+        !applyMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowApplyMenu(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [showApplyMenu]);
+
+  useEffect(() => {
+    if (!showPromptHelp) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        promptHelpRef.current &&
+        !promptHelpRef.current.contains(e.target as Node)
+      ) {
+        setShowPromptHelp(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [showPromptHelp]);
+
+  useEffect(() => {
+    setShowApplyMenu(false);
+  }, [activeItem?.id, mode]);
+
+  useEffect(() => {
+    return () => {
+      if (applyNoticeTimerRef.current !== null) {
+        window.clearTimeout(applyNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Helpers
   const openInInpaint = async (item: GalleryItem) => {
@@ -1100,7 +1520,10 @@ export default function App() {
           if (item.meta) {
             setWidth(item.meta.width);
             setHeight(item.meta.height);
-            if (!prompt.trim()) setPrompt(item.meta.prompt);
+            if (!prompt.trim()) {
+              promptNeedsFitRef.current = true;
+              setPrompt(item.meta.prompt);
+            }
           }
           setMode("inpaint");
         }
@@ -1132,36 +1555,147 @@ export default function App() {
     }
   };
 
-  const reuseParams = (item: GalleryItem) => {
+  const showApplyFeedback = (text: string, warn = false) => {
+    setApplyNotice({ text, warn });
+    if (applyNoticeTimerRef.current !== null) {
+      window.clearTimeout(applyNoticeTimerRef.current);
+    }
+    applyNoticeTimerRef.current = window.setTimeout(() => {
+      setApplyNotice(null);
+      applyNoticeTimerRef.current = null;
+    }, 3200);
+  };
+
+  const applyImageSettings = (
+    item: GalleryItem,
+    scope: "all" | "all-random-seed" | "prompt" | "seed" = "all"
+  ) => {
     const m = item.meta;
     if (!m) return;
+    setShowApplyMenu(false);
+
+    if (scope === "seed") {
+      setSeed(m.seed);
+      showApplyFeedback(t.settingsApplied);
+      return;
+    }
+
+    if (scope === "prompt") {
+      promptNeedsFitRef.current = true;
+      setPrompt(m.prompt);
+      setNegativePrompt(m.negativePrompt);
+      if (mode === "gallery" || mode === "refine") setMode("create");
+      showApplyFeedback(t.settingsApplied);
+      return;
+    }
+
+    promptNeedsFitRef.current = true;
     setPrompt(m.prompt);
     setNegativePrompt(m.negativePrompt);
-    setWidth(m.width);
-    setHeight(m.height);
+    // Restore pre-Hires base dimensions when recorded so enabling Hires does not double-scale.
+    if (m.baseWidth && m.baseHeight) {
+      setWidth(m.baseWidth);
+      setHeight(m.baseHeight);
+    } else if (m.hires?.enabled && m.hires.scale > 1) {
+      setWidth(Math.max(256, Math.round(m.width / m.hires.scale / 64) * 64));
+      setHeight(Math.max(256, Math.round(m.height / m.hires.scale / 64) * 64));
+    } else {
+      setWidth(m.width);
+      setHeight(m.height);
+    }
     setSteps(m.steps);
     setCfgScale(m.cfgScale);
     setSamplingMethod(m.samplingMethod);
     setScheduler(m.scheduler);
     setClipSkip(m.clipSkip);
-    setSeed(m.seed);
+    setSeed(scope === "all-random-seed" ? -1 : m.seed);
+    if (typeof m.strength === "number" && m.strength > 0) {
+      setStrength(m.strength);
+    }
     setSelectedLoras(m.loras ?? []);
+    if (m.hires) {
+      setHires((prev) => ({
+        ...prev,
+        ...m.hires,
+        enabled: Boolean(m.hires?.enabled),
+      }));
+    } else if (typeof m.hiresEnabled === "boolean") {
+      setHires((prev) => ({ ...prev, enabled: Boolean(m.hiresEnabled) }));
+    }
+    if (m.faceFix) {
+      setFaceFix((prev) => ({
+        ...prev,
+        ...m.faceFix,
+        enabled: Boolean(m.faceFix?.enabled),
+      }));
+    } else {
+      setFaceFix((prev) => ({ ...prev, enabled: (m.facesFixed ?? 0) > 0 }));
+    }
+    if (m.handFix) {
+      setHandFix((prev) => ({
+        ...prev,
+        ...m.handFix,
+        enabled: Boolean(m.handFix?.enabled),
+      }));
+    } else {
+      setHandFix((prev) => ({ ...prev, enabled: (m.handsFixed ?? 0) > 0 }));
+    }
     if (typeof m.vaeTiling === "boolean") setVaeTiling(m.vaeTiling);
     if (m.circularMode && ["none", "both", "x", "y"].includes(m.circularMode)) {
       setCircularMode(m.circularMode as CircularMode);
     } else {
       setCircularMode("none");
     }
-    const primaryId = m.modelSlots.diffusion_model ?? m.modelSlots.model;
-    const found = parsedCatalog.models.find((x) => x.fileId === primaryId);
+
+    const primaryId = m.modelSlots?.diffusion_model ?? m.modelSlots?.model;
+    const found =
+      (primaryId
+        ? parsedCatalog.models.find((x) => x.fileId === primaryId)
+        : undefined) ??
+      (m.modelLabel
+        ? parsedCatalog.models.find(
+            (x) =>
+              x.label.toLowerCase() === m.modelLabel.toLowerCase() &&
+              (!m.recipe || x.recipeId === m.recipe)
+          ) ??
+          parsedCatalog.models.find(
+            (x) => x.label.toLowerCase() === m.modelLabel.toLowerCase()
+          )
+        : undefined);
+    let modelMissing = false;
     if (found) {
       setSelectedModelKey(found.key);
-      setSlotOverrides(m.modelSlots);
+      const allowedSlots = new Set<string>([
+        found.primarySlot,
+        ...found.componentSlotIds.filter((s) => s !== "tae"),
+      ]);
+      const filteredSlots: Record<string, string> = {};
+      for (const [k, v] of Object.entries(m.modelSlots ?? {})) {
+        if (allowedSlots.has(k) && v) {
+          filteredSlots[k] = v;
+        }
+      }
+      setSlotOverrides(filteredSlots);
+    } else if (m.modelLabel) {
+      modelMissing = true;
     }
-    setMode("create");
+
+    if (mode === "gallery" || mode === "refine") {
+      setMode("create");
+    }
+
+    if (modelMissing) {
+      showApplyFeedback(
+        t.applyModelMissing.replace("{model}", m.modelLabel),
+        true
+      );
+    } else {
+      showApplyFeedback(t.settingsApplied);
+    }
   };
 
   const applyPreset = (p: PromptPreset) => {
+    promptNeedsFitRef.current = true;
     setPrompt(p.prompt);
     setNegativePrompt(p.negativePrompt);
     setWidth(p.width);
@@ -1267,15 +1801,6 @@ export default function App() {
     }
   };
 
-  const appendTag = (tag: string) => {
-    setPrompt((prev) => {
-      const t = prev.trim();
-      if (!t) return tag;
-      if (t.toLowerCase().includes(tag.toLowerCase())) return prev;
-      return `${t.replace(/,\s*$/, "")}, ${tag}`;
-    });
-  };
-
   const filteredLoras = useMemo(() => {
     const all = parsedCatalog.loras;
     const q = loraQuery.trim().toLowerCase();
@@ -1336,8 +1861,53 @@ export default function App() {
 
   const activeEnhanceCount =
     (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
-  const mcpRunning = Boolean(mcpActivity?.active);
-  const isBusy = Boolean(activeJobId || postProcessStage || refineBusy || mcpRunning);
+  const isBusy = Boolean(
+    activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
+  );
+
+  useEffect(() => {
+    if (serverStatus.state !== "ready") {
+      if (serverStatus.state !== "starting") {
+        setLoadedModelStatus(null);
+      }
+      return;
+    }
+    void refreshModelStatus();
+  }, [
+    serverStatus.state,
+    activeJobId,
+    postProcessStage,
+    refineBusy,
+    mcpRunning,
+    refreshModelStatus,
+  ]);
+
+  const loadedModelLabel = useMemo(() => {
+    if (!loadedModelStatus || loadedModelStatus.state === "empty") return null;
+    const slots = loadedModelStatus.models ?? {};
+    const primary = slots.diffusion_model || slots.model;
+    if (!primary) return null;
+    const hit = parsedCatalog.models.find((m) => m.fileId === primary);
+    if (hit) return hit.label;
+    const tail = primary.replace(/\\/g, "/").split("/").pop() ?? primary;
+    return tail.replace(/\.(safetensors|gguf|ckpt)$/i, "");
+  }, [loadedModelStatus, parsedCatalog.models]);
+
+  const handleUnloadModel = useCallback(async () => {
+    if (unloadingModel || isBusy || serverStatus.state !== "ready") return;
+    setUnloadingModel(true);
+    setErrorMsg(null);
+    try {
+      const st = await api.unloadModel();
+      setServerStatus(st);
+      setLoadedModelStatus({ state: "empty", models: {}, recipe: null });
+      showApplyFeedback(t.modelUnloaded);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setUnloadingModel(false);
+    }
+  }, [unloadingModel, isBusy, serverStatus.state, t.modelUnloaded]);
 
   const toggleLora = (path: string) => {
     setSelectedLoras((prev) =>
@@ -1349,376 +1919,57 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]">
-      {/* Sleek Top Bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/8 bg-[#12141a] px-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-2 pr-1">
-            <img
-              src="/sngtoo-icon.svg"
-              alt="Sngtoo"
-              className="h-6 w-6 rounded-md shadow-xs"
-            />
-            <span className="text-sm font-semibold tracking-tight text-white">
-              Sngtoo
-            </span>
-            <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-              v{appVersion}
-            </span>
-          </div>
-
-          <div className="h-4 w-px bg-white/10" />
-
-          {/* Model Picker */}
-          <div className="relative flex items-center gap-1.5">
-            <select
-              value={selectedModelKey}
-              onChange={(e) => {
-                const m = parsedCatalog.models.find(
-                  (x) => x.key === e.target.value
-                );
-                if (m) selectModel(m, true);
-              }}
-              disabled={parsedCatalog.models.length === 0}
-              className="max-w-[260px] rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
-            >
-              {parsedCatalog.models.length === 0 && (
-                <option value="">{t.scanningModels}</option>
-              )}
-              {groupedModels.anima.length > 0 && (
-                <optgroup label="Anima">
-                  {groupedModels.anima.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.sdxl.length > 0 && (
-                <optgroup label="IllustriousXL / SDXL">
-                  {groupedModels.sdxl.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.flux.length > 0 && (
-                <optgroup label="FLUX">
-                  {groupedModels.flux.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.sd3.length > 0 && (
-                <optgroup label="SD 3 / 3.5">
-                  {groupedModels.sd3.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.qwen.length > 0 && (
-                <optgroup label="Qwen-Image">
-                  {groupedModels.qwen.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.sd1.length > 0 && (
-                <optgroup label="SD 1.5">
-                  {groupedModels.sd1.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.other.length > 0 && (
-                <optgroup label="Chroma / Z-Image / Other">
-                  {groupedModels.other.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-
-            {currentModel && (
-              <button
-                onClick={() => {
-                  setShowComponents((v) => !v);
-                  setShowPresets(false);
-                }}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-                  showComponents
-                    ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                    : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                }`}
-                title="VAE & Text Encoder slots"
-              >
-                <SlidersHorizontal className="h-3 w-3" />
-                {currentModel.family.toUpperCase()}
-              </button>
-            )}
-
-            {/* Presets Dropdown */}
-            <div className="relative">
-              <button
-                onClick={() => {
-                  setShowPresets((v) => !v);
-                  setShowComponents(false);
-                }}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-                  showPresets
-                    ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                    : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                }`}
-              >
-                <Bookmark className="h-3 w-3" /> {t.presets}
-              </button>
-
-              {showPresets && (
-                <div className="absolute top-9 left-0 z-40 w-72 rounded-xl border border-white/10 bg-[#161922] p-3 shadow-2xl">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-white">
-                      {t.presets}
-                    </span>
-                    <button
-                      onClick={() => setShowPresets(false)}
-                      className="text-zinc-400 hover:text-white"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="max-h-52 space-y-1 overflow-y-auto">
-                    {(config?.presets ?? []).map((p) => (
-                      <div
-                        key={p.id}
-                        className="group flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-white/5"
-                      >
-                        <button
-                          onClick={() => applyPreset(p)}
-                          className="flex-1 text-left"
-                        >
-                          <div className="text-xs font-medium text-zinc-200">
-                            {p.name}
-                          </div>
-                          <div className="text-[10px] text-zinc-500">
-                            {p.width}×{p.height} · {p.steps}st · CFG {p.cfgScale}
-                            {p.hiresEnabled ? " · Hires" : ""}
-                            {p.faceFixEnabled ? " · Face" : ""}
-                            {p.handFixEnabled ? " · Hand" : ""}
-                          </div>
-                        </button>
-                        <button
-                          onClick={() => removePreset(p.id)}
-                          className="p-1 text-zinc-600 opacity-0 hover:text-red-400 group-hover:opacity-100"
-                          title="Delete preset"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-2.5 flex gap-1.5 border-t border-white/8 pt-2.5">
-                    <input
-                      value={newPresetName}
-                      onChange={(e) => setNewPresetName(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && saveCurrentPreset()}
-                      placeholder={t.saveCurrentAs}
-                      className="flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
-                    />
-                    <button
-                      onClick={saveCurrentPreset}
-                      className="rounded-md bg-indigo-500/80 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={async () => {
-                try {
-                  const cat = await api.refreshCatalog();
-                  setCatalog(cat);
-                } catch (e) {
-                  setErrorMsg(String(e));
-                }
-              }}
-              className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-              title={t.rescanModels}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-
-            {/* Component Slots Popover */}
-            {showComponents && currentModel && (
-              <div className="absolute top-9 left-0 z-40 w-80 rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">
-                    {t.components} ({currentModel.recipeId})
-                  </span>
-                  <button
-                    onClick={() => setShowComponents(false)}
-                    className="text-zinc-400 hover:text-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <div className="space-y-2.5">
-                  {currentModel.componentSlotIds.map((slotId: ComponentSlotId) => {
-                    const isVae = slotId === "vae";
-                    const options = isVae
-                      ? parsedCatalog.vaes
-                      : parsedCatalog.textEncoders;
-                    const slotLabels: Record<ComponentSlotId, string> = {
-                      llm: t.llmTextEncoder,
-                      clip_l: t.clipLSlot,
-                      clip_g: t.clipGSlot,
-                      t5xxl: t.t5xxlSlot,
-                      vae: `${t.vae} ${
-                        currentModel.primarySlot === "model" ? t.optional : ""
-                      }`,
-                    };
-                    return (
-                      <div key={slotId}>
-                        <label className="mb-1 block text-[11px] text-zinc-400">
-                          {slotLabels[slotId]}
-                        </label>
-                        <select
-                          value={effectiveSlots[slotId] ?? ""}
-                          onChange={(e) =>
-                            setSlotOverrides((prev) => ({
-                              ...prev,
-                              [slotId]: e.target.value,
-                            }))
-                          }
-                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
-                        >
-                          <option value="">
-                            {isVae ? t.builtInAuto : t.none}
-                          </option>
-                          {options.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+      {/* Distilled Custom Title Bar */}
+      <header
+        data-tauri-drag-region
+        className="flex h-[34px] shrink-0 select-none items-center border-b border-white/8 bg-[#0f1116] pl-3"
+      >
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-2 pr-2"
+        >
+          <img
+            src="/sngtoo-icon.svg"
+            alt="Sngtoo"
+            className="pointer-events-none h-[18px] w-[18px] rounded-[4px]"
+          />
+          <span className="pointer-events-none text-xs font-semibold tracking-tight text-zinc-100">
+            Sngtoo
+          </span>
         </div>
 
-        {/* Right Actions */}
-        <div className="flex items-center gap-1.5">
-          {updateStatus === "available" && updateInfo && (
-            <button
-              onClick={() => setShowUpdateModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/30"
-              title={`${t.updateAvailable}: v${updateInfo.version}`}
-            >
-              <Download className="h-3 w-3" />
-              v{updateInfo.version}
-            </button>
-          )}
-          {/* Quick Language Selector */}
-          <div className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-[11px] text-zinc-300">
-            <Globe className="h-3 w-3 text-zinc-500" />
-            <select
-              value={lang}
-              onChange={(e) => switchLanguage(e.target.value as LanguageCode)}
-              aria-label={t.languageLabel}
-              className="cursor-pointer bg-transparent text-[11px] text-zinc-200 outline-none"
-            >
-              {LANGUAGES.map((l) => (
-                <option
-                  key={l.code}
-                  value={l.code}
-                  className="bg-[#15171d] text-zinc-100"
-                >
-                  {l.short}
-                </option>
-              ))}
-            </select>
-          </div>
+        {/* Uninterrupted drag region */}
+        <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
 
+        {/* Native-style Window Controls */}
+        <div className="flex h-full items-center border-l border-white/8">
           <button
-            onClick={() => setShowMcp(true)}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-              mcpRunning
-                ? "border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-sm shadow-violet-500/20"
-                : "border-white/10 bg-white/5 text-zinc-200 hover:border-indigo-400/40 hover:bg-indigo-500/10"
-            }`}
-            title={t.mcpModalTitle}
+            type="button"
+            onClick={() => getCurrentWindow().minimize()}
+            aria-label="Minimize"
+            className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
           >
-            {mcpRunning ? (
-              <>
-                <span className="h-2 w-2 animate-ping rounded-full bg-violet-400" />
-                <Bot className="h-3.5 w-3.5 text-violet-300" />
-                {t.aiActive}
-              </>
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => getCurrentWindow().toggleMaximize()}
+            aria-label={isMaximized ? "Restore" : "Maximize"}
+            className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
+          >
+            {isMaximized ? (
+              <Copy className="h-3 w-3 -scale-x-100" />
             ) : (
-              <>
-                <Plug className="h-3 w-3 text-indigo-400" /> MCP
-              </>
+              <Square className="h-3 w-3" />
             )}
           </button>
-
-          <div
-            className="flex items-center gap-1.5 rounded-full border border-white/8 bg-[#0c0d11] px-2.5 py-1 text-[11px]"
-            title={serverStatus.enginePath}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                serverStatus.state === "ready"
-                  ? "bg-emerald-400"
-                  : serverStatus.state === "starting"
-                  ? "animate-pulse bg-amber-400"
-                  : "bg-red-400"
-              }`}
-            />
-            <span className="text-zinc-300">
-              {serverStatus.state === "ready"
-                ? t.engineReady
-                : serverStatus.state === "starting"
-                ? t.engineBooting
-                : t.engineOffline}
-            </span>
-          </div>
-
           <button
-            onClick={() => api.openOutputFolder()}
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title={t.openOutputs}
+            type="button"
+            onClick={() => getCurrentWindow().close()}
+            aria-label="Close"
+            className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-red-500/85 hover:text-white"
           >
-            <FolderOpen className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => setShowLogs(true)}
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title={t.engineLogs}
-          >
-            <Terminal className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => setShowSettings(true)}
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title={t.settings}
-          >
-            <Settings className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
@@ -1726,39 +1977,290 @@ export default function App() {
       {/* Body: Mode Rail + Context Sidebar + Workspace */}
       <div className="flex min-h-0 flex-1">
         {/* Left Slim Mode Rail */}
-        <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1.5 border-r border-white/8 bg-[#101218] py-3">
-          {(
-            [
-              { id: "create", icon: Sparkles, label: t.modeCreate },
-              { id: "img2img", icon: ImagePlus, label: t.modeImg2Img },
-              { id: "inpaint", icon: Paintbrush, label: t.modeInpaint },
-              { id: "refine", icon: Wand2, label: t.modeRefine },
-              { id: "gallery", icon: Grid2x2, label: t.modeGallery },
-            ] as const
-          ).map((nav) => {
-            const Icon = nav.icon;
-            const active = mode === nav.id;
-            return (
+        <nav className="flex w-[72px] shrink-0 flex-col items-center justify-between border-r border-white/8 bg-[#101218] py-3">
+          <div className="flex flex-col items-center gap-1.5">
+            {(
+              [
+                { id: "create", icon: Sparkles, label: t.modeCreate },
+                { id: "img2img", icon: ImagePlus, label: t.modeImg2Img },
+                { id: "inpaint", icon: Paintbrush, label: t.modeInpaint },
+                { id: "refine", icon: Wand2, label: t.modeRefine },
+                { id: "gallery", icon: Grid2x2, label: t.modeGallery },
+              ] as const
+            ).map((nav) => {
+              const Icon = nav.icon;
+              const active = mode === nav.id;
+              return (
+                <button
+                  key={nav.id}
+                  onClick={() => setMode(nav.id)}
+                  title={nav.label}
+                  className={`flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium transition ${
+                    active
+                      ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40"
+                      : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="max-w-full truncate">{nav.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Rail Utility Dock (Update, MCP, Settings) */}
+          <div className="flex flex-col items-center gap-1.5">
+            {updateStatus === "available" && updateInfo && (
               <button
-                key={nav.id}
-                onClick={() => setMode(nav.id)}
-                title={nav.label}
-                className={`flex w-[52px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-[10px] leading-tight font-medium transition ${
-                  active
-                    ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40"
-                    : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
-                }`}
+                type="button"
+                onClick={() => setShowUpdateModal(true)}
+                className="relative flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium text-emerald-300 transition hover:bg-emerald-500/15"
+                title={`${t.updateAvailable}: ${updateInfo.version.replace(/^v/i, "")}`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate max-w-full">{nav.label}</span>
+                <Download className="h-4 w-4 shrink-0" />
+                <span className="max-w-full truncate">{t.updateShort}</span>
+                <span className="absolute top-1.5 right-2.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
               </button>
-            );
-          })}
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowMcp(true)}
+              className={`relative flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium transition ${
+                mcpRunning
+                  ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-400/40"
+                  : config?.mcpEnabled === false
+                  ? "text-zinc-600 hover:bg-white/5 hover:text-zinc-300"
+                  : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+              }`}
+              title={
+                config?.mcpEnabled === false
+                  ? `${t.mcpModalTitle} (${t.disabled})`
+                  : t.mcpModalTitle
+              }
+            >
+              {mcpRunning ? (
+                <Bot className="h-4 w-4 shrink-0" />
+              ) : (
+                <Plug className="h-4 w-4 shrink-0" />
+              )}
+              <span className="max-w-full truncate">
+                {mcpRunning ? "AI" : "MCP"}
+              </span>
+              <span
+                className={`absolute top-1.5 right-2.5 h-1.5 w-1.5 rounded-full ${
+                  mcpRunning
+                    ? "animate-ping bg-violet-400"
+                    : config?.mcpEnabled === false
+                    ? "bg-zinc-600"
+                    : "bg-emerald-400"
+                }`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
+              title={t.settings}
+            >
+              <Settings className="h-4 w-4 shrink-0" />
+              <span className="max-w-full truncate">{t.settings}</span>
+            </button>
+          </div>
         </nav>
 
         {/* Left Controls Sidebar (Hidden in Gallery mode) */}
         {mode !== "gallery" && (
-          <aside className="flex w-[348px] shrink-0 flex-col border-r border-white/8 bg-[#12141a]">
+          <>
+          <aside
+            style={{ width: sidebarWidth }}
+            className="flex shrink-0 flex-col bg-[#12141a]"
+          >
+            {/* Model & Component Slots Header */}
+            <div className="relative flex items-stretch gap-1.5 border-b border-white/8 px-3 py-2.5">
+              <select
+                value={selectedModelKey}
+                onChange={(e) => {
+                  const m = parsedCatalog.models.find(
+                    (x) => x.key === e.target.value
+                  );
+                  if (m) selectModel(m, true);
+                }}
+                disabled={parsedCatalog.models.length === 0}
+                className="min-h-8 min-w-0 flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
+              >
+                {parsedCatalog.models.length === 0 && (
+                  <option value="">{t.scanningModels}</option>
+                )}
+                {groupedModels.anima.length > 0 && (
+                  <optgroup label="Anima">
+                    {groupedModels.anima.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.sdxl.length > 0 && (
+                  <optgroup label="IllustriousXL / SDXL">
+                    {groupedModels.sdxl.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.flux.length > 0 && (
+                  <optgroup label="FLUX">
+                    {groupedModels.flux.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.sd3.length > 0 && (
+                  <optgroup label="SD 3 / 3.5">
+                    {groupedModels.sd3.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.qwen.length > 0 && (
+                  <optgroup label="Qwen-Image">
+                    {groupedModels.qwen.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.sd1.length > 0 && (
+                  <optgroup label="SD 1.5">
+                    {groupedModels.sd1.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.other.length > 0 && (
+                  <optgroup label="Chroma / Z-Image / Other">
+                    {groupedModels.other.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+
+              {currentModel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowComponents((v) => !v);
+                    setShowPresets(false);
+                  }}
+                  className={`inline-flex w-8 shrink-0 items-center justify-center rounded-md border text-xs font-medium transition ${
+                    showComponents
+                      ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                      : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                  }`}
+                  title={`${t.components} (${currentModel.family.toUpperCase()})`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const cat = await api.refreshCatalog();
+                    setCatalog(cat);
+                  } catch (e) {
+                    setErrorMsg(String(e));
+                  }
+                }}
+                className="inline-flex w-8 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/5 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                title={t.rescanModels}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+
+              {/* Component Slots Popover */}
+              {showComponents && currentModel && (
+                <div className="absolute top-full right-3 left-3 z-40 mt-1 rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-white">
+                      {t.components} ({currentModel.recipeId})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowComponents(false)}
+                      className="text-zinc-400 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {currentModel.componentSlotIds.map(
+                      (slotId: ComponentSlotId) => {
+                        const isVae = slotId === "vae";
+                        const isTae = slotId === "tae";
+                        const options = isVae
+                          ? parsedCatalog.vaes
+                          : isTae
+                            ? parsedCatalog.taes
+                            : parsedCatalog.textEncoders;
+                        const slotLabels: Record<ComponentSlotId, string> = {
+                          llm: t.llmTextEncoder,
+                          clip_l: t.clipLSlot,
+                          clip_g: t.clipGSlot,
+                          t5xxl: t.t5xxlSlot,
+                          vae: `${t.vae} ${
+                            currentModel.primarySlot === "model"
+                              ? t.optional
+                              : ""
+                          }`,
+                          tae: t.taeSlot,
+                        };
+                        return (
+                          <div key={slotId}>
+                            <label className="mb-1 block text-xs text-zinc-400">
+                              {slotLabels[slotId]}
+                            </label>
+                            <select
+                              value={effectiveSlots[slotId] ?? ""}
+                              onChange={(e) =>
+                                setSlotOverrides((prev) => ({
+                                  ...prev,
+                                  [slotId]: e.target.value,
+                                }))
+                              }
+                              className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1.5 text-xs text-zinc-100"
+                            >
+                              <option value="">
+                                {isVae ? t.builtInAuto : t.none}
+                              </option>
+                              {options.map((f) => (
+                                <option key={f.id} value={f.id}>
+                                  {f.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
             {/* Sub-tabs for Create & Img2Img modes */}
             {(mode === "create" || mode === "img2img") && (
               <div className="grid grid-cols-3 gap-1 border-b border-white/8 p-2">
@@ -1789,7 +2291,7 @@ export default function App() {
                     >
                       {tab.label}
                       {"badge" in tab && tab.badge > 0 && (
-                        <span className="rounded-full bg-indigo-500/30 px-1.5 text-[10px] text-indigo-200">
+                        <span className="rounded-full bg-indigo-500/30 px-1.5 text-xs text-indigo-200">
                           {tab.badge}
                         </span>
                       )}
@@ -1819,16 +2321,194 @@ export default function App() {
                 mode === "inpaint") && (
                 <>
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
-                        {mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
-                      </label>
-                      <span className="text-[10px] text-zinc-500">Ctrl+Enter</span>
+                    <div className="relative flex items-center justify-between">
+                      <div
+                        ref={promptHelpRef}
+                        className="relative flex items-center gap-1.5"
+                      >
+                        <label className="text-xs font-medium tracking-wide text-zinc-400">
+                          {mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPromptHelp((v) => !v);
+                            setShowPresets(false);
+                          }}
+                          aria-label={t.promptHelpTitle}
+                          aria-expanded={showPromptHelp}
+                          title={t.promptHelpTitle}
+                          className={`inline-flex items-center justify-center rounded-full p-0.5 transition ${
+                            showPromptHelp
+                              ? "text-indigo-300"
+                              : "text-zinc-500 hover:text-zinc-300"
+                          }`}
+                        >
+                          <Info className="h-3.5 w-3.5" />
+                        </button>
+
+                        {showPromptHelp && (
+                          <div className="absolute top-full left-0 z-40 mt-1.5 w-80 max-w-[calc(100vw-110px)] rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
+                            <div className="mb-2.5 flex items-center justify-between">
+                              <span className="text-xs font-semibold text-white">
+                                {t.promptHelpTitle}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setShowPromptHelp(false)}
+                                className="text-zinc-400 hover:text-white"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <ul className="space-y-2 text-xs">
+                              <li className="flex flex-col gap-0.5">
+                                <div className="flex items-center gap-1 font-mono text-2xs text-indigo-300">
+                                  <span className="rounded bg-white/6 px-1.5 py-0.5">//</span>
+                                  <span className="rounded bg-white/6 px-1.5 py-0.5">#</span>
+                                  <span className="rounded bg-white/6 px-1.5 py-0.5">/* */</span>
+                                </div>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpComments}
+                                </span>
+                              </li>
+                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                  Ctrl + /
+                                </span>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpToggleComment}
+                                </span>
+                              </li>
+                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                  Ctrl + Enter
+                                </span>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpGenerate}
+                                </span>
+                              </li>
+                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                  (tag:1.2)
+                                </span>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpWeight}
+                                </span>
+                              </li>
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPresets((v) => !v);
+                            setShowComponents(false);
+                            setShowPromptHelp(false);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium transition ${
+                            showPresets
+                              ? "bg-indigo-500/20 text-indigo-200"
+                              : "text-indigo-300 hover:bg-white/5 hover:text-indigo-200"
+                          }`}
+                        >
+                          <Bookmark className="h-3 w-3" /> {t.presets}
+                        </button>
+                      </div>
+
+                      {showPresets && (
+                        <div className="absolute top-full right-0 z-40 mt-1.5 w-72 rounded-xl border border-white/10 bg-[#161922] p-3 shadow-2xl">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-xs font-semibold text-white">
+                              {t.presets}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowPresets(false)}
+                              className="text-zinc-400 hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <div className="max-h-52 space-y-1 overflow-y-auto">
+                            {(config?.presets ?? []).map((p) => (
+                              <div
+                                key={p.id}
+                                className="group flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-white/5"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => applyPreset(p)}
+                                  className="flex-1 text-left"
+                                >
+                                  <div className="text-xs font-medium text-zinc-200">
+                                    {p.name}
+                                  </div>
+                                  <div className="text-xs text-zinc-500">
+                                    {p.width}×{p.height} · {p.steps}st · CFG{" "}
+                                    {p.cfgScale}
+                                    {p.hiresEnabled ? " · Hires" : ""}
+                                    {p.faceFixEnabled ? " · Face" : ""}
+                                    {p.handFixEnabled ? " · Hand" : ""}
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removePreset(p.id)}
+                                  className="p-1 text-zinc-600 opacity-0 hover:text-red-400 group-hover:opacity-100"
+                                  title="Delete preset"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="mt-2.5 flex gap-1.5 border-t border-white/8 pt-2.5">
+                            <input
+                              value={newPresetName}
+                              onChange={(e) => setNewPresetName(e.target.value)}
+                              onKeyDown={(e) =>
+                                e.key === "Enter" && saveCurrentPreset()
+                              }
+                              placeholder={t.saveCurrentAs}
+                              className="flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
+                            />
+                            <button
+                              type="button"
+                              onClick={saveCurrentPreset}
+                              className="rounded-md bg-indigo-500/80 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                     <textarea
+                      ref={promptTextareaRef}
                       rows={mode === "img2img" ? 3 : 5}
                       value={prompt}
                       onChange={(e) => setPrompt(e.target.value)}
+                      onPaste={() => {
+                        promptNeedsFitRef.current = true;
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+                          e.preventDefault();
+                          const el = e.currentTarget;
+                          const next = toggleLineComments(
+                            prompt,
+                            el.selectionStart,
+                            el.selectionEnd
+                          );
+                          setPrompt(next.value);
+                          requestAnimationFrame(() => {
+                            el.setSelectionRange(next.selStart, next.selEnd);
+                          });
+                        }
+                      }}
                       placeholder={
                         mode === "inpaint"
                           ? t.promptPlaceholderInpaint
@@ -1836,32 +2516,33 @@ export default function App() {
                           ? t.promptPlaceholderAnima
                           : t.promptPlaceholderSdxl
                       }
-                      className="w-full resize-none rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
+                      className="min-h-[76px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
                     />
-                    {/* Quick Quality Tag Chips */}
-                    {mode === "create" && (
-                      <div className="flex flex-wrap gap-1">
-                        {(
-                          QUICK_TAGS[
-                            currentModel?.family === "sdxl" ? "sdxl" : "anima"
-                          ] ?? []
-                        ).map((tag) => (
-                          <button
-                            key={tag}
-                            onClick={() => appendTag(tag)}
-                            className="rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-zinc-400 hover:border-indigo-400/40 hover:text-indigo-200"
-                          >
-                            + {tag.split(",")[0]}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                     <textarea
+                      ref={negativeTextareaRef}
                       rows={2}
                       value={negativePrompt}
                       onChange={(e) => setNegativePrompt(e.target.value)}
+                      onPaste={() => {
+                        promptNeedsFitRef.current = true;
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+                          e.preventDefault();
+                          const el = e.currentTarget;
+                          const next = toggleLineComments(
+                            negativePrompt,
+                            el.selectionStart,
+                            el.selectionEnd
+                          );
+                          setNegativePrompt(next.value);
+                          requestAnimationFrame(() => {
+                            el.setSelectionRange(next.selStart, next.selEnd);
+                          });
+                        }
+                      }}
                       placeholder={t.negativePlaceholder}
-                      className="w-full resize-none rounded-lg border border-white/8 bg-[#0c0d11] p-2 text-xs leading-relaxed text-zinc-300 placeholder-zinc-600 outline-none focus:border-indigo-400/50"
+                      className="min-h-[52px] w-full resize-y rounded-lg border border-white/8 bg-[#0c0d11] p-2 text-xs leading-relaxed text-zinc-300 placeholder-zinc-600 outline-none focus:border-indigo-400/50"
                     />
                   </div>
 
@@ -1885,7 +2566,7 @@ export default function App() {
                           }
                           className="h-1 w-full cursor-pointer"
                         />
-                        <p className="mt-1 text-[10px] text-zinc-500">
+                        <p className="mt-1 text-xs text-zinc-500">
                           {t.inpaintStrengthHint}
                         </p>
                       </div>
@@ -1908,7 +2589,7 @@ export default function App() {
                           }
                           className="h-1 w-full cursor-pointer"
                         />
-                        <p className="mt-1 text-[10px] text-zinc-500">
+                        <p className="mt-1 text-xs text-zinc-500">
                           {t.maskFeatherHint}
                         </p>
                       </div>
@@ -1925,7 +2606,7 @@ export default function App() {
                         />
                       </label>
                       {inpaintInvertMask && (
-                        <p className="text-[10px] text-amber-300/80">
+                        <p className="text-xs text-amber-300/80">
                           {t.invertMaskHint}
                         </p>
                       )}
@@ -1952,7 +2633,7 @@ export default function App() {
                         <Layers className="h-3.5 w-3.5 text-indigo-400" />
                         {t.loras}
                         {selectedLoras.length > 0 && (
-                          <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                          <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-xs text-indigo-300">
                             {selectedLoras.length}
                           </span>
                         )}
@@ -1965,7 +2646,7 @@ export default function App() {
                       {selectedLoras.length > 0 && (
                         <button
                           onClick={() => setSelectedLoras([])}
-                          className="text-[11px] text-zinc-500 hover:text-zinc-300"
+                          className="text-sm text-zinc-500 hover:text-zinc-300"
                         >
                           {t.clear}
                         </button>
@@ -1986,15 +2667,24 @@ export default function App() {
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span
-                                  className="truncate text-[11px] text-zinc-200"
+                                  className="truncate text-sm text-zinc-200"
                                   title={l.path}
                                 >
                                   {shortName}
                                 </span>
                                 <div className="flex items-center gap-1.5">
-                                  <span className="w-8 text-right font-mono text-[11px] text-indigo-300">
-                                    {l.multiplier.toFixed(2)}
-                                  </span>
+                                  <LoraWeightInput
+                                    value={l.multiplier}
+                                    onChange={(nextVal) =>
+                                      setSelectedLoras((prev) =>
+                                        prev.map((x) =>
+                                          x.path === l.path
+                                            ? { ...x, multiplier: nextVal }
+                                            : x
+                                        )
+                                      )
+                                    }
+                                  />
                                   <button
                                     onClick={() => toggleLora(l.path)}
                                     className="text-zinc-500 hover:text-red-400"
@@ -2040,7 +2730,7 @@ export default function App() {
                           </div>
                           <button
                             onClick={() => setLoraMatchOnly((v) => !v)}
-                            className={`rounded-md border px-2 py-1 text-[10px] font-medium ${
+                            className={`rounded-md border px-2 py-1 text-xs font-medium ${
                               loraMatchOnly
                                 ? "border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
                                 : "border-white/10 bg-white/5 text-zinc-400"
@@ -2058,14 +2748,14 @@ export default function App() {
                               <button
                                 key={l.path}
                                 onClick={() => toggleLora(l.path)}
-                                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] transition ${
+                                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-sm transition ${
                                   active
                                     ? "bg-indigo-500/20 text-indigo-200"
                                     : "text-zinc-300 hover:bg-white/5"
                                 }`}
                               >
                                 <span className="truncate">{l.name}</span>
-                                <span className="ml-2 shrink-0 text-[10px] text-zinc-500">
+                                <span className="ml-2 shrink-0 text-xs text-zinc-500">
                                   {l.path.split(/[\\/]/).slice(0, -1).join("/")}
                                 </span>
                               </button>
@@ -2101,7 +2791,7 @@ export default function App() {
                         </label>
                         {useInitImage ? (
                           <div className="mt-2.5 space-y-1.5 border-t border-white/8 pt-2">
-                            <div className="flex justify-between text-[11px]">
+                            <div className="flex justify-between text-sm">
                               <span className="text-zinc-400">{t.strength}</span>
                               <span className="font-mono text-zinc-200">
                                 {strength.toFixed(2)}
@@ -2118,7 +2808,7 @@ export default function App() {
                             />
                           </div>
                         ) : (
-                          <p className="mt-1.5 text-[10px] text-zinc-500">
+                          <p className="mt-1.5 text-xs text-zinc-500">
                             {t.img2imgInitHint}
                           </p>
                         )}
@@ -2137,7 +2827,7 @@ export default function App() {
                             <Network className="h-3.5 w-3.5 text-fuchsia-400" />
                             {t.controlNetTitle}
                             {selectedControlNet?.isUnion && controlEnabled && (
-                              <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.2 text-[9px] text-fuchsia-200">
+                              <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.2 text-2xs text-fuchsia-200">
                                 Union
                               </span>
                             )}
@@ -2153,14 +2843,14 @@ export default function App() {
                         {controlEnabled && (
                           <div className="mt-2.5 space-y-2.5 border-t border-white/8 pt-2.5">
                             {currentModel && currentModel.family !== "sdxl" && (
-                              <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-200">
+                              <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-sm text-amber-200">
                                 <span>{t.controlNetSdxlOnly}</span>
                                 {groupedModels.sdxl.length > 0 && (
                                   <button
                                     onClick={() =>
                                       selectModel(groupedModels.sdxl[0], true)
                                     }
-                                    className="shrink-0 rounded bg-amber-500/25 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/40"
+                                    className="shrink-0 rounded bg-amber-500/25 px-2 py-0.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/40"
                                   >
                                     {t.switchToSdxl}
                                   </button>
@@ -2169,13 +2859,13 @@ export default function App() {
                             )}
 
                             {parsedCatalog.controlNets.length === 0 ? (
-                              <div className="text-[11px] text-zinc-500">
+                              <div className="text-sm text-zinc-500">
                                 {t.noControlNetsFound}
                               </div>
                             ) : (
                               <>
                                 <div>
-                                  <span className="mb-1 block text-[11px] text-zinc-400">
+                                  <span className="mb-1 block text-sm text-zinc-400">
                                     {t.controlNetModel}
                                   </span>
                                   <select
@@ -2203,7 +2893,7 @@ export default function App() {
 
                                 <div className="grid grid-cols-2 gap-2">
                                   <div>
-                                    <span className="mb-1 block text-[11px] text-zinc-400">
+                                    <span className="mb-1 block text-sm text-zinc-400">
                                       {t.controlNetType}
                                     </span>
                                     <select
@@ -2219,7 +2909,7 @@ export default function App() {
                                     </select>
                                   </div>
                                   <div>
-                                    <span className="mb-1 block text-[11px] text-zinc-400">
+                                    <span className="mb-1 block text-sm text-zinc-400">
                                       {t.controlNetPreprocessor}
                                     </span>
                                     <select
@@ -2244,7 +2934,7 @@ export default function App() {
                                 {controlPreprocessor === "canny" && (
                                   <div className="grid grid-cols-2 gap-2 rounded-md border border-white/6 bg-black/25 p-2">
                                     <div>
-                                      <div className="mb-0.5 flex justify-between text-[10px] text-zinc-400">
+                                      <div className="mb-0.5 flex justify-between text-xs text-zinc-400">
                                         <span>{t.cannyLow}</span>
                                         <span className="font-mono">{cannyLow}</span>
                                       </div>
@@ -2260,7 +2950,7 @@ export default function App() {
                                       />
                                     </div>
                                     <div>
-                                      <div className="mb-0.5 flex justify-between text-[10px] text-zinc-400">
+                                      <div className="mb-0.5 flex justify-between text-xs text-zinc-400">
                                         <span>{t.cannyHigh}</span>
                                         <span className="font-mono">{cannyHigh}</span>
                                       </div>
@@ -2279,7 +2969,7 @@ export default function App() {
                                 )}
 
                                 <div>
-                                  <div className="mb-1 flex justify-between text-[11px]">
+                                  <div className="mb-1 flex justify-between text-sm">
                                     <span className="text-zinc-400">
                                       {t.controlNetStrength}
                                     </span>
@@ -2302,7 +2992,7 @@ export default function App() {
 
                                 {/* Control Source: Draft Canvas vs Separate Guide */}
                                 <div className="space-y-1.5">
-                                  <div className="grid grid-cols-2 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-[10px]">
+                                  <div className="grid grid-cols-2 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-xs">
                                     <button
                                       onClick={() => setControlUseSeparate(false)}
                                       className={`rounded py-1 font-medium transition ${
@@ -2364,7 +3054,7 @@ export default function App() {
                                           onClick={() =>
                                             separateCtrlInputRef.current?.click()
                                           }
-                                          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-white/15 py-2.5 text-[11px] text-zinc-400 hover:border-fuchsia-400/50 hover:text-zinc-200"
+                                          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-white/15 py-2.5 text-sm text-zinc-400 hover:border-fuchsia-400/50 hover:text-zinc-200"
                                         >
                                           <Upload className="h-3.5 w-3.5" />
                                           {t.controlNetUploadGuide}
@@ -2386,7 +3076,7 @@ export default function App() {
                             <Images className="h-3.5 w-3.5 text-violet-400" />
                             {t.refImagesTitle}
                             {refImages.length > 0 && (
-                              <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-[10px] text-violet-200">
+                              <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-xs text-violet-200">
                                 {refImages.length}
                               </span>
                             )}
@@ -2395,14 +3085,14 @@ export default function App() {
                             {refImages.length > 0 && (
                               <button
                                 onClick={() => setRefImages([])}
-                                className="text-[10px] text-zinc-500 hover:text-zinc-300"
+                                className="text-xs text-zinc-500 hover:text-zinc-300"
                               >
                                 {t.clear}
                               </button>
                             )}
                             <button
                               onClick={() => refImageInputRef.current?.click()}
-                              className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-zinc-200 hover:border-violet-400/40"
+                              className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-0.5 text-xs text-zinc-200 hover:border-violet-400/40"
                             >
                               <Plus className="h-3 w-3" /> {t.addRefImage}
                             </button>
@@ -2458,7 +3148,7 @@ export default function App() {
                             ))}
                           </div>
                         ) : (
-                          <p className="mt-1 text-[10px] text-zinc-500">
+                          <p className="mt-1 text-xs text-zinc-500">
                             {t.refImagesHint}
                           </p>
                         )}
@@ -2473,7 +3163,7 @@ export default function App() {
                 <>
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
+                      <label className="text-sm font-medium tracking-wide text-zinc-400 uppercase">
                         {t.aspectAndSize}
                       </label>
                       <button
@@ -2481,7 +3171,7 @@ export default function App() {
                           setWidth(height);
                           setHeight(width);
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                        className="inline-flex items-center gap-1 text-sm text-zinc-400 hover:text-zinc-200"
                       >
                         <ArrowLeftRight className="h-3 w-3" /> {t.swap}
                       </button>
@@ -2503,7 +3193,7 @@ export default function App() {
                                 : "border-white/8 bg-[#0c0d11] text-zinc-400 hover:border-white/15 hover:text-zinc-200"
                             }`}
                           >
-                            <div className="text-[11px] font-semibold">
+                            <div className="text-sm font-semibold">
                               {p.label}
                             </div>
                           </button>
@@ -2512,7 +3202,7 @@ export default function App() {
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="flex items-center gap-2 rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-1.5">
-                        <span className="text-[11px] text-zinc-500">W</span>
+                        <span className="text-sm text-zinc-500">W</span>
                         <input
                           type="number"
                           step={64}
@@ -2526,7 +3216,7 @@ export default function App() {
                         />
                       </div>
                       <div className="flex items-center gap-2 rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-1.5">
-                        <span className="text-[11px] text-zinc-500">H</span>
+                        <span className="text-sm text-zinc-500">H</span>
                         <input
                           type="number"
                           step={64}
@@ -2579,7 +3269,7 @@ export default function App() {
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.sampler}
                         </span>
                         <select
@@ -2595,7 +3285,7 @@ export default function App() {
                         </select>
                       </div>
                       <div>
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.scheduler}
                         </span>
                         <select
@@ -2614,7 +3304,7 @@ export default function App() {
 
                     <div className="grid grid-cols-3 gap-2">
                       <div className="col-span-2">
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.seedLabel}
                         </span>
                         <div className="flex gap-1">
@@ -2634,7 +3324,7 @@ export default function App() {
                         </div>
                       </div>
                       <div>
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.batch}
                         </span>
                         <input
@@ -2654,7 +3344,7 @@ export default function App() {
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.livePreview}
                         </span>
                         <select
@@ -2663,6 +3353,7 @@ export default function App() {
                           className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none"
                         >
                           <option value="proj">{t.previewProj}</option>
+                          <option value="tae">{t.previewTae}</option>
                           <option value="none">{t.previewOff}</option>
                           <option value="vae">{t.previewVae}</option>
                         </select>
@@ -2670,7 +3361,7 @@ export default function App() {
                       {(currentModel?.family === "sdxl" ||
                         currentModel?.family === "sd1") && (
                         <div>
-                          <span className="mb-1 block text-[11px] text-zinc-500">
+                          <span className="mb-1 block text-sm text-zinc-500">
                             {t.clipSkip}
                           </span>
                           <input
@@ -2684,14 +3375,44 @@ export default function App() {
                         </div>
                       )}
                     </div>
+                    {previewMode === "tae" && (
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-1.5 text-xs">
+                        {effectiveSlots.tae ? (
+                          <span
+                            className="truncate text-zinc-400"
+                            title={effectiveSlots.tae}
+                          >
+                            TAESD:{" "}
+                            <span className="font-mono text-zinc-200">
+                              {parsedCatalog.taes.find(
+                                (f) => f.id === effectiveSlots.tae
+                              )?.name ?? effectiveSlots.tae}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-amber-400/90">
+                            {t.taeMissingHint}
+                          </span>
+                        )}
+                        {currentModel?.componentSlotIds.includes("tae") && (
+                          <button
+                            type="button"
+                            onClick={() => setShowComponents(true)}
+                            className="shrink-0 text-indigo-400 hover:text-indigo-300"
+                          >
+                            {t.components}
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     {/* Seamless Texture (Circular Padding) & VAE Tiling */}
                     <div className="space-y-2.5 border-t border-white/8 pt-3">
                       <div>
-                        <span className="mb-1.5 block text-[11px] text-zinc-400">
+                        <span className="mb-1.5 block text-sm text-zinc-400">
                           {t.seamlessTiling}
                         </span>
-                        <div className="grid grid-cols-4 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-[10px]">
+                        <div className="grid grid-cols-4 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-xs">
                           {(
                             [
                               ["none", t.seamlessOff],
@@ -2716,7 +3437,7 @@ export default function App() {
                             </button>
                           ))}
                         </div>
-                        <p className="mt-1 text-[10px] text-zinc-500">
+                        <p className="mt-1 text-xs text-zinc-500">
                           {t.seamlessHint}
                         </p>
                       </div>
@@ -2731,7 +3452,7 @@ export default function App() {
                             className="h-3.5 w-3.5 accent-indigo-500"
                           />
                         </label>
-                        <p className="mt-1 text-[10px] text-zinc-500">
+                        <p className="mt-1 text-xs text-zinc-500">
                           {t.vaeTilingHint}
                         </p>
                       </div>
@@ -2768,7 +3489,7 @@ export default function App() {
                     {hires.enabled && (
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div>
-                          <span className="mb-1 block text-[11px] text-zinc-400">
+                          <span className="mb-1 block text-sm text-zinc-400">
                             {t.upscaler}
                           </span>
                           <select
@@ -2787,7 +3508,7 @@ export default function App() {
                         </div>
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.scale}</span>
                               <span className="font-mono text-zinc-200">
                                 {hires.scale.toFixed(2)}×
@@ -2809,7 +3530,7 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {hires.denoisingStrength.toFixed(2)}
@@ -2832,7 +3553,7 @@ export default function App() {
                           </div>
                         </div>
                         <div>
-                          <div className="mb-1 flex justify-between text-[11px]">
+                          <div className="mb-1 flex justify-between text-sm">
                             <span className="text-zinc-400">{t.secondPassSteps}</span>
                             <span className="font-mono text-zinc-200">
                               {hires.steps}
@@ -2852,7 +3573,7 @@ export default function App() {
                             className="h-1 w-full cursor-pointer"
                           />
                         </div>
-                        <div className="text-[10px] text-zinc-500">
+                        <div className="text-xs text-zinc-500">
                           {t.outputApprox} {Math.round((width * hires.scale) / 64) * 64}×
                           {Math.round((height * hires.scale) / 64) * 64}
                         </div>
@@ -2873,7 +3594,7 @@ export default function App() {
                         <ScanFace className="h-3.5 w-3.5 text-emerald-400" />
                         {t.faceFix}
                         {catalog?.detectorsReady?.face && (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-2xs text-emerald-300">
                             YOLOv8
                           </span>
                         )}
@@ -2891,7 +3612,7 @@ export default function App() {
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {faceFix.denoisingStrength.toFixed(2)}
@@ -2913,7 +3634,7 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.steps}</span>
                               <span className="font-mono text-zinc-200">
                                 {faceFix.steps}
@@ -2943,7 +3664,7 @@ export default function App() {
                             })
                           }
                           placeholder={t.optionalFacePrompt}
-                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none"
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-sm text-zinc-200 placeholder-zinc-600 outline-none"
                         />
                       </div>
                     )}
@@ -2962,7 +3683,7 @@ export default function App() {
                         <Hand className="h-3.5 w-3.5 text-amber-400" />
                         {t.handFix}
                         {catalog?.detectorsReady?.hand && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300">
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs text-amber-300">
                             YOLOv8
                           </span>
                         )}
@@ -2980,7 +3701,7 @@ export default function App() {
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {handFix.denoisingStrength.toFixed(2)}
@@ -3002,7 +3723,7 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.steps}</span>
                               <span className="font-mono text-zinc-200">
                                 {handFix.steps}
@@ -3032,7 +3753,7 @@ export default function App() {
                             })
                           }
                           placeholder={t.optionalHandPrompt}
-                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none"
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-sm text-zinc-200 placeholder-zinc-600 outline-none"
                         />
                       </div>
                     )}
@@ -3047,7 +3768,7 @@ export default function App() {
                     <div className="text-xs font-semibold text-white">
                       {t.refineTitle}
                     </div>
-                    <p className="mt-1 text-[11px] text-zinc-400">
+                    <p className="mt-1 text-sm text-zinc-400">
                       {t.refineDesc}
                     </p>
                   </div>
@@ -3148,58 +3869,131 @@ export default function App() {
                       refImages.length > 0))) && (
                   <div className="flex flex-wrap gap-1">
                     {selectedLoras.length > 0 && (
-                      <span className="rounded bg-white/6 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                      <span className="rounded bg-white/6 px-1.5 py-0.5 text-xs text-zinc-300">
                         {selectedLoras.length} LoRA
                         {selectedLoras.length > 1 ? "s" : ""}
                       </span>
                     )}
                     {mode === "img2img" && useInitImage && draftCanvasDataUrl && (
-                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-200">
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-xs text-sky-200">
                         {t.img2img} {strength.toFixed(2)}
                       </span>
                     )}
                     {mode === "img2img" && controlEnabled && (
-                      <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[10px] text-fuchsia-200">
+                      <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-xs text-fuchsia-200">
                         CN: {controlType} {controlStrength.toFixed(2)}
                       </span>
                     )}
                     {mode === "img2img" && refImages.length > 0 && (
-                      <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] text-violet-200">
+                      <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-xs text-violet-200">
                         Ref×{refImages.length}
                       </span>
                     )}
                     {hires.enabled && (
-                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-xs text-indigo-200">
                         {t.hiresFix} {hires.scale.toFixed(2)}×
                       </span>
                     )}
                     {faceFix.enabled && (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-xs text-emerald-200">
                         {t.faceFix}
                       </span>
                     )}
                     {handFix.enabled && (
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs text-amber-200">
                         {t.handFix}
                       </span>
                     )}
                     {circularMode !== "none" && (
-                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] text-teal-200">
+                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-xs text-teal-200">
                         Tile:{circularMode.toUpperCase()}
                       </span>
                     )}
                     {vaeTiling && (
-                      <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] text-cyan-200">
+                      <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-xs text-cyan-200">
                         VAE Tile
                       </span>
                     )}
                   </div>
                 )}
 
+              {/* Generation Queue Strip (shown only when jobs are waiting) */}
+              {genQueue.length > 0 && mode !== "refine" && (
+                <div className="mb-2 rounded-lg border border-indigo-400/25 bg-indigo-500/8">
+                  <div className="flex items-center justify-between px-2.5 py-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setShowQueueList((v) => !v)}
+                      className="flex items-center gap-1.5 font-medium text-indigo-200 hover:text-white"
+                    >
+                      <ListOrdered className="h-3.5 w-3.5 text-indigo-300" />
+                      <span>
+                        {t.queuedJobs} ({genQueue.length})
+                      </span>
+                      {showQueueList ? (
+                        <ChevronDown className="h-3 w-3 text-indigo-300/80" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3 text-indigo-300/80" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGenQueue([]);
+                        setShowQueueList(false);
+                      }}
+                      className="text-xs text-zinc-400 hover:text-red-300"
+                    >
+                      {t.clearQueue}
+                    </button>
+                  </div>
+                  {showQueueList && (
+                    <div className="max-h-36 divide-y divide-white/6 overflow-y-auto border-t border-white/8 px-2 py-1">
+                      {genQueue.map((q, idx) => (
+                        <div
+                          key={q.id}
+                          className="flex items-center gap-2 py-1 text-xs"
+                        >
+                          <span className="shrink-0 font-mono text-zinc-500">
+                            #{idx + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-zinc-200">
+                              {q.req.prompt}
+                            </div>
+                            <div className="truncate text-2xs text-zinc-500">
+                              {q.req.modelLabel} · {q.req.width}×{q.req.height}
+                              {q.req.batchCount > 1 ? ` ×${q.req.batchCount}` : ""}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGenQueue((prev) =>
+                                prev.filter((item) => item.id !== q.id)
+                              )
+                            }
+                            className="shrink-0 rounded p-0.5 text-zinc-500 hover:bg-red-500/15 hover:text-red-300"
+                            aria-label="Remove from queue"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {mode === "refine" ? (
                 <button
                   onClick={handleRunRefine}
-                  disabled={!activeItem || refineBusy || serverStatus.state !== "ready"}
+                  disabled={
+                    !activeItem ||
+                    isBusy ||
+                    unloadingModel ||
+                    serverStatus.state !== "ready"
+                  }
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:opacity-40"
                 >
                   {refineBusy ? (
@@ -3215,27 +4009,39 @@ export default function App() {
                   )}
                 </button>
               ) : isBusy ? (
-                <button
-                  onClick={handleCancel}
-                  disabled={Boolean(postProcessStage)}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-500/90 py-2.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:bg-indigo-500/60"
-                >
-                  {postProcessStage ? (
-                    <>
+                <div className="flex items-stretch gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    disabled={serverStatus.state !== "ready" || !currentModel}
+                    className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t.addToQueue}</span>
+                    {genQueue.length > 0 && (
+                      <span className="rounded-full bg-white/20 px-1.5 py-0.2 font-mono text-2xs">
+                        {genQueue.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    disabled={Boolean(postProcessStage) || mcpRunning}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-red-500/90 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-50"
+                    title={
+                      postProcessStage ||
+                      `${t.cancel} (${jobStage || t.working})`
+                    }
+                  >
+                    {postProcessStage ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      {postProcessStage}
-                    </>
-                  ) : (
-                    <>
-                      <Square className="h-3.5 w-3.5 fill-current" />
-                      {t.cancel} ({jobStage || t.working}
-                      {jobProgress && jobProgress.steps > 0
-                        ? ` ${jobProgress.step}/${jobProgress.steps}`
-                        : ""}
-                      )
-                    </>
-                  )}
-                </button>
+                    ) : (
+                      <Square className="h-3 w-3 fill-current" />
+                    )}
+                    {t.cancel}
+                  </button>
+                </div>
               ) : (
                 <button
                   onClick={handleGenerate}
@@ -3260,6 +4066,33 @@ export default function App() {
               )}
             </div>
           </aside>
+          {/* Draggable Split Handle */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t.dragToResize}
+            title={t.dragToResize}
+            onPointerDown={startSidebarResize}
+            onDoubleClick={() => {
+              const next = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+              setSidebarWidth(next);
+              try {
+                localStorage.setItem("sngtoo.sidebarWidth", String(next));
+              } catch {
+                // ignore
+              }
+            }}
+            className="group relative flex w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center bg-[#0a0b0e]"
+          >
+            <div
+              className={`h-full w-px transition-colors ${
+                resizingSidebar
+                  ? "w-[2px] bg-indigo-400"
+                  : "bg-white/8 group-hover:w-[2px] group-hover:bg-indigo-400/70"
+              }`}
+            />
+          </div>
+          </>
         )}
 
         {/* Main Right Area */}
@@ -3273,39 +4106,39 @@ export default function App() {
             <div className="shrink-0 border-b border-violet-500/30 bg-gradient-to-r from-violet-950/60 via-[#151324] to-[#12141a] px-4 py-2.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/40">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/25 px-2.5 py-0.5 text-sm font-semibold text-violet-200 ring-1 ring-violet-400/40">
                     <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
                     {t.aiControlling}
                   </span>
                   {mcpActivity.model && (
-                    <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                    <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-sm text-zinc-200">
                       {mcpActivity.model}
                     </span>
                   )}
                   {mcpActivity.width && mcpActivity.height && (
-                    <span className="font-mono text-[11px] text-zinc-400">
+                    <span className="font-mono text-sm text-zinc-400">
                       {mcpActivity.width}×{mcpActivity.height}
                     </span>
                   )}
                   {mcpActivity.hires && (
-                    <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                    <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-xs text-indigo-200">
                       Hires
                     </span>
                   )}
                   {mcpActivity.faceFix && (
-                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-xs text-emerald-200">
                       Face Fix
                     </span>
                   )}
                   {mcpActivity.handFix && (
-                    <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] text-amber-200">
+                    <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-xs text-amber-200">
                       Hand Fix
                     </span>
                   )}
                   {(mcpActivity.loras ?? []).map((ln) => (
                     <span
                       key={ln}
-                      className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-zinc-300"
+                      className="rounded bg-white/8 px-1.5 py-0.5 text-xs text-zinc-300"
                     >
                       LoRA: {ln}
                     </span>
@@ -3313,15 +4146,18 @@ export default function App() {
                 </div>
                 {mcpActivity.prompt && (
                   <button
-                    onClick={() => setPrompt(mcpActivity.prompt ?? "")}
-                    className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/25"
+                    onClick={() => {
+                    promptNeedsFitRef.current = true;
+                    setPrompt(mcpActivity.prompt ?? "");
+                  }}
+                    className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-sm text-violet-200 hover:bg-violet-500/25"
                   >
                     {t.copyAiPrompt}
                   </button>
                 )}
               </div>
               {mcpActivity.prompt && (
-                <div className="mt-1.5 line-clamp-2 rounded-md border border-white/8 bg-black/30 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200">
+                <div className="mt-1.5 line-clamp-2 rounded-md border border-white/8 bg-black/30 px-2.5 py-1.5 font-mono text-sm text-zinc-200">
                   {mcpActivity.prompt}
                 </div>
               )}
@@ -3353,70 +4189,26 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="grid flex-1 grid-cols-2 gap-3 overflow-y-auto p-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                {filteredGallery.map((item) => (
-                  <div
-                    key={item.id}
-                    className="group relative flex flex-col overflow-hidden rounded-xl border border-white/8 bg-[#12141a] transition hover:border-indigo-400/40"
-                  >
-                    <button
-                      onClick={() => {
-                        setActiveItem(item);
-                        setMode("create");
-                      }}
-                      className="aspect-[3/4] w-full overflow-hidden bg-black/30"
-                    >
-                      <img
-                        src={convertFileSrc(item.filePath)}
-                        alt={item.fileName}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
-                      />
-                    </button>
-                    <div className="space-y-1 p-2">
-                      <div className="truncate text-[11px] font-medium text-zinc-200">
-                        {item.meta?.modelLabel ?? item.fileName}
-                      </div>
-                      <div className="truncate text-[10px] text-zinc-500">
-                        {item.meta?.prompt || t.noMetadata}
-                      </div>
-                    </div>
-                    <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition group-hover:opacity-100">
-                      <button
-                        onClick={() => sendToImg2Img(item)}
-                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-sky-500"
-                        title={t.modeImg2Img}
-                      >
-                        <ImagePlus className="h-3 w-3" />
-                      </button>
-                      <button
-                        onClick={() => openInInpaint(item)}
-                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-indigo-500"
-                        title={t.modeInpaint}
-                      >
-                        <Paintbrush className="h-3 w-3" />
-                      </button>
-                      <button
-                        onClick={() => {
-                          setActiveItem(item);
-                          setMode("refine");
-                        }}
-                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-indigo-500"
-                        title="Refine"
-                      >
-                        <Wand2 className="h-3 w-3" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(item)}
-                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-red-500"
-                        title="Delete"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <GalleryMasonry
+                items={filteredGallery}
+                activeId={activeItem?.id ?? null}
+                t={t}
+                onOpen={(item) => {
+                  setActiveItem(item);
+                  setMode("create");
+                }}
+                onApplySettings={(item) => {
+                  setActiveItem(item);
+                  applyImageSettings(item, "all");
+                }}
+                onSendToImg2Img={(item) => sendToImg2Img(item)}
+                onOpenInInpaint={(item) => openInInpaint(item)}
+                onRefine={(item) => {
+                  setActiveItem(item);
+                  setMode("refine");
+                }}
+                onDelete={(item) => handleDelete(item)}
+              />
             </div>
           ) : mode === "img2img" ? (
             /* Dedicated Img2Img / Sketch / OpenPose / ControlNet Workspace */
@@ -3456,19 +4248,6 @@ export default function App() {
               livePreviewB64={mcpActivity?.previewB64 || previewB64}
               isBusy={isBusy}
               mcpRunning={mcpRunning}
-              progressLabel={
-                mcpRunning
-                  ? `AI · ${mcpActivity?.stage || "generating"}`
-                  : postProcessStage || jobStage || t.working
-              }
-              progressStep={
-                mcpRunning ? mcpActivity?.step ?? 0 : jobProgress?.step ?? 0
-              }
-              progressTotal={
-                mcpRunning
-                  ? mcpActivity?.totalSteps ?? 0
-                  : jobProgress?.steps ?? 0
-              }
             />
           ) : mode === "inpaint" ? (
             /* Inpaint & Outpaint Interactive Canvas */
@@ -3511,53 +4290,58 @@ export default function App() {
                       : `data:image/png;base64,${p}`;
                   })()}
                   alt="Live preview"
-                  className={`max-h-full max-w-full rounded-lg border object-contain shadow-2xl ${
-                    mcpRunning
-                      ? "border-violet-400/50 shadow-violet-500/20"
-                      : "border-white/10"
-                  }`}
+                  className="h-full w-full object-contain drop-shadow-2xl"
                 />
               ) : activeItem ? (
                 <div className="group relative flex h-full w-full items-center justify-center">
                   <img
                     src={convertFileSrc(activeItem.filePath)}
                     alt={activeItem.fileName}
-                    className="max-h-full max-w-full rounded-lg border border-white/8 object-contain shadow-2xl"
+                    onClick={() => setLightboxOpen(true)}
+                    title={t.enlargeImage}
+                    className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"
                   />
 
                   {/* Hover Action Bar */}
                   <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100">
                     <button
+                      onClick={() => setLightboxOpen(true)}
+                      className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
+                      title={t.enlargeImage}
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
                       onClick={() => openInInpaint(activeItem)}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                     >
                       <Paintbrush className="h-3.5 w-3.5" /> {t.modeInpaint}
                     </button>
                     <button
                       onClick={() => setMode("refine")}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                     >
                       <Wand2 className="h-3.5 w-3.5" /> {t.modeRefine}
                     </button>
                     <button
                       onClick={() => sendToImg2Img(activeItem)}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                     >
                       <ImageIcon className="h-3.5 w-3.5" /> {t.img2img}
                     </button>
                     {activeItem.meta && (
                       <>
                         <button
-                          onClick={() => setSeed(activeItem.meta!.seed)}
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                          onClick={() => applyImageSettings(activeItem, "seed")}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                         >
                           <Dices className="h-3.5 w-3.5" /> {t.reuseSeed}
                         </button>
                         <button
-                          onClick={() => reuseParams(activeItem)}
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                          onClick={() => applyImageSettings(activeItem, "all")}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                         >
-                          <RotateCcw className="h-3.5 w-3.5" /> {t.reuseAll}
+                          <RotateCcw className="h-3.5 w-3.5" /> {t.applySettings}
                         </button>
                       </>
                     )}
@@ -3588,64 +4372,12 @@ export default function App() {
                   </div>
                 </div>
               )}
-
-              {/* Live Progress Pill */}
-              {isBusy && (
-                <div
-                  className={`absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border px-4 py-2 shadow-2xl backdrop-blur-md ${
-                    mcpRunning
-                      ? "border-violet-400/40 bg-[#1a1529]/95"
-                      : "border-white/12 bg-[#141720]/95"
-                  }`}
-                >
-                  {mcpRunning ? (
-                    <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
-                  ) : (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                  )}
-                  <span className="text-xs font-medium text-zinc-200 capitalize">
-                    {mcpRunning
-                      ? `AI · ${mcpActivity?.stage || "generating"}`
-                      : postProcessStage || jobStage || "Working"}
-                  </span>
-                  {(() => {
-                    const step = mcpRunning
-                      ? mcpActivity?.step ?? 0
-                      : jobProgress?.step ?? 0;
-                    const total = mcpRunning
-                      ? mcpActivity?.totalSteps ?? 0
-                      : jobProgress?.steps ?? 0;
-                    const pct =
-                      total > 0 ? Math.round((step / total) * 100) : 0;
-                    if ((!mcpRunning && postProcessStage) || total <= 0) {
-                      return null;
-                    }
-                    return (
-                      <>
-                        <div className="h-1.5 w-28 overflow-hidden rounded-full bg-white/10">
-                          <div
-                            className={`h-full transition-all duration-200 ${
-                              mcpRunning ? "bg-violet-400" : "bg-indigo-400"
-                            }`}
-                            style={{
-                              width: `${Math.min(100, Math.max(4, pct))}%`,
-                            }}
-                          />
-                        </div>
-                        <span className="font-mono text-[11px] text-zinc-400">
-                          {step}/{total}
-                        </span>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
             </div>
           )}
 
           {/* Compact Metadata Bar */}
           {mode !== "gallery" && activeItem?.meta && !isBusy && (
-            <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 py-1.5 text-[11px] text-zinc-400">
+            <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 py-1.5 text-sm text-zinc-400">
               <div className="flex items-center gap-2 truncate">
                 <span className="font-medium text-zinc-200">
                   {activeItem.meta.modelLabel}
@@ -3661,37 +4393,128 @@ export default function App() {
                 </span>
                 <span className="text-zinc-600">·</span>
                 <span className="font-mono">seed {activeItem.meta.seed}</span>
-                {activeItem.meta.hiresEnabled && (
-                  <span className="rounded bg-indigo-500/20 px-1.5 text-[10px] text-indigo-200">
+                {(activeItem.meta.hiresEnabled || activeItem.meta.hires?.enabled) && (
+                  <span className="rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
                     Hires
+                    {activeItem.meta.hires?.scale
+                      ? ` ${activeItem.meta.hires.scale.toFixed(2)}×`
+                      : ""}
                   </span>
                 )}
-                {(activeItem.meta.facesFixed ?? 0) > 0 && (
-                  <span className="rounded bg-emerald-500/20 px-1.5 text-[10px] text-emerald-200">
-                    Face×{activeItem.meta.facesFixed}
+                {((activeItem.meta.facesFixed ?? 0) > 0 ||
+                  activeItem.meta.faceFix?.enabled) && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 text-xs text-emerald-200">
+                    {(activeItem.meta.facesFixed ?? 0) > 0
+                      ? `Face×${activeItem.meta.facesFixed}`
+                      : "Face"}
                   </span>
                 )}
-                {(activeItem.meta.handsFixed ?? 0) > 0 && (
-                  <span className="rounded bg-amber-500/20 px-1.5 text-[10px] text-amber-200">
-                    Hand×{activeItem.meta.handsFixed}
+                {((activeItem.meta.handsFixed ?? 0) > 0 ||
+                  activeItem.meta.handFix?.enabled) && (
+                  <span className="rounded bg-amber-500/20 px-1.5 text-xs text-amber-200">
+                    {(activeItem.meta.handsFixed ?? 0) > 0
+                      ? `Hand×${activeItem.meta.handsFixed}`
+                      : "Hand"}
                   </span>
                 )}
+                {activeItem.meta.vaeTiling && (
+                  <span className="rounded bg-cyan-500/20 px-1.5 text-xs text-cyan-200">
+                    VAE Tile
+                  </span>
+                )}
+                {activeItem.meta.circularMode &&
+                  activeItem.meta.circularMode !== "none" && (
+                    <span className="rounded bg-teal-500/20 px-1.5 text-xs text-teal-200">
+                      Tile:{String(activeItem.meta.circularMode).toUpperCase()}
+                    </span>
+                  )}
                 {activeItem.meta.controlType && (
-                  <span className="rounded bg-fuchsia-500/20 px-1.5 text-[10px] text-fuchsia-200">
+                  <span className="rounded bg-fuchsia-500/20 px-1.5 text-xs text-fuchsia-200">
                     CN: {activeItem.meta.controlType}
                   </span>
                 )}
                 {activeItem.meta.upscaledWith && (
-                  <span className="rounded bg-sky-500/20 px-1.5 text-[10px] text-sky-200">
+                  <span className="rounded bg-sky-500/20 px-1.5 text-xs text-sky-200">
                     {activeItem.meta.upscaledWith}
                   </span>
                 )}
               </div>
-              <span className="shrink-0 font-mono text-[10px] text-zinc-500">
-                {activeItem.meta.elapsedMs
-                  ? `${(activeItem.meta.elapsedMs / 1000).toFixed(1)}s`
-                  : activeItem.fileName}
-              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                <div ref={applyMenuRef} className="relative inline-flex items-stretch">
+                  <button
+                    type="button"
+                    onClick={() => applyImageSettings(activeItem, "all")}
+                    className="inline-flex min-h-7 items-center gap-1.5 rounded-l-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                    title={t.applyAllWithSeed}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                    {t.applySettings}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowApplyMenu((v) => !v)}
+                    aria-haspopup="menu"
+                    aria-expanded={showApplyMenu}
+                    aria-label={t.applySettings}
+                    className="inline-flex min-h-7 items-center justify-center rounded-r-md border border-l-0 border-indigo-400/35 bg-indigo-500/15 px-2 text-indigo-200 transition hover:bg-indigo-500/25"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+
+                  {showApplyMenu && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 bottom-full z-40 mb-1.5 w-60 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyImageSettings(activeItem, "all")}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                        {t.applyAllWithSeed}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() =>
+                          applyImageSettings(activeItem, "all-random-seed")
+                        }
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                        {t.applyAllRandomSeed}
+                      </button>
+                      <div className="my-1 border-t border-white/8" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyImageSettings(activeItem, "prompt")}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <Bookmark className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                        {t.applyPromptOnly}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyImageSettings(activeItem, "seed")}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <Dices className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        {t.applySeedOnly}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <span className="shrink-0 font-mono text-xs text-zinc-500">
+                  {activeItem.meta.elapsedMs
+                    ? `${(activeItem.meta.elapsedMs / 1000).toFixed(1)}s`
+                    : activeItem.fileName}
+                </span>
+              </div>
             </div>
           )}
 
@@ -3720,7 +4543,7 @@ export default function App() {
                       className="h-full w-full object-cover"
                     />
                     {mcpItemIds.has(item.id) && (
-                      <span className="absolute top-1 left-1 rounded bg-violet-600/90 px-1 py-0.2 text-[9px] font-semibold text-white">
+                      <span className="absolute top-1 left-1 rounded bg-violet-600/90 px-1 py-0.2 text-2xs font-semibold text-white">
                         AI
                       </span>
                     )}
@@ -3731,6 +4554,220 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* App Status Footer */}
+      <footer className="flex h-[28px] shrink-0 select-none items-center justify-between gap-4 border-t border-white/8 bg-[#0f1116] px-3 text-xs text-zinc-400">
+        {/* Left: Currently loaded model + Unload action */}
+        <div className="flex min-w-0 items-center gap-2">
+          {loadedModelLabel ? (
+            <>
+              <Layers className="h-3 w-3 shrink-0 text-indigo-400" />
+              <span
+                className="max-w-[280px] truncate font-mono text-zinc-200"
+                title={loadedModelLabel}
+              >
+                {loadedModelLabel}
+              </span>
+              <button
+                type="button"
+                onClick={handleUnloadModel}
+                disabled={isBusy || unloadingModel || serverStatus.state !== "ready"}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-xs text-zinc-300 transition hover:border-red-400/40 hover:bg-red-500/15 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-40"
+                title={t.unloadModel}
+              >
+                {unloadingModel ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Power className="h-3 w-3" />
+                )}
+                <span>{unloadingModel ? t.unloadingModel : t.unloadModel}</span>
+              </button>
+            </>
+          ) : (
+            <span className="truncate text-zinc-500">
+              {unloadingModel ? t.unloadingModel : t.noModelLoaded}
+            </span>
+          )}
+        </div>
+
+        {/* Right: All runtime & generation statuses */}
+        <div className="flex min-w-0 items-center justify-end gap-2.5">
+          {/* Active generation / refine / MCP progress */}
+          {isBusy && (() => {
+            const step = mcpRunning
+              ? mcpActivity?.step ?? 0
+              : jobProgress?.step ?? 0;
+            const total = mcpRunning
+              ? mcpActivity?.totalSteps ?? 0
+              : jobProgress?.steps ?? 0;
+            const pct = total > 0 ? Math.round((step / total) * 100) : 0;
+            const showBar = total > 0 && (mcpRunning || !postProcessStage);
+            const rawLabel = mcpRunning
+              ? `AI · ${mcpActivity?.stage || "generating"}`
+              : postProcessStage
+              ? postProcessStage
+              : refineBusy
+              ? t.refining
+              : jobStage || t.working;
+            return (
+              <div className="flex min-w-0 items-center gap-2">
+                {mcpRunning ? (
+                  <Bot className="h-3.5 w-3.5 shrink-0 animate-pulse text-violet-300" />
+                ) : (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+                )}
+                <span
+                  className={`truncate font-medium ${
+                    mcpRunning ? "text-violet-200" : "text-zinc-200"
+                  }`}
+                >
+                  {formatStatusStage(rawLabel)}
+                </span>
+                {showBar && (
+                  <>
+                    <div className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className={`h-full transition-all duration-200 ${
+                          mcpRunning ? "bg-violet-400" : "bg-indigo-400"
+                        }`}
+                        style={{
+                          width: `${Math.min(100, Math.max(4, pct))}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="shrink-0 font-mono text-zinc-400 tabular-nums">
+                      {step}/{total} ({pct}%)
+                    </span>
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Error notice (visible across all modes, dismissible) */}
+          {errorMsg && (
+            <>
+              {isBusy && <span className="h-3 w-px shrink-0 bg-white/10" />}
+              <div
+                className="flex min-w-0 max-w-[360px] items-center gap-1.5 text-red-300"
+                title={errorMsg}
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
+                <span className="truncate">{errorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setErrorMsg(null)}
+                  className="shrink-0 rounded p-0.5 text-red-400/80 hover:bg-white/5 hover:text-red-200"
+                  aria-label="Dismiss error"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* Transient feedback / refine completion / update download */}
+          {!isBusy && !errorMsg && applyNotice && (
+            <span
+              className={`inline-flex min-w-0 items-center gap-1 truncate ${
+                applyNotice.warn ? "text-amber-300" : "text-emerald-300"
+              }`}
+            >
+              <Check className="h-3 w-3 shrink-0" />
+              <span className="truncate">{applyNotice.text}</span>
+            </span>
+          )}
+
+          {!isBusy && !errorMsg && !applyNotice && refineNote && (
+            <div className="flex min-w-0 items-center gap-1.5 text-emerald-300">
+              <Check className="h-3 w-3 shrink-0" />
+              <span className="truncate">{refineNote}</span>
+              <button
+                type="button"
+                onClick={() => setRefineNote(null)}
+                className="shrink-0 rounded p-0.5 text-emerald-400/70 hover:bg-white/5 hover:text-emerald-200"
+                aria-label="Dismiss notice"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          {!isBusy &&
+            !errorMsg &&
+            !applyNotice &&
+            !refineNote &&
+            (updateStatus === "downloading" || updateStatus === "installing") && (
+              <div className="flex shrink-0 items-center gap-1.5 text-indigo-300">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                <span>
+                  {updateStatus === "installing"
+                    ? t.installingUpdate
+                    : updateProgress !== null
+                    ? `${t.downloadingUpdate} ${updateProgress}%`
+                    : t.downloadingUpdate}
+                </span>
+              </div>
+            )}
+
+          {genQueue.length > 0 && (
+            <>
+              <span className="h-3 w-px shrink-0 bg-white/10" />
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-indigo-300 tabular-nums">
+                <ListOrdered className="h-3 w-3" />
+                {t.queuedJobs}: {genQueue.length}
+              </span>
+            </>
+          )}
+
+          {(isBusy ||
+            errorMsg ||
+            applyNotice ||
+            refineNote ||
+            genQueue.length > 0 ||
+            updateStatus === "downloading" ||
+            updateStatus === "installing") && (
+            <span className="h-3 w-px shrink-0 bg-white/10" />
+          )}
+
+          {/* Engine status */}
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 text-zinc-400 transition hover:text-zinc-200"
+            title={serverStatus.error ?? t.settings}
+          >
+            {serverStatus.state === "starting" || unloadingModel ? (
+              <Loader2 className="h-3 w-3 animate-spin text-amber-400" />
+            ) : (
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  serverStatus.state === "ready"
+                    ? "bg-emerald-400"
+                    : "bg-red-400"
+                }`}
+              />
+            )}
+            <span
+              className={
+                serverStatus.state === "error" || serverStatus.state === "stopped"
+                  ? "text-red-300"
+                  : serverStatus.state === "starting" || unloadingModel
+                  ? "text-amber-300"
+                  : "text-zinc-400"
+              }
+            >
+              {unloadingModel
+                ? t.unloadingModel
+                : serverStatus.state === "ready"
+                ? t.engineReady
+                : serverStatus.state === "starting"
+                ? t.engineBooting
+                : t.engineOffline}
+            </span>
+          </button>
+        </div>
+      </footer>
 
       {showSettings && config && (
         <SettingsModal
@@ -3773,7 +4810,7 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <Download className="h-4 w-4 text-emerald-400" />
                 <h2 className="text-sm font-semibold text-white">
-                  {t.updateAvailable}: v{updateInfo.version}
+                  {t.updateAvailable}: {updateInfo.version.replace(/^v/i, "")}
                 </h2>
               </div>
               <button
@@ -3790,18 +4827,18 @@ export default function App() {
 
             <div className="space-y-3 px-5 py-4 text-xs">
               <div className="text-zinc-400">
-                v{appVersion} →{" "}
+                {appVersion.replace(/^v/i, "")} →{" "}
                 <span className="font-mono font-semibold text-emerald-300">
-                  v{updateInfo.version}
+                  {updateInfo.version.replace(/^v/i, "")}
                 </span>
               </div>
 
               {updateInfo.body && (
                 <div className="space-y-1">
-                  <div className="text-[11px] font-medium text-zinc-400">
+                  <div className="text-sm font-medium text-zinc-400">
                     {t.releaseNotes}
                   </div>
-                  <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/8 bg-[#0e0f12] p-3 text-[11px] text-zinc-300">
+                  <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/8 bg-[#0e0f12] p-3 text-sm text-zinc-300">
                     {updateInfo.body}
                   </div>
                 </div>
@@ -3810,7 +4847,7 @@ export default function App() {
               {(updateStatus === "downloading" ||
                 updateStatus === "installing") && (
                 <div className="space-y-1.5">
-                  <div className="flex justify-between text-[11px] text-indigo-300">
+                  <div className="flex justify-between text-sm text-indigo-300">
                     <span>
                       {updateStatus === "installing"
                         ? t.installingUpdate
@@ -3836,7 +4873,7 @@ export default function App() {
               )}
 
               {updateStatus === "error" && updateError && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-300">
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
                   {updateError}
                 </div>
               )}
@@ -3874,8 +4911,25 @@ export default function App() {
         </div>
       )}
 
-      {showLogs && <LogsDrawer t={t} onClose={() => setShowLogs(false)} />}
-      {showMcp && <McpModal t={t} onClose={() => setShowMcp(false)} />}
+      {showMcp && (
+        <McpModal
+          t={t}
+          onClose={() => setShowMcp(false)}
+          onEnabledChange={(enabled) =>
+            setConfig((prev) => (prev ? { ...prev, mcpEnabled: enabled } : prev))
+          }
+        />
+      )}
+
+      {lightboxOpen && activeItem && (
+        <ImageLightbox
+          item={activeItem}
+          gallery={gallery}
+          t={t}
+          onSelect={(next) => setActiveItem(next)}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
     </div>
   );
 }
