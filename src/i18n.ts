@@ -118,6 +118,9 @@ export interface TranslationDict {
   settingsApplied: string;
   applyModelMissing: string;
   showInExplorer: string;
+  enlargeImage: string;
+  zoomFit: string;
+  dragToResize: string;
   delete: string;
 
   // Gallery
@@ -391,6 +394,9 @@ const en: TranslationDict = {
   settingsApplied: "Applied generation settings from this image",
   applyModelMissing: "Original model not found ({model}); other settings applied",
   showInExplorer: "Show in Explorer",
+  enlargeImage: "Enlarge image",
+  zoomFit: "Fit",
+  dragToResize: "Drag to resize (double-click to reset)",
   delete: "Delete",
 
   galleryTitle: "Gallery",
@@ -656,6 +662,9 @@ const zhTW: TranslationDict = {
   settingsApplied: "已套用這張圖的生成設定",
   applyModelMissing: "找不到原本的模型（{model}），其餘設定已套用",
   showInExplorer: "在檔案總管中顯示",
+  enlargeImage: "放大檢視",
+  zoomFit: "符合視窗",
+  dragToResize: "拖曳調整寬度（雙擊重設）",
   delete: "刪除",
 
   galleryTitle: "圖庫",
@@ -921,6 +930,9 @@ const ja: TranslationDict = {
   settingsApplied: "この画像の生成設定を適用しました",
   applyModelMissing: "元のモデル（{model}）が見つかりません。その他の設定は適用しました",
   showInExplorer: "エクスプローラーで表示",
+  enlargeImage: "拡大表示",
+  zoomFit: "画面に合わせる",
+  dragToResize: "ドラッグで幅を調整（ダブルクリックでリセット）",
   delete: "削除",
 
   galleryTitle: "ギャラリー",

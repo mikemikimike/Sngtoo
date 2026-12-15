@@ -53,6 +53,7 @@ import {
   type InpaintExportPayload,
   type OutpaintPadding,
 } from "./components/InpaintCanvas";
+import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import {
   SettingsModal,
@@ -353,7 +354,32 @@ export default function App() {
   // Modals
   const [showSettings, setShowSettings] = useState(false);
   const [showMcp, setShowMcp] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showApplyMenu, setShowApplyMenu] = useState(false);
+
+  // Resizable control sidebar (persisted; wider default so controls breathe)
+  const DEFAULT_SIDEBAR_WIDTH = 480;
+  const MIN_SIDEBAR_WIDTH = 320;
+  const MIN_PREVIEW_WIDTH = 300;
+  const clampSidebarWidth = useCallback((w: number) => {
+    const maxW = Math.max(
+      MIN_SIDEBAR_WIDTH,
+      window.innerWidth - 72 - MIN_PREVIEW_WIDTH
+    );
+    return Math.round(Math.min(maxW, Math.max(MIN_SIDEBAR_WIDTH, w)));
+  }, []);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("sngtoo.sidebarWidth"));
+      if (Number.isFinite(saved) && saved >= MIN_SIDEBAR_WIDTH) {
+        return Math.min(saved, Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - 72 - MIN_PREVIEW_WIDTH));
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_SIDEBAR_WIDTH;
+  });
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   const [applyNotice, setApplyNotice] = useState<{
     text: string;
     warn?: boolean;
@@ -379,6 +405,48 @@ export default function App() {
   useEffect(() => {
     applyUiScale(config?.uiScale);
   }, [config?.uiScale, showSettings]);
+
+  // Keep sidebar width clamped when window resizes
+  useEffect(() => {
+    const onResize = () => setSidebarWidth((w) => clampSidebarWidth(w));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [clampSidebarWidth]);
+
+  const startSidebarResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = sidebarWidth;
+      setResizingSidebar(true);
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      let latest = startW;
+      const onMove = (ev: PointerEvent) => {
+        latest = clampSidebarWidth(startW + (ev.clientX - startX));
+        setSidebarWidth(latest);
+      };
+      const onUp = () => {
+        setResizingSidebar(false);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        try {
+          localStorage.setItem("sngtoo.sidebarWidth", String(latest));
+        } catch {
+          // ignore
+        }
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [clampSidebarWidth, sidebarWidth]
+  );
 
   // Track window maximized state for the custom title bar restore/maximize icon.
   useEffect(() => {
@@ -1666,7 +1734,11 @@ export default function App() {
 
         {/* Left Controls Sidebar (Hidden in Gallery mode) */}
         {mode !== "gallery" && (
-          <aside className="flex w-[380px] shrink-0 flex-col border-r border-white/8 bg-[#12141a]">
+          <>
+          <aside
+            style={{ width: sidebarWidth }}
+            className="flex shrink-0 flex-col bg-[#12141a]"
+          >
             {/* Model & Component Slots Header */}
             <div className="relative flex items-center gap-1.5 border-b border-white/8 px-3 py-2.5">
               <select
@@ -3423,6 +3495,33 @@ export default function App() {
               )}
             </div>
           </aside>
+          {/* Draggable Split Handle */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t.dragToResize}
+            title={t.dragToResize}
+            onPointerDown={startSidebarResize}
+            onDoubleClick={() => {
+              const next = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+              setSidebarWidth(next);
+              try {
+                localStorage.setItem("sngtoo.sidebarWidth", String(next));
+              } catch {
+                // ignore
+              }
+            }}
+            className="group relative flex w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center bg-[#0a0b0e]"
+          >
+            <div
+              className={`h-full w-px transition-colors ${
+                resizingSidebar
+                  ? "w-[2px] bg-indigo-400"
+                  : "bg-white/8 group-hover:w-[2px] group-hover:bg-indigo-400/70"
+              }`}
+            />
+          </div>
+          </>
         )}
 
         {/* Main Right Area */}
@@ -3697,11 +3796,20 @@ export default function App() {
                   <img
                     src={convertFileSrc(activeItem.filePath)}
                     alt={activeItem.fileName}
-                    className="max-h-full max-w-full rounded-lg border border-white/8 object-contain shadow-2xl"
+                    onClick={() => setLightboxOpen(true)}
+                    title={t.enlargeImage}
+                    className="max-h-full max-w-full cursor-zoom-in rounded-lg border border-white/8 object-contain shadow-2xl"
                   />
 
                   {/* Hover Action Bar */}
                   <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100">
+                    <button
+                      onClick={() => setLightboxOpen(true)}
+                      className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
+                      title={t.enlargeImage}
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
                     <button
                       onClick={() => openInInpaint(activeItem)}
                       className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
@@ -4140,6 +4248,16 @@ export default function App() {
           onEnabledChange={(enabled) =>
             setConfig((prev) => (prev ? { ...prev, mcpEnabled: enabled } : prev))
           }
+        />
+      )}
+
+      {lightboxOpen && activeItem && (
+        <ImageLightbox
+          item={activeItem}
+          gallery={gallery}
+          t={t}
+          onSelect={(next) => setActiveItem(next)}
+          onClose={() => setLightboxOpen(false)}
         />
       )}
     </div>
