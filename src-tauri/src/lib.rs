@@ -4,6 +4,7 @@ pub mod detailer;
 pub mod engine;
 pub mod mcp;
 pub mod pipeline;
+pub mod png_meta;
 
 use commands::AppState;
 use config::AppConfig;

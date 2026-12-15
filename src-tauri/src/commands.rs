@@ -643,10 +643,7 @@ fn collect_gallery_recursive(
             .to_string_lossy()
             .replace('\\', "/");
 
-        let json_path = path.with_extension("json");
-        let meta = std::fs::read_to_string(&json_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok());
+        let meta = crate::png_meta::read_meta_for_image(&path);
 
         let created_at = meta
             .as_ref()

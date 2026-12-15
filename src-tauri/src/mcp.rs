@@ -633,9 +633,7 @@ async fn handle_tool_call(
                 return Err("Enable at least one of face_fix, hand_fix, or upscaler.".into());
             }
 
-            let existing_meta = std::fs::read_to_string(src.with_extension("json"))
-                .ok()
-                .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok());
+            let existing_meta = crate::png_meta::read_meta_for_image(&src);
 
             let mut cur_img = image::open(&src).map_err(|e| e.to_string())?;
             let mut faces_fixed = 0usize;

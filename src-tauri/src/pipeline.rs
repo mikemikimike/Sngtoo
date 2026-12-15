@@ -419,14 +419,22 @@ pub fn save_png_and_meta(
         seq += 1;
     };
 
-    let json_path = png_path.with_extension("json");
+    // Embed metadata directly into the PNG (iTXt chunk). Only fall back to a
+    // companion .json file if the bytes are not a PNG we can rewrite.
+    let meta_json = meta.as_ref().and_then(|m| serde_json::to_string(m).ok());
+    let embedded = meta_json
+        .as_deref()
+        .and_then(|mj| crate::png_meta::embed_json(png_bytes, mj));
+    let needs_sidecar = meta_json.is_some() && embedded.is_none();
 
-    std::fs::write(&png_path, png_bytes)
+    std::fs::write(&png_path, embedded.as_deref().unwrap_or(png_bytes))
         .map_err(|e| format!("Failed to save {}: {e}", png_path.display()))?;
 
-    if let Some(ref m) = meta {
-        if let Ok(mj) = serde_json::to_string_pretty(m) {
-            let _ = std::fs::write(&json_path, mj);
+    if needs_sidecar {
+        if let Some(ref m) = meta {
+            if let Ok(mj) = serde_json::to_string_pretty(m) {
+                let _ = std::fs::write(png_path.with_extension("json"), mj);
+            }
         }
     }
 
