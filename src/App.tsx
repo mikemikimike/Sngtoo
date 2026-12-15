@@ -22,6 +22,7 @@ import {
   ImagePlus,
   Images,
   Layers,
+  ListOrdered,
   Loader2,
   Maximize2,
   Minus,
@@ -73,6 +74,7 @@ import {
   type ComponentSlotId,
   type DetailerOptions,
   type GalleryItem,
+  type GenerateRequest,
   type HiresOptions,
   type LoraSelection,
   type PromptPreset,
@@ -82,6 +84,12 @@ import {
 
 type WorkspaceMode = "create" | "img2img" | "inpaint" | "refine" | "gallery";
 type CreateTab = "prompt" | "params" | "enhance";
+
+interface QueuedGeneration {
+  id: string;
+  req: GenerateRequest;
+  detailer: { faceFix: DetailerOptions; handFix: DetailerOptions } | null;
+}
 
 const CONTROL_TYPES = [
   { id: "openpose", label: "OpenPose" },
@@ -350,12 +358,16 @@ export default function App() {
     previewB64?: string | null;
   } | null>(null);
   const [mcpItemIds, setMcpItemIds] = useState<Set<string>>(() => new Set());
+  const mcpRunning = Boolean(mcpActivity?.active);
 
   // Modals
   const [showSettings, setShowSettings] = useState(false);
   const [showMcp, setShowMcp] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showApplyMenu, setShowApplyMenu] = useState(false);
+  const [genQueue, setGenQueue] = useState<QueuedGeneration[]>([]);
+  const [showQueueList, setShowQueueList] = useState(false);
+  const submittingRef = useRef(false);
 
   // Resizable control sidebar (persisted; wider default so controls breathe)
   const DEFAULT_SIDEBAR_WIDTH = 480;
@@ -844,6 +856,24 @@ export default function App() {
 
         if (st === "completed") {
           clearInterval(timer);
+          const det = pendingDetailerRef.current;
+          pendingDetailerRef.current = null;
+          const willRefine = Boolean(
+            res.savedItems.length > 0 &&
+              det &&
+              (det.faceFix.enabled || det.handFix.enabled)
+          );
+          if (willRefine && det) {
+            const labels = [
+              det.faceFix.enabled ? "faces" : "",
+              det.handFix.enabled ? "hands" : "",
+            ]
+              .filter(Boolean)
+              .join(" & ");
+            // Set postProcessStage BEFORE clearing activeJobId so the queue
+            // drainer never sees a transient idle gap during detailer pass.
+            setPostProcessStage(`Refining ${labels}...`);
+          }
           setActiveJobId(null);
           setJobProgress(null);
           setJobStage("");
@@ -858,16 +888,7 @@ export default function App() {
             setActiveItem(finalItems[0]);
 
             // Optional post-generation Face / Hand Fix pass
-            const det = pendingDetailerRef.current;
-            pendingDetailerRef.current = null;
-            if (det && (det.faceFix.enabled || det.handFix.enabled)) {
-              const labels = [
-                det.faceFix.enabled ? "faces" : "",
-                det.handFix.enabled ? "hands" : "",
-              ]
-                .filter(Boolean)
-                .join(" & ");
-              setPostProcessStage(`Refining ${labels}...`);
+            if (willRefine && det) {
               try {
                 const refinedList: GalleryItem[] = [];
                 for (const item of finalItems) {
@@ -980,8 +1001,55 @@ export default function App() {
     [parsedCatalog.controlNets, controlNetId, controlEnabled, useInitImage]
   );
 
+  const startQueuedGeneration = useCallback(async (job: QueuedGeneration) => {
+    submittingRef.current = true;
+    setErrorMsg(null);
+    setPreviewB64(null);
+    setJobStage("submitting");
+    setJobProgress({ step: 0, steps: job.req.steps, percent: 0 });
+    pendingDetailerRef.current = job.detailer;
+    try {
+      const res = await api.submitGeneration(job.req);
+      setActiveJobId(res.id);
+    } catch (e) {
+      pendingDetailerRef.current = null;
+      setErrorMsg(String(e));
+      setJobStage("");
+      setJobProgress(null);
+    } finally {
+      submittingRef.current = false;
+    }
+  }, []);
+
+  // Automatically start the next queued generation when the engine becomes idle.
+  useEffect(() => {
+    if (
+      genQueue.length === 0 ||
+      activeJobId ||
+      postProcessStage ||
+      refineBusy ||
+      mcpRunning ||
+      submittingRef.current ||
+      serverStatus.state !== "ready"
+    ) {
+      return;
+    }
+    const [next, ...rest] = genQueue;
+    setGenQueue(rest);
+    if (rest.length === 0) setShowQueueList(false);
+    void startQueuedGeneration(next);
+  }, [
+    genQueue,
+    activeJobId,
+    postProcessStage,
+    refineBusy,
+    mcpRunning,
+    serverStatus.state,
+    startQueuedGeneration,
+  ]);
+
   const handleGenerate = useCallback(async () => {
-    if (!currentModel || serverStatus.state !== "ready" || activeJobId || postProcessStage) {
+    if (!currentModel || serverStatus.state !== "ready") {
       return;
     }
     if (!prompt.trim()) {
@@ -1030,7 +1098,7 @@ export default function App() {
         submitSlots = { ...effectiveSlots, control_net: controlNetId };
       }
       if (refImages.length > 0) {
-        submitRefImages = refImages;
+        submitRefImages = [...refImages];
         if (currentModel.family === "anima") {
           submitRecipe = "anima-edit";
         }
@@ -1041,29 +1109,24 @@ export default function App() {
       }
     }
 
-    setErrorMsg(null);
-    setPreviewB64(null);
-    setJobStage("submitting");
-    setJobProgress({ step: 0, steps, percent: 0 });
+    const submitW =
+      isInpaint && inpaintExportDims && inpaintExportDims.w > 0
+        ? Math.max(256, Math.round(inpaintExportDims.w / 64) * 64)
+        : width;
+    const submitH =
+      isInpaint && inpaintExportDims && inpaintExportDims.h > 0
+        ? Math.max(256, Math.round(inpaintExportDims.h / 64) * 64)
+        : height;
 
-    pendingDetailerRef.current = isInpaint
-      ? null
-      : {
-          faceFix: { ...faceFix },
-          handFix: { ...handFix },
-        };
-
-    try {
-      const submitW =
-        isInpaint && inpaintExportDims && inpaintExportDims.w > 0
-          ? Math.max(256, Math.round(inpaintExportDims.w / 64) * 64)
-          : width;
-      const submitH =
-        isInpaint && inpaintExportDims && inpaintExportDims.h > 0
-          ? Math.max(256, Math.round(inpaintExportDims.h / 64) * 64)
-          : height;
-
-      const res = await api.submitGeneration({
+    const job: QueuedGeneration = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      detailer: isInpaint
+        ? null
+        : {
+            faceFix: { ...faceFix },
+            handFix: { ...handFix },
+          },
+      req: {
         prompt: prompt.trim(),
         negativePrompt: negativePrompt.trim(),
         recipe: submitRecipe,
@@ -1081,7 +1144,7 @@ export default function App() {
             : -1,
         seed,
         batchCount: isInpaint ? 1 : batchCount,
-        loras: selectedLoras,
+        loras: selectedLoras.map((l) => ({ ...l })),
         initImage: submitInitImage,
         maskImage: isInpaint ? inpaintMaskDataUrl : null,
         refImages: submitRefImages,
@@ -1090,24 +1153,30 @@ export default function App() {
         controlType: submitControlType,
         strength: isInpaint ? inpaintStrength : strength,
         preview: previewMode,
-        hires: !isInpaint && hires.enabled ? hires : null,
+        hires: !isInpaint && hires.enabled ? { ...hires } : null,
         faceFix: null,
         handFix: null,
         vaeTiling,
         circularMode: isInpaint ? "none" : circularMode,
-      });
-      setActiveJobId(res.id);
-    } catch (e) {
-      pendingDetailerRef.current = null;
-      setErrorMsg(String(e));
-      setJobStage("");
-      setJobProgress(null);
+      },
+    };
+
+    const busyNow = Boolean(
+      activeJobId || postProcessStage || refineBusy || mcpRunning || submittingRef.current
+    );
+    if (busyNow) {
+      setGenQueue((prev) => [...prev, job]);
+    } else {
+      await startQueuedGeneration(job);
     }
   }, [
     currentModel,
     serverStatus.state,
     activeJobId,
     postProcessStage,
+    refineBusy,
+    mcpRunning,
+    startQueuedGeneration,
     prompt,
     negativePrompt,
     mode,
@@ -1557,7 +1626,6 @@ export default function App() {
 
   const activeEnhanceCount =
     (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
-  const mcpRunning = Boolean(mcpActivity?.active);
   const isBusy = Boolean(activeJobId || postProcessStage || refineBusy || mcpRunning);
 
   const toggleLora = (path: string) => {
@@ -3431,6 +3499,74 @@ export default function App() {
                   </div>
                 )}
 
+              {/* Generation Queue Strip (shown only when jobs are waiting) */}
+              {genQueue.length > 0 && mode !== "refine" && (
+                <div className="mb-2 rounded-lg border border-indigo-400/25 bg-indigo-500/8">
+                  <div className="flex items-center justify-between px-2.5 py-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setShowQueueList((v) => !v)}
+                      className="flex items-center gap-1.5 font-medium text-indigo-200 hover:text-white"
+                    >
+                      <ListOrdered className="h-3.5 w-3.5 text-indigo-300" />
+                      <span>
+                        {t.queuedJobs} ({genQueue.length})
+                      </span>
+                      {showQueueList ? (
+                        <ChevronDown className="h-3 w-3 text-indigo-300/80" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3 text-indigo-300/80" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGenQueue([]);
+                        setShowQueueList(false);
+                      }}
+                      className="text-xs text-zinc-400 hover:text-red-300"
+                    >
+                      {t.clearQueue}
+                    </button>
+                  </div>
+                  {showQueueList && (
+                    <div className="max-h-36 divide-y divide-white/6 overflow-y-auto border-t border-white/8 px-2 py-1">
+                      {genQueue.map((q, idx) => (
+                        <div
+                          key={q.id}
+                          className="flex items-center gap-2 py-1 text-xs"
+                        >
+                          <span className="shrink-0 font-mono text-zinc-500">
+                            #{idx + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-zinc-200">
+                              {q.req.prompt}
+                            </div>
+                            <div className="truncate text-2xs text-zinc-500">
+                              {q.req.modelLabel} · {q.req.width}×{q.req.height}
+                              {q.req.batchCount > 1 ? ` ×${q.req.batchCount}` : ""}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGenQueue((prev) =>
+                                prev.filter((item) => item.id !== q.id)
+                              )
+                            }
+                            className="shrink-0 rounded p-0.5 text-zinc-500 hover:bg-red-500/15 hover:text-red-300"
+                            aria-label="Remove from queue"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {mode === "refine" ? (
                 <button
                   onClick={handleRunRefine}
@@ -3450,27 +3586,39 @@ export default function App() {
                   )}
                 </button>
               ) : isBusy ? (
-                <button
-                  onClick={handleCancel}
-                  disabled={Boolean(postProcessStage)}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-500/90 py-2.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:bg-indigo-500/60"
-                >
-                  {postProcessStage ? (
-                    <>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    disabled={serverStatus.state !== "ready" || !currentModel}
+                    className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t.addToQueue}</span>
+                    {genQueue.length > 0 && (
+                      <span className="rounded-full bg-white/20 px-1.5 py-0.2 font-mono text-2xs">
+                        {genQueue.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    disabled={Boolean(postProcessStage) || mcpRunning}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-red-500/90 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-50"
+                    title={
+                      postProcessStage ||
+                      `${t.cancel} (${jobStage || t.working})`
+                    }
+                  >
+                    {postProcessStage ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      {postProcessStage}
-                    </>
-                  ) : (
-                    <>
-                      <Square className="h-3.5 w-3.5 fill-current" />
-                      {t.cancel} ({jobStage || t.working}
-                      {jobProgress && jobProgress.steps > 0
-                        ? ` ${jobProgress.step}/${jobProgress.steps}`
-                        : ""}
-                      )
-                    </>
-                  )}
-                </button>
+                    ) : (
+                      <Square className="h-3 w-3 fill-current" />
+                    )}
+                    {t.cancel}
+                  </button>
+                </div>
               ) : (
                 <button
                   onClick={handleGenerate}
@@ -3785,11 +3933,7 @@ export default function App() {
                       : `data:image/png;base64,${p}`;
                   })()}
                   alt="Live preview"
-                  className={`max-h-full max-w-full rounded-lg border object-contain shadow-2xl ${
-                    mcpRunning
-                      ? "border-violet-400/50 shadow-violet-500/20"
-                      : "border-white/10"
-                  }`}
+                  className="h-full w-full object-contain drop-shadow-2xl"
                 />
               ) : activeItem ? (
                 <div className="group relative flex h-full w-full items-center justify-center">
@@ -3798,7 +3942,7 @@ export default function App() {
                     alt={activeItem.fileName}
                     onClick={() => setLightboxOpen(true)}
                     title={t.enlargeImage}
-                    className="max-h-full max-w-full cursor-zoom-in rounded-lg border border-white/8 object-contain shadow-2xl"
+                    className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"
                   />
 
                   {/* Hover Action Bar */}

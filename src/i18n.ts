@@ -99,6 +99,9 @@ export interface TranslationDict {
 
   // Buttons & Status
   generate: string;
+  addToQueue: string;
+  queuedJobs: string;
+  clearQueue: string;
   inpaintMasked: string;
   cancel: string;
   readyTitle: string;
@@ -376,6 +379,9 @@ const en: TranslationDict = {
   refining: "Refining...",
 
   generate: "Generate",
+  addToQueue: "Add to Queue",
+  queuedJobs: "Queued",
+  clearQueue: "Clear queue",
   inpaintMasked: "Inpaint Masked Area",
   cancel: "Cancel",
   readyTitle: "Ready to generate",
@@ -644,6 +650,9 @@ const zhTW: TranslationDict = {
   refining: "精修處理中...",
 
   generate: "開始算圖",
+  addToQueue: "加入佇列",
+  queuedJobs: "排程佇列",
+  clearQueue: "清空佇列",
   inpaintMasked: "重繪塗抹區域",
   cancel: "取消",
   readyTitle: "準備就緒",
@@ -912,6 +921,9 @@ const ja: TranslationDict = {
   refining: "処理中...",
 
   generate: "生成する",
+  addToQueue: "キューに追加",
+  queuedJobs: "待機キュー",
+  clearQueue: "キューをクリア",
   inpaintMasked: "マスク領域を再生成",
   cancel: "キャンセル",
   readyTitle: "生成の準備ができました",

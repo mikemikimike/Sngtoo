@@ -1115,10 +1115,10 @@ export function DraftStudioCanvas({
               <img
                 src={activePreviewSrc}
                 alt="Output preview"
-                className={`max-h-full max-w-full rounded-lg border object-contain shadow-xl ${
+                className={`h-full w-full object-contain drop-shadow-xl ${
                   mcpRunning
-                    ? "border-violet-400/50"
-                    : "border-white/10"
+                    ? "ring-1 ring-violet-400/30"
+                    : ""
                 }`}
               />
             ) : (
