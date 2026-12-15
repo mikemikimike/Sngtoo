@@ -8,6 +8,7 @@ import {
   ArrowLeftRight,
   Bookmark,
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
   Dices,
@@ -304,6 +305,13 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [showMcp, setShowMcp] = useState(false);
+  const [showApplyMenu, setShowApplyMenu] = useState(false);
+  const [applyNotice, setApplyNotice] = useState<{
+    text: string;
+    warn?: boolean;
+  } | null>(null);
+  const applyMenuRef = useRef<HTMLDivElement | null>(null);
+  const applyNoticeTimerRef = useRef<number | null>(null);
 
   // Auto-updater state
   const [appVersion, setAppVersion] = useState("0.2.0");
@@ -1084,11 +1092,38 @@ export default function App() {
         setShowSettings(false);
         setShowLogs(false);
         setShowMcp(false);
+        setShowApplyMenu(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [handleGenerate, mode]);
+
+  useEffect(() => {
+    if (!showApplyMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        applyMenuRef.current &&
+        !applyMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowApplyMenu(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [showApplyMenu]);
+
+  useEffect(() => {
+    setShowApplyMenu(false);
+  }, [activeItem?.id, mode]);
+
+  useEffect(() => {
+    return () => {
+      if (applyNoticeTimerRef.current !== null) {
+        window.clearTimeout(applyNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Helpers
   const openInInpaint = async (item: GalleryItem) => {
@@ -1139,9 +1174,39 @@ export default function App() {
     }
   };
 
-  const reuseParams = (item: GalleryItem) => {
+  const showApplyFeedback = (text: string, warn = false) => {
+    setApplyNotice({ text, warn });
+    if (applyNoticeTimerRef.current !== null) {
+      window.clearTimeout(applyNoticeTimerRef.current);
+    }
+    applyNoticeTimerRef.current = window.setTimeout(() => {
+      setApplyNotice(null);
+      applyNoticeTimerRef.current = null;
+    }, 3200);
+  };
+
+  const applyImageSettings = (
+    item: GalleryItem,
+    scope: "all" | "all-random-seed" | "prompt" | "seed" = "all"
+  ) => {
     const m = item.meta;
     if (!m) return;
+    setShowApplyMenu(false);
+
+    if (scope === "seed") {
+      setSeed(m.seed);
+      showApplyFeedback(t.settingsApplied);
+      return;
+    }
+
+    if (scope === "prompt") {
+      setPrompt(m.prompt);
+      setNegativePrompt(m.negativePrompt);
+      if (mode === "gallery" || mode === "refine") setMode("create");
+      showApplyFeedback(t.settingsApplied);
+      return;
+    }
+
     setPrompt(m.prompt);
     setNegativePrompt(m.negativePrompt);
     setWidth(m.width);
@@ -1151,21 +1216,56 @@ export default function App() {
     setSamplingMethod(m.samplingMethod);
     setScheduler(m.scheduler);
     setClipSkip(m.clipSkip);
-    setSeed(m.seed);
+    setSeed(scope === "all-random-seed" ? -1 : m.seed);
+    if (typeof m.strength === "number" && m.strength > 0) {
+      setStrength(m.strength);
+    }
     setSelectedLoras(m.loras ?? []);
+    if (typeof m.hiresEnabled === "boolean") {
+      setHires((prev) => ({ ...prev, enabled: Boolean(m.hiresEnabled) }));
+    }
     if (typeof m.vaeTiling === "boolean") setVaeTiling(m.vaeTiling);
     if (m.circularMode && ["none", "both", "x", "y"].includes(m.circularMode)) {
       setCircularMode(m.circularMode as CircularMode);
     } else {
       setCircularMode("none");
     }
-    const primaryId = m.modelSlots.diffusion_model ?? m.modelSlots.model;
-    const found = parsedCatalog.models.find((x) => x.fileId === primaryId);
+
+    const primaryId = m.modelSlots?.diffusion_model ?? m.modelSlots?.model;
+    const found =
+      (primaryId
+        ? parsedCatalog.models.find((x) => x.fileId === primaryId)
+        : undefined) ??
+      (m.modelLabel
+        ? parsedCatalog.models.find(
+            (x) =>
+              x.label.toLowerCase() === m.modelLabel.toLowerCase() &&
+              (!m.recipe || x.recipeId === m.recipe)
+          ) ??
+          parsedCatalog.models.find(
+            (x) => x.label.toLowerCase() === m.modelLabel.toLowerCase()
+          )
+        : undefined);
+    let modelMissing = false;
     if (found) {
       setSelectedModelKey(found.key);
-      setSlotOverrides(m.modelSlots);
+      setSlotOverrides(m.modelSlots ?? {});
+    } else if (m.modelLabel) {
+      modelMissing = true;
     }
-    setMode("create");
+
+    if (mode === "gallery" || mode === "refine") {
+      setMode("create");
+    }
+
+    if (modelMissing) {
+      showApplyFeedback(
+        t.applyModelMissing.replace("{model}", m.modelLabel),
+        true
+      );
+    } else {
+      showApplyFeedback(t.settingsApplied);
+    }
   };
 
   const applyPreset = (p: PromptPreset) => {
@@ -3409,6 +3509,18 @@ export default function App() {
                       </div>
                     </div>
                     <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition group-hover:opacity-100">
+                      {item.meta && (
+                        <button
+                          onClick={() => {
+                            setActiveItem(item);
+                            applyImageSettings(item, "all");
+                          }}
+                          className="rounded bg-black/75 p-1 text-indigo-200 hover:bg-indigo-500 hover:text-white"
+                          title={t.applySettings}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </button>
+                      )}
                       <button
                         onClick={() => sendToImg2Img(item)}
                         className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-sky-500"
@@ -3575,16 +3687,16 @@ export default function App() {
                     {activeItem.meta && (
                       <>
                         <button
-                          onClick={() => setSeed(activeItem.meta!.seed)}
+                          onClick={() => applyImageSettings(activeItem, "seed")}
                           className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                         >
                           <Dices className="h-3.5 w-3.5" /> {t.reuseSeed}
                         </button>
                         <button
-                          onClick={() => reuseParams(activeItem)}
+                          onClick={() => applyImageSettings(activeItem, "all")}
                           className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                         >
-                          <RotateCcw className="h-3.5 w-3.5" /> {t.reuseAll}
+                          <RotateCcw className="h-3.5 w-3.5" /> {t.applySettings}
                         </button>
                       </>
                     )}
@@ -3714,11 +3826,95 @@ export default function App() {
                   </span>
                 )}
               </div>
-              <span className="shrink-0 font-mono text-xs text-zinc-500">
-                {activeItem.meta.elapsedMs
-                  ? `${(activeItem.meta.elapsedMs / 1000).toFixed(1)}s`
-                  : activeItem.fileName}
-              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                {applyNotice && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs ${
+                      applyNotice.warn
+                        ? "border-amber-400/30 bg-amber-500/15 text-amber-200"
+                        : "border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
+                    }`}
+                  >
+                    <Check className="h-3 w-3 shrink-0" />
+                    {applyNotice.text}
+                  </span>
+                )}
+
+                <div ref={applyMenuRef} className="relative flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => applyImageSettings(activeItem, "all")}
+                    className="inline-flex items-center gap-1.5 rounded-l-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                    title={t.applyAllWithSeed}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {t.applySettings}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowApplyMenu((v) => !v)}
+                    aria-haspopup="menu"
+                    aria-expanded={showApplyMenu}
+                    aria-label={t.applySettings}
+                    className="inline-flex items-center rounded-r-md border border-l-0 border-indigo-400/35 bg-indigo-500/15 px-1.5 py-1 text-indigo-200 transition hover:bg-indigo-500/25"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+
+                  {showApplyMenu && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 bottom-full z-40 mb-1.5 w-60 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyImageSettings(activeItem, "all")}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                        {t.applyAllWithSeed}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() =>
+                          applyImageSettings(activeItem, "all-random-seed")
+                        }
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                        {t.applyAllRandomSeed}
+                      </button>
+                      <div className="my-1 border-t border-white/8" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyImageSettings(activeItem, "prompt")}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <Bookmark className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                        {t.applyPromptOnly}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyImageSettings(activeItem, "seed")}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                      >
+                        <Dices className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        {t.applySeedOnly}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <span className="shrink-0 font-mono text-xs text-zinc-500">
+                  {activeItem.meta.elapsedMs
+                    ? `${(activeItem.meta.elapsedMs / 1000).toFixed(1)}s`
+                    : activeItem.fileName}
+                </span>
+              </div>
             </div>
           )}
 
