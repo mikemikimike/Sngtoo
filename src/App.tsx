@@ -1502,425 +1502,351 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]">
-      {/* Custom Title Bar */}
+      {/* Distilled Custom Title Bar */}
       <header
         data-tauri-drag-region
-        className="flex h-11 shrink-0 select-none items-center border-b border-white/8 bg-[#12141a] pl-3"
+        className="flex h-[34px] shrink-0 select-none items-center border-b border-white/8 bg-[#0f1116] pl-3"
       >
-        <div className="flex items-center gap-2.5">
-          <div
-            data-tauri-drag-region
-            className="flex items-center gap-2 pr-1"
-          >
-            <img
-              src="/sngtoo-icon.svg"
-              alt="Sngtoo"
-              className="pointer-events-none h-6 w-6 rounded-md shadow-xs"
-            />
-            <span className="pointer-events-none text-sm font-semibold tracking-tight text-white">
-              Sngtoo
-            </span>
-          </div>
-
-          <div className="h-4 w-px bg-white/10" />
-
-          {/* Model Picker */}
-          <div className="relative flex items-center gap-1.5">
-            <select
-              value={selectedModelKey}
-              onChange={(e) => {
-                const m = parsedCatalog.models.find(
-                  (x) => x.key === e.target.value
-                );
-                if (m) selectModel(m, true);
-              }}
-              disabled={parsedCatalog.models.length === 0}
-              className="max-w-[260px] rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
-            >
-              {parsedCatalog.models.length === 0 && (
-                <option value="">{t.scanningModels}</option>
-              )}
-              {groupedModels.anima.length > 0 && (
-                <optgroup label="Anima">
-                  {groupedModels.anima.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.sdxl.length > 0 && (
-                <optgroup label="IllustriousXL / SDXL">
-                  {groupedModels.sdxl.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.flux.length > 0 && (
-                <optgroup label="FLUX">
-                  {groupedModels.flux.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.sd3.length > 0 && (
-                <optgroup label="SD 3 / 3.5">
-                  {groupedModels.sd3.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.qwen.length > 0 && (
-                <optgroup label="Qwen-Image">
-                  {groupedModels.qwen.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.sd1.length > 0 && (
-                <optgroup label="SD 1.5">
-                  {groupedModels.sd1.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupedModels.other.length > 0 && (
-                <optgroup label="Chroma / Z-Image / Other">
-                  {groupedModels.other.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-
-            {currentModel && (
-              <button
-                onClick={() => {
-                  setShowComponents((v) => !v);
-                  setShowPresets(false);
-                }}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-sm font-medium transition ${
-                  showComponents
-                    ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                    : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                }`}
-                title="VAE & Text Encoder slots"
-              >
-                <SlidersHorizontal className="h-3 w-3" />
-                {currentModel.family.toUpperCase()}
-              </button>
-            )}
-
-            {/* Presets Dropdown */}
-            <div className="relative">
-              <button
-                onClick={() => {
-                  setShowPresets((v) => !v);
-                  setShowComponents(false);
-                }}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-sm font-medium transition ${
-                  showPresets
-                    ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                    : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                }`}
-              >
-                <Bookmark className="h-3 w-3" /> {t.presets}
-              </button>
-
-              {showPresets && (
-                <div className="absolute top-9 left-0 z-40 w-72 rounded-xl border border-white/10 bg-[#161922] p-3 shadow-2xl">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-white">
-                      {t.presets}
-                    </span>
-                    <button
-                      onClick={() => setShowPresets(false)}
-                      className="text-zinc-400 hover:text-white"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="max-h-52 space-y-1 overflow-y-auto">
-                    {(config?.presets ?? []).map((p) => (
-                      <div
-                        key={p.id}
-                        className="group flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-white/5"
-                      >
-                        <button
-                          onClick={() => applyPreset(p)}
-                          className="flex-1 text-left"
-                        >
-                          <div className="text-xs font-medium text-zinc-200">
-                            {p.name}
-                          </div>
-                          <div className="text-xs text-zinc-500">
-                            {p.width}×{p.height} · {p.steps}st · CFG {p.cfgScale}
-                            {p.hiresEnabled ? " · Hires" : ""}
-                            {p.faceFixEnabled ? " · Face" : ""}
-                            {p.handFixEnabled ? " · Hand" : ""}
-                          </div>
-                        </button>
-                        <button
-                          onClick={() => removePreset(p.id)}
-                          className="p-1 text-zinc-600 opacity-0 hover:text-red-400 group-hover:opacity-100"
-                          title="Delete preset"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-2.5 flex gap-1.5 border-t border-white/8 pt-2.5">
-                    <input
-                      value={newPresetName}
-                      onChange={(e) => setNewPresetName(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && saveCurrentPreset()}
-                      placeholder={t.saveCurrentAs}
-                      className="flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
-                    />
-                    <button
-                      onClick={saveCurrentPreset}
-                      className="rounded-md bg-indigo-500/80 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={async () => {
-                try {
-                  const cat = await api.refreshCatalog();
-                  setCatalog(cat);
-                } catch (e) {
-                  setErrorMsg(String(e));
-                }
-              }}
-              className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-              title={t.rescanModels}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-
-            {/* Component Slots Popover */}
-            {showComponents && currentModel && (
-              <div className="absolute top-9 left-0 z-40 w-80 rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">
-                    {t.components} ({currentModel.recipeId})
-                  </span>
-                  <button
-                    onClick={() => setShowComponents(false)}
-                    className="text-zinc-400 hover:text-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <div className="space-y-2.5">
-                  {currentModel.componentSlotIds.map((slotId: ComponentSlotId) => {
-                    const isVae = slotId === "vae";
-                    const options = isVae
-                      ? parsedCatalog.vaes
-                      : parsedCatalog.textEncoders;
-                    const slotLabels: Record<ComponentSlotId, string> = {
-                      llm: t.llmTextEncoder,
-                      clip_l: t.clipLSlot,
-                      clip_g: t.clipGSlot,
-                      t5xxl: t.t5xxlSlot,
-                      vae: `${t.vae} ${
-                        currentModel.primarySlot === "model" ? t.optional : ""
-                      }`,
-                    };
-                    return (
-                      <div key={slotId}>
-                        <label className="mb-1 block text-sm text-zinc-400">
-                          {slotLabels[slotId]}
-                        </label>
-                        <select
-                          value={effectiveSlots[slotId] ?? ""}
-                          onChange={(e) =>
-                            setSlotOverrides((prev) => ({
-                              ...prev,
-                              [slotId]: e.target.value,
-                            }))
-                          }
-                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
-                        >
-                          <option value="">
-                            {isVae ? t.builtInAuto : t.none}
-                          </option>
-                          {options.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-2 pr-2"
+        >
+          <img
+            src="/sngtoo-icon.svg"
+            alt="Sngtoo"
+            className="pointer-events-none h-[18px] w-[18px] rounded-[4px]"
+          />
+          <span className="pointer-events-none text-xs font-semibold tracking-tight text-zinc-100">
+            Sngtoo
+          </span>
         </div>
 
-        {/* Flexible drag spacer between left toolbar and right actions */}
-        <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
-
-        {/* Right Actions & Window Controls */}
-        <div className="flex h-full items-center gap-1.5">
-          {updateStatus === "available" && updateInfo && (
+        {/* Uninterrupted drag region; only surfaces live AI pill while MCP is active */}
+        <div
+          data-tauri-drag-region
+          className="flex h-full min-w-4 flex-1 items-center justify-center"
+        >
+          {mcpRunning && (
             <button
-              onClick={() => setShowUpdateModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-sm font-medium text-emerald-200 transition hover:bg-emerald-500/30"
-              title={`${t.updateAvailable}: ${updateInfo.version.replace(/^v/i, "")}`}
+              type="button"
+              onClick={() => setShowMcp(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/50 bg-violet-500/20 px-2.5 py-0.5 text-xs font-medium text-violet-100 transition hover:bg-violet-500/30"
+              title={t.mcpModalTitle}
             >
-              <Download className="h-3 w-3" />
-              {updateInfo.version.replace(/^v/i, "")}
+              <span className="h-1.5 w-1.5 animate-ping rounded-full bg-violet-400" />
+              <Bot className="h-3 w-3 text-violet-300" />
+              {t.aiActive}
             </button>
           )}
+        </div>
 
+        {/* Native-style Window Controls */}
+        <div className="flex h-full items-center border-l border-white/8">
           <button
-            onClick={() => setShowMcp(true)}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium transition ${
-              mcpRunning
-                ? "border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-sm shadow-violet-500/20"
-                : config?.mcpEnabled === false
-                ? "border-white/8 bg-white/[0.02] text-zinc-500 hover:border-white/20 hover:text-zinc-300"
-                : "border-white/10 bg-white/5 text-zinc-200 hover:border-indigo-400/40 hover:bg-indigo-500/10"
-            }`}
-            title={
-              config?.mcpEnabled === false
-                ? `${t.mcpModalTitle} (${t.disabled})`
-                : t.mcpModalTitle
-            }
+            type="button"
+            onClick={() => getCurrentWindow().minimize()}
+            aria-label="Minimize"
+            className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
           >
-            {mcpRunning ? (
-              <>
-                <span className="h-2 w-2 animate-ping rounded-full bg-violet-400" />
-                <Bot className="h-3.5 w-3.5 text-violet-300" />
-                {t.aiActive}
-              </>
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => getCurrentWindow().toggleMaximize()}
+            aria-label={isMaximized ? "Restore" : "Maximize"}
+            className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
+          >
+            {isMaximized ? (
+              <Copy className="h-3 w-3 -scale-x-100" />
             ) : (
-              <>
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    config?.mcpEnabled === false
-                      ? "bg-zinc-600"
-                      : "bg-emerald-400"
-                  }`}
-                />
-                <Plug
-                  className={`h-3 w-3 ${
-                    config?.mcpEnabled === false
-                      ? "text-zinc-500"
-                      : "text-indigo-400"
-                  }`}
-                />{" "}
-                MCP
-              </>
+              <Square className="h-3 w-3" />
             )}
           </button>
-
           <button
-            onClick={() => api.openOutputFolder()}
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title={t.openOutputs}
+            type="button"
+            onClick={() => getCurrentWindow().close()}
+            aria-label="Close"
+            className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-red-500/85 hover:text-white"
           >
-            <FolderOpen className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
-          <button
-            onClick={() => setShowSettings(true)}
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title={t.settings}
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-
-          {/* Native-style Window Controls */}
-          <div className="ml-1 flex h-full items-center border-l border-white/8">
-            <button
-              type="button"
-              onClick={() => getCurrentWindow().minimize()}
-              aria-label="Minimize"
-              className="inline-flex h-full w-11 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
-            >
-              <Minus className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => getCurrentWindow().toggleMaximize()}
-              aria-label={isMaximized ? "Restore" : "Maximize"}
-              className="inline-flex h-full w-11 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
-            >
-              {isMaximized ? (
-                <Copy className="h-3.5 w-3.5 -scale-x-100" />
-              ) : (
-                <Square className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => getCurrentWindow().close()}
-              aria-label="Close"
-              className="inline-flex h-full w-11 items-center justify-center text-zinc-400 transition hover:bg-red-500/85 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
         </div>
       </header>
 
       {/* Body: Mode Rail + Context Sidebar + Workspace */}
       <div className="flex min-h-0 flex-1">
         {/* Left Slim Mode Rail */}
-        <nav className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 border-r border-white/8 bg-[#101218] py-3">
-          {(
-            [
-              { id: "create", icon: Sparkles, label: t.modeCreate },
-              { id: "img2img", icon: ImagePlus, label: t.modeImg2Img },
-              { id: "inpaint", icon: Paintbrush, label: t.modeInpaint },
-              { id: "refine", icon: Wand2, label: t.modeRefine },
-              { id: "gallery", icon: Grid2x2, label: t.modeGallery },
-            ] as const
-          ).map((nav) => {
-            const Icon = nav.icon;
-            const active = mode === nav.id;
-            return (
+        <nav className="flex w-[72px] shrink-0 flex-col items-center justify-between border-r border-white/8 bg-[#101218] py-3">
+          <div className="flex flex-col items-center gap-1.5">
+            {(
+              [
+                { id: "create", icon: Sparkles, label: t.modeCreate },
+                { id: "img2img", icon: ImagePlus, label: t.modeImg2Img },
+                { id: "inpaint", icon: Paintbrush, label: t.modeInpaint },
+                { id: "refine", icon: Wand2, label: t.modeRefine },
+                { id: "gallery", icon: Grid2x2, label: t.modeGallery },
+              ] as const
+            ).map((nav) => {
+              const Icon = nav.icon;
+              const active = mode === nav.id;
+              return (
+                <button
+                  key={nav.id}
+                  onClick={() => setMode(nav.id)}
+                  title={nav.label}
+                  className={`flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium transition ${
+                    active
+                      ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40"
+                      : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="max-w-full truncate">{nav.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Rail Utility Dock (MCP, Update, Settings) */}
+          <div className="flex w-full flex-col items-center gap-1 border-t border-white/6 pt-2.5">
+            {updateStatus === "available" && updateInfo && (
               <button
-                key={nav.id}
-                onClick={() => setMode(nav.id)}
-                title={nav.label}
-                className={`flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium transition ${
-                  active
-                    ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40"
-                    : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
-                }`}
+                type="button"
+                onClick={() => setShowUpdateModal(true)}
+                className="relative flex h-9 w-11 items-center justify-center rounded-lg text-emerald-300 transition hover:bg-emerald-500/15"
+                title={`${t.updateAvailable}: ${updateInfo.version.replace(/^v/i, "")}`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate max-w-full">{nav.label}</span>
+                <Download className="h-4 w-4" />
+                <span className="absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full bg-emerald-400" />
               </button>
-            );
-          })}
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowMcp(true)}
+              className={`relative flex h-9 w-11 items-center justify-center rounded-lg transition ${
+                mcpRunning
+                  ? "bg-violet-500/20 text-violet-200"
+                  : config?.mcpEnabled === false
+                  ? "text-zinc-600 hover:bg-white/5 hover:text-zinc-300"
+                  : "text-zinc-400 hover:bg-white/5 hover:text-white"
+              }`}
+              title={
+                config?.mcpEnabled === false
+                  ? `${t.mcpModalTitle} (${t.disabled})`
+                  : t.mcpModalTitle
+              }
+            >
+              {mcpRunning ? (
+                <Bot className="h-4 w-4" />
+              ) : (
+                <Plug className="h-4 w-4" />
+              )}
+              <span
+                className={`absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full ${
+                  mcpRunning
+                    ? "animate-ping bg-violet-400"
+                    : config?.mcpEnabled === false
+                    ? "bg-zinc-600"
+                    : "bg-emerald-400"
+                }`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="flex h-9 w-11 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/5 hover:text-white"
+              title={t.settings}
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          </div>
         </nav>
 
         {/* Left Controls Sidebar (Hidden in Gallery mode) */}
         {mode !== "gallery" && (
           <aside className="flex w-[380px] shrink-0 flex-col border-r border-white/8 bg-[#12141a]">
+            {/* Model & Component Slots Header */}
+            <div className="relative flex items-center gap-1.5 border-b border-white/8 px-3 py-2.5">
+              <select
+                value={selectedModelKey}
+                onChange={(e) => {
+                  const m = parsedCatalog.models.find(
+                    (x) => x.key === e.target.value
+                  );
+                  if (m) selectModel(m, true);
+                }}
+                disabled={parsedCatalog.models.length === 0}
+                className="min-w-0 flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1.5 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
+              >
+                {parsedCatalog.models.length === 0 && (
+                  <option value="">{t.scanningModels}</option>
+                )}
+                {groupedModels.anima.length > 0 && (
+                  <optgroup label="Anima">
+                    {groupedModels.anima.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.sdxl.length > 0 && (
+                  <optgroup label="IllustriousXL / SDXL">
+                    {groupedModels.sdxl.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.flux.length > 0 && (
+                  <optgroup label="FLUX">
+                    {groupedModels.flux.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.sd3.length > 0 && (
+                  <optgroup label="SD 3 / 3.5">
+                    {groupedModels.sd3.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.qwen.length > 0 && (
+                  <optgroup label="Qwen-Image">
+                    {groupedModels.qwen.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.sd1.length > 0 && (
+                  <optgroup label="SD 1.5">
+                    {groupedModels.sd1.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedModels.other.length > 0 && (
+                  <optgroup label="Chroma / Z-Image / Other">
+                    {groupedModels.other.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+
+              {currentModel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowComponents((v) => !v);
+                    setShowPresets(false);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition ${
+                    showComponents
+                      ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                      : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                  }`}
+                  title={`${t.components} (${currentModel.family.toUpperCase()})`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const cat = await api.refreshCatalog();
+                    setCatalog(cat);
+                  } catch (e) {
+                    setErrorMsg(String(e));
+                  }
+                }}
+                className="shrink-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-white/5 hover:text-white"
+                title={t.rescanModels}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+
+              {/* Component Slots Popover */}
+              {showComponents && currentModel && (
+                <div className="absolute top-full right-3 left-3 z-40 mt-1 rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-white">
+                      {t.components} ({currentModel.recipeId})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowComponents(false)}
+                      className="text-zinc-400 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {currentModel.componentSlotIds.map(
+                      (slotId: ComponentSlotId) => {
+                        const isVae = slotId === "vae";
+                        const options = isVae
+                          ? parsedCatalog.vaes
+                          : parsedCatalog.textEncoders;
+                        const slotLabels: Record<ComponentSlotId, string> = {
+                          llm: t.llmTextEncoder,
+                          clip_l: t.clipLSlot,
+                          clip_g: t.clipGSlot,
+                          t5xxl: t.t5xxlSlot,
+                          vae: `${t.vae} ${
+                            currentModel.primarySlot === "model"
+                              ? t.optional
+                              : ""
+                          }`,
+                        };
+                        return (
+                          <div key={slotId}>
+                            <label className="mb-1 block text-xs text-zinc-400">
+                              {slotLabels[slotId]}
+                            </label>
+                            <select
+                              value={effectiveSlots[slotId] ?? ""}
+                              onChange={(e) =>
+                                setSlotOverrides((prev) => ({
+                                  ...prev,
+                                  [slotId]: e.target.value,
+                                }))
+                              }
+                              className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1.5 text-xs text-zinc-100"
+                            >
+                              <option value="">
+                                {isVae ? t.builtInAuto : t.none}
+                              </option>
+                              {options.map((f) => (
+                                <option key={f.id} value={f.id}>
+                                  {f.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
             {/* Sub-tabs for Create & Img2Img modes */}
             {(mode === "create" || mode === "img2img") && (
               <div className="grid grid-cols-3 gap-1 border-b border-white/8 p-2">
@@ -1981,11 +1907,95 @@ export default function App() {
                 mode === "inpaint") && (
                 <>
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-sm font-medium tracking-wide text-zinc-400 uppercase">
+                    <div className="relative flex items-center justify-between">
+                      <label className="text-xs font-medium tracking-wide text-zinc-400">
                         {mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
                       </label>
-                      <span className="text-xs text-zinc-500">Ctrl+Enter</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-zinc-600">Ctrl+Enter</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPresets((v) => !v);
+                            setShowComponents(false);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium transition ${
+                            showPresets
+                              ? "bg-indigo-500/20 text-indigo-200"
+                              : "text-indigo-300 hover:bg-white/5 hover:text-indigo-200"
+                          }`}
+                        >
+                          <Bookmark className="h-3 w-3" /> {t.presets}
+                        </button>
+                      </div>
+
+                      {showPresets && (
+                        <div className="absolute top-full right-0 z-40 mt-1.5 w-72 rounded-xl border border-white/10 bg-[#161922] p-3 shadow-2xl">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-xs font-semibold text-white">
+                              {t.presets}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowPresets(false)}
+                              className="text-zinc-400 hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <div className="max-h-52 space-y-1 overflow-y-auto">
+                            {(config?.presets ?? []).map((p) => (
+                              <div
+                                key={p.id}
+                                className="group flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-white/5"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => applyPreset(p)}
+                                  className="flex-1 text-left"
+                                >
+                                  <div className="text-xs font-medium text-zinc-200">
+                                    {p.name}
+                                  </div>
+                                  <div className="text-xs text-zinc-500">
+                                    {p.width}×{p.height} · {p.steps}st · CFG{" "}
+                                    {p.cfgScale}
+                                    {p.hiresEnabled ? " · Hires" : ""}
+                                    {p.faceFixEnabled ? " · Face" : ""}
+                                    {p.handFixEnabled ? " · Hand" : ""}
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removePreset(p.id)}
+                                  className="p-1 text-zinc-600 opacity-0 hover:text-red-400 group-hover:opacity-100"
+                                  title="Delete preset"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="mt-2.5 flex gap-1.5 border-t border-white/8 pt-2.5">
+                            <input
+                              value={newPresetName}
+                              onChange={(e) => setNewPresetName(e.target.value)}
+                              onKeyDown={(e) =>
+                                e.key === "Enter" && saveCurrentPreset()
+                              }
+                              placeholder={t.saveCurrentAs}
+                              className="flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
+                            />
+                            <button
+                              type="button"
+                              onClick={saveCurrentPreset}
+                              className="rounded-md bg-indigo-500/80 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                     <textarea
                       rows={mode === "img2img" ? 3 : 5}
