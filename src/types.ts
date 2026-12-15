@@ -306,7 +306,7 @@ export type ModelFamilyGroup =
   | "zimage"
   | "other";
 
-export type ComponentSlotId = "llm" | "clip_l" | "clip_g" | "t5xxl" | "vae";
+export type ComponentSlotId = "llm" | "clip_l" | "clip_g" | "t5xxl" | "vae" | "tae";
 
 export interface SmartModelOption {
   key: string;
@@ -368,6 +368,7 @@ export function formatControlNetOption(f: ModelFileEntry): ControlNetOption {
 export function buildSmartModels(catalog: CatalogResponse): {
   models: SmartModelOption[];
   vaes: ModelFileEntry[];
+  taes: ModelFileEntry[];
   textEncoders: ModelFileEntry[];
   controlNets: ControlNetOption[];
   loras: LoraInfo[];
@@ -377,6 +378,20 @@ export function buildSmartModels(catalog: CatalogResponse): {
   const checkpoints = files.filter((f) => f.category === "checkpoints");
   const diffModels = files.filter((f) => f.category === "diffusion_models");
   const vaes = files.filter((f) => f.category === "vae");
+  const seenTaeIds = new Set<string>();
+  const taes: ModelFileEntry[] = [];
+  for (const f of files) {
+    if (
+      f.category === "vae_approx" ||
+      (f.category === "vae" &&
+        /(^|[\\/_.-])tae(sd|f[12]|w|[_-]?wan|[_-]?qwen)/i.test(f.name))
+    ) {
+      if (!seenTaeIds.has(f.id)) {
+        seenTaeIds.add(f.id);
+        taes.push(f);
+      }
+    }
+  }
   const textEncoders = files.filter(
     (f) => f.category === "text_encoders" || f.category === "clip"
   );
@@ -406,6 +421,13 @@ export function buildSmartModels(catalog: CatalogResponse): {
   const flux2Vae = findFile(vaes, [/flux2/i, /(^|[\\/])ae\.(safetensors|sft)$/i]);
   const sd3Vae = findFile(vaes, [/sd3(\.?5)?/i]);
 
+  const taeSdxl = findFile(taes, [/taesdxl/i]);
+  const taeSd1 = findFile(taes, [/(^|[\\/_.-])taesd(?![x3])([._-]|$)/i]);
+  const taeSd3 = findFile(taes, [/taesd3/i]);
+  const taeFlux1 = findFile(taes, [/taef1/i]);
+  const taeFlux2 = findFile(taes, [/taef2/i]);
+  const taeWan = findFile(taes, [/taew|tae[_-]?wan|tae[_-]?qwen/i]);
+
   const models: SmartModelOption[] = [];
 
   for (const f of diffModels) {
@@ -415,6 +437,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       const slots: Record<string, string> = { diffusion_model: f.id };
       if (qwen21Llm) slots.llm = qwen21Llm;
       if (qwen21Vae) slots.vae = qwen21Vae;
+      if (taeWan) slots.tae = taeWan;
       let recipeId = "qwen-image";
       if (lower.includes("edit")) {
         if (lower.includes("2511")) recipeId = "qwen-image-edit-2511";
@@ -433,7 +456,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
         primarySlot: "diffusion_model",
         fileId: f.id,
         defaultSlots: slots,
-        componentSlotIds: ["llm", "vae"],
+        componentSlotIds: ["llm", "vae", "tae"],
         defaults: {
           width: 1024,
           height: 1024,
@@ -448,6 +471,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       const slots: Record<string, string> = { diffusion_model: f.id };
       if (flux2Llm) slots.llm = flux2Llm;
       if (flux2Vae) slots.vae = flux2Vae;
+      if (taeFlux2) slots.tae = taeFlux2;
       let recipeId = "flux2-dev";
       if (lower.includes("klein") && lower.includes("4b")) {
         recipeId = lower.includes("base") ? "flux2-klein-base-4b" : "flux2-klein-4b";
@@ -462,7 +486,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
         primarySlot: "diffusion_model",
         fileId: f.id,
         defaultSlots: slots,
-        componentSlotIds: ["llm", "vae"],
+        componentSlotIds: ["llm", "vae", "tae"],
         defaults: {
           width: 1024,
           height: 1024,
@@ -478,6 +502,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       if (clipL) slots.clip_l = clipL;
       if (t5xxl) slots.t5xxl = t5xxl;
       if (fluxVae) slots.vae = fluxVae;
+      if (taeFlux1) slots.tae = taeFlux1;
       const isSchnell = lower.includes("schnell");
       let recipeId = "flux1-dev";
       if (isSchnell) recipeId = "flux1-schnell";
@@ -493,7 +518,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
         primarySlot: "diffusion_model",
         fileId: f.id,
         defaultSlots: slots,
-        componentSlotIds: ["clip_l", "t5xxl", "vae"],
+        componentSlotIds: ["clip_l", "t5xxl", "vae", "tae"],
         defaults: {
           width: 1024,
           height: 1024,
@@ -510,6 +535,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       if (clipG) slots.clip_g = clipG;
       if (t5xxl) slots.t5xxl = t5xxl;
       if (sd3Vae) slots.vae = sd3Vae;
+      if (taeSd3) slots.tae = taeSd3;
       models.push({
         key: f.id,
         label,
@@ -518,7 +544,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
         primarySlot: "diffusion_model",
         fileId: f.id,
         defaultSlots: slots,
-        componentSlotIds: ["clip_l", "clip_g", "t5xxl", "vae"],
+        componentSlotIds: ["clip_l", "clip_g", "t5xxl", "vae", "tae"],
         defaults: {
           width: 1024,
           height: 1024,
@@ -534,6 +560,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       if (t5xxl) slots.t5xxl = t5xxl;
       const isRadiance = lower.includes("radiance");
       if (!isRadiance && fluxVae) slots.vae = fluxVae;
+      if (!isRadiance && taeFlux1) slots.tae = taeFlux1;
       models.push({
         key: f.id,
         label,
@@ -542,7 +569,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
         primarySlot: "diffusion_model",
         fileId: f.id,
         defaultSlots: slots,
-        componentSlotIds: isRadiance ? ["t5xxl"] : ["t5xxl", "vae"],
+        componentSlotIds: isRadiance ? ["t5xxl"] : ["t5xxl", "vae", "tae"],
         defaults: {
           width: 1024,
           height: 1024,
@@ -557,6 +584,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       const slots: Record<string, string> = { diffusion_model: f.id };
       if (animaLlm) slots.llm = animaLlm;
       if (fluxVae) slots.vae = fluxVae;
+      if (taeFlux1) slots.tae = taeFlux1;
       const isTurbo = lower.includes("turbo");
       models.push({
         key: f.id,
@@ -566,7 +594,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
         primarySlot: "diffusion_model",
         fileId: f.id,
         defaultSlots: slots,
-        componentSlotIds: ["llm", "vae"],
+        componentSlotIds: ["llm", "vae", "tae"],
         defaults: {
           width: 1024,
           height: 1024,
@@ -581,6 +609,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       const slots: Record<string, string> = { diffusion_model: f.id };
       if (animaLlm) slots.llm = animaLlm;
       if (animaVae) slots.vae = animaVae;
+      if (taeWan) slots.tae = taeWan;
       models.push({
         key: f.id,
         label,
@@ -589,7 +618,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
         primarySlot: "diffusion_model",
         fileId: f.id,
         defaultSlots: slots,
-        componentSlotIds: ["llm", "vae"],
+        componentSlotIds: ["llm", "vae", "tae"],
         defaults: {
           width: 832,
           height: 1216,
@@ -609,6 +638,8 @@ export function buildSmartModels(catalog: CatalogResponse): {
     const isSd3 = /\bsd3\b|sd3[_-]?medium/i.test(lower) && !/3[._]?5/.test(lower);
     const isSd1 = /sd1[._]?5|v1[-_]?5|anythingv[345]|counterfeit|dreamshaper_?8/i.test(lower);
     if (isSd3) {
+      const slots: Record<string, string> = { model: f.id };
+      if (taeSd3) slots.tae = taeSd3;
       models.push({
         key: f.id,
         label,
@@ -616,8 +647,8 @@ export function buildSmartModels(catalog: CatalogResponse): {
         recipeId: "sd3-medium",
         primarySlot: "model",
         fileId: f.id,
-        defaultSlots: { model: f.id },
-        componentSlotIds: ["vae"],
+        defaultSlots: slots,
+        componentSlotIds: ["vae", "tae"],
         defaults: {
           width: 1024,
           height: 1024,
@@ -629,6 +660,8 @@ export function buildSmartModels(catalog: CatalogResponse): {
         },
       });
     } else if (isSd1) {
+      const slots: Record<string, string> = { model: f.id };
+      if (taeSd1) slots.tae = taeSd1;
       models.push({
         key: f.id,
         label,
@@ -636,8 +669,8 @@ export function buildSmartModels(catalog: CatalogResponse): {
         recipeId: lower.includes("inpaint") ? "sd1-inpainting" : "sd1-checkpoint",
         primarySlot: "model",
         fileId: f.id,
-        defaultSlots: { model: f.id },
-        componentSlotIds: ["vae"],
+        defaultSlots: slots,
+        componentSlotIds: ["vae", "tae"],
         defaults: {
           width: 512,
           height: 768,
@@ -655,6 +688,8 @@ export function buildSmartModels(catalog: CatalogResponse): {
         : isTurbo
           ? "sdxl-turbo"
           : "sdxl-checkpoint";
+      const slots: Record<string, string> = { model: f.id };
+      if (taeSdxl) slots.tae = taeSdxl;
       models.push({
         key: f.id,
         label,
@@ -662,8 +697,8 @@ export function buildSmartModels(catalog: CatalogResponse): {
         recipeId,
         primarySlot: "model",
         fileId: f.id,
-        defaultSlots: { model: f.id },
-        componentSlotIds: ["vae"],
+        defaultSlots: slots,
+        componentSlotIds: ["vae", "tae"],
         defaults: {
           width: 832,
           height: 1216,
@@ -677,5 +712,5 @@ export function buildSmartModels(catalog: CatalogResponse): {
     }
   }
 
-  return { models, vaes, textEncoders, controlNets, loras, upscalers };
+  return { models, vaes, taes, textEncoders, controlNets, loras, upscalers };
 }

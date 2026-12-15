@@ -240,7 +240,24 @@ export default function App() {
   const [clipSkip, setClipSkip] = useState(-1);
   const [seed, setSeed] = useState(-1);
   const [batchCount, setBatchCount] = useState(1);
-  const [previewMode, setPreviewMode] = useState("proj");
+  const [previewMode, setPreviewMode] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem("sngtoo.previewMode");
+      if (saved === "none" || saved === "proj" || saved === "tae" || saved === "vae") {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return "proj";
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("sngtoo.previewMode", previewMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [previewMode]);
   const [vaeTiling, setVaeTiling] = useState(false);
   const [circularMode, setCircularMode] = useState<CircularMode>("none");
 
@@ -588,6 +605,7 @@ export default function App() {
       return {
         models: [],
         vaes: [],
+        taes: [],
         textEncoders: [],
         controlNets: [],
         loras: [],
@@ -1179,6 +1197,16 @@ export default function App() {
         ? { ...handFix, promptOverride: stripPromptComments(handFix.promptOverride) }
         : null;
 
+    let effectivePreview = previewMode;
+    if (previewMode === "tae") {
+      if (!submitSlots.tae?.trim()) {
+        delete submitSlots.tae;
+        effectivePreview = "proj";
+      }
+    } else {
+      delete submitSlots.tae;
+    }
+
     const job: QueuedGeneration = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       detailer:
@@ -1214,7 +1242,7 @@ export default function App() {
         controlStrength: submitControlStrength,
         controlType: submitControlType,
         strength: isInpaint ? inpaintStrength : strength,
-        preview: previewMode,
+        preview: effectivePreview,
         hires: !isInpaint && hires.enabled ? { ...hires } : null,
         faceFix: cleanFaceFix,
         handFix: cleanHandFix,
@@ -2059,9 +2087,12 @@ export default function App() {
                     {currentModel.componentSlotIds.map(
                       (slotId: ComponentSlotId) => {
                         const isVae = slotId === "vae";
+                        const isTae = slotId === "tae";
                         const options = isVae
                           ? parsedCatalog.vaes
-                          : parsedCatalog.textEncoders;
+                          : isTae
+                            ? parsedCatalog.taes
+                            : parsedCatalog.textEncoders;
                         const slotLabels: Record<ComponentSlotId, string> = {
                           llm: t.llmTextEncoder,
                           clip_l: t.clipLSlot,
@@ -2072,6 +2103,7 @@ export default function App() {
                               ? t.optional
                               : ""
                           }`,
+                          tae: t.taeSlot,
                         };
                         return (
                           <div key={slotId}>
@@ -3197,6 +3229,7 @@ export default function App() {
                           className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none"
                         >
                           <option value="proj">{t.previewProj}</option>
+                          <option value="tae">{t.previewTae}</option>
                           <option value="none">{t.previewOff}</option>
                           <option value="vae">{t.previewVae}</option>
                         </select>
@@ -3218,6 +3251,36 @@ export default function App() {
                         </div>
                       )}
                     </div>
+                    {previewMode === "tae" && (
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-1.5 text-xs">
+                        {effectiveSlots.tae ? (
+                          <span
+                            className="truncate text-zinc-400"
+                            title={effectiveSlots.tae}
+                          >
+                            TAESD:{" "}
+                            <span className="font-mono text-zinc-200">
+                              {parsedCatalog.taes.find(
+                                (f) => f.id === effectiveSlots.tae
+                              )?.name ?? effectiveSlots.tae}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-amber-400/90">
+                            {t.taeMissingHint}
+                          </span>
+                        )}
+                        {currentModel?.componentSlotIds.includes("tae") && (
+                          <button
+                            type="button"
+                            onClick={() => setShowComponents(true)}
+                            className="shrink-0 text-indigo-400 hover:text-indigo-300"
+                          >
+                            {t.components}
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     {/* Seamless Texture (Circular Padding) & VAE Tiling */}
                     <div className="space-y-2.5 border-t border-white/8 pt-3">

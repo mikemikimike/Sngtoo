@@ -75,8 +75,11 @@ export interface TranslationDict {
   batch: string;
   livePreview: string;
   previewProj: string;
+  previewTae: string;
   previewOff: string;
   previewVae: string;
+  taeSlot: string;
+  taeMissingHint: string;
   clipSkip: string;
 
   // Enhance tab
@@ -365,8 +368,11 @@ const en: TranslationDict = {
   batch: "Batch",
   livePreview: "Live Preview",
   previewProj: "Fast (proj)",
+  previewTae: "TAESD (Fast HD)",
   previewOff: "Off",
   previewVae: "VAE (slow)",
+  taeSlot: "TAESD Preview (optional)",
+  taeMissingHint: "No TAESD selected — put models in vae_approx/ or pick one in Components (falls back to proj).",
   clipSkip: "CLIP Skip",
 
   hiresFix: "Hires Fix",
@@ -643,8 +649,11 @@ const zhTW: TranslationDict = {
   batch: "張數",
   livePreview: "即時預覽",
   previewProj: "快速（proj）",
+  previewTae: "TAESD（快速高清）",
   previewOff: "關閉",
   previewVae: "VAE（較慢）",
+  taeSlot: "TAESD 預覽模型（選填）",
+  taeMissingHint: "尚未選擇 TAESD — 請放入 models/vae_approx/ 或於模型組件指定（未選時改用 proj）。",
   clipSkip: "CLIP 跳層",
 
   hiresFix: "高解析修復",
@@ -921,8 +930,11 @@ const ja: TranslationDict = {
   batch: "枚数",
   livePreview: "プレビュー",
   previewProj: "高速 (proj)",
+  previewTae: "TAESD (高速・高画質)",
   previewOff: "オフ",
   previewVae: "VAE (低速)",
+  taeSlot: "TAESD プレビュー (任意)",
+  taeMissingHint: "TAESD 未選択 — models/vae_approx/ に配置するかモデル構成で選択してください（未選択時は proj を使用）。",
   clipSkip: "CLIP Skip",
 
   hiresFix: "高解像度修復 (Hires)",

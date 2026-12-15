@@ -156,6 +156,7 @@ pub async fn start_engine_with_circular(
         cfg.output_dir.clone(),
         "--completed-ttl-seconds".into(),
         "1800".into(),
+        "--taesd-preview-only".into(),
     ];
 
     for dir in &cfg.model_dirs {
