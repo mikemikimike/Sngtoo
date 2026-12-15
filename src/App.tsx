@@ -59,6 +59,7 @@ import {
   type InpaintExportPayload,
   type OutpaintPadding,
 } from "./components/InpaintCanvas";
+import { GalleryMasonry } from "./components/GalleryMasonry";
 import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import {
@@ -4060,82 +4061,26 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="grid flex-1 grid-cols-2 gap-3 overflow-y-auto p-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                {filteredGallery.map((item) => (
-                  <div
-                    key={item.id}
-                    className="group relative flex flex-col overflow-hidden rounded-xl border border-white/8 bg-[#12141a] transition hover:border-indigo-400/40"
-                  >
-                    <button
-                      onClick={() => {
-                        setActiveItem(item);
-                        setMode("create");
-                      }}
-                      className="aspect-[3/4] w-full overflow-hidden bg-black/30"
-                    >
-                      <img
-                        src={convertFileSrc(item.filePath)}
-                        alt={item.fileName}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
-                      />
-                    </button>
-                    <div className="space-y-1 p-2">
-                      <div className="truncate text-sm font-medium text-zinc-200">
-                        {item.meta?.modelLabel ?? item.fileName}
-                      </div>
-                      <div className="truncate text-xs text-zinc-500">
-                        {item.meta?.prompt || t.noMetadata}
-                      </div>
-                    </div>
-                    <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition group-hover:opacity-100">
-                      {item.meta && (
-                        <button
-                          onClick={() => {
-                            setActiveItem(item);
-                            applyImageSettings(item, "all");
-                          }}
-                          className="rounded bg-black/75 p-1 text-indigo-200 hover:bg-indigo-500 hover:text-white"
-                          title={t.applySettings}
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => sendToImg2Img(item)}
-                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-sky-500"
-                        title={t.modeImg2Img}
-                      >
-                        <ImagePlus className="h-3 w-3" />
-                      </button>
-                      <button
-                        onClick={() => openInInpaint(item)}
-                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-indigo-500"
-                        title={t.modeInpaint}
-                      >
-                        <Paintbrush className="h-3 w-3" />
-                      </button>
-                      <button
-                        onClick={() => {
-                          setActiveItem(item);
-                          setMode("refine");
-                        }}
-                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-indigo-500"
-                        title="Refine"
-                      >
-                        <Wand2 className="h-3 w-3" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(item)}
-                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-red-500"
-                        title="Delete"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <GalleryMasonry
+                items={filteredGallery}
+                activeId={activeItem?.id ?? null}
+                t={t}
+                onOpen={(item) => {
+                  setActiveItem(item);
+                  setMode("create");
+                }}
+                onApplySettings={(item) => {
+                  setActiveItem(item);
+                  applyImageSettings(item, "all");
+                }}
+                onSendToImg2Img={(item) => sendToImg2Img(item)}
+                onOpenInInpaint={(item) => openInInpaint(item)}
+                onRefine={(item) => {
+                  setActiveItem(item);
+                  setMode("refine");
+                }}
+                onDelete={(item) => handleDelete(item)}
+              />
             </div>
           ) : mode === "img2img" ? (
             /* Dedicated Img2Img / Sketch / OpenPose / ControlNet Workspace */
