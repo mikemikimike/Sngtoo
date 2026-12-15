@@ -280,9 +280,6 @@ interface Props {
   livePreviewB64: string | null;
   isBusy: boolean;
   mcpRunning: boolean;
-  progressLabel: string;
-  progressStep: number;
-  progressTotal: number;
 }
 
 export function DraftStudioCanvas({
@@ -304,9 +301,6 @@ export function DraftStudioCanvas({
   livePreviewB64,
   isBusy,
   mcpRunning,
-  progressLabel,
-  progressStep,
-  progressTotal,
 }: Props) {
   const [viewMode, setViewMode] = useState<DraftViewMode>("split");
   const [dragOver, setDragOver] = useState(false);
@@ -1124,18 +1118,6 @@ export function DraftStudioCanvas({
             ) : (
               <div className="text-center text-xs text-zinc-600">
                 {t.resultWillAppearHere}
-              </div>
-            )}
-
-            {isBusy && (
-              <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-white/12 bg-[#141720]/95 px-3.5 py-1.5 text-xs text-zinc-200 shadow-xl backdrop-blur-md">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-400" />
-                <span className="capitalize">{progressLabel}</span>
-                {progressTotal > 0 && (
-                  <span className="font-mono text-sm text-zinc-400">
-                    {progressStep}/{progressTotal}
-                  </span>
-                )}
               </div>
             )}
           </div>

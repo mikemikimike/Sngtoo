@@ -88,6 +88,29 @@ import {
   type SmartModelOption,
 } from "./types";
 
+function formatStatusStage(raw: string): string {
+  const cleaned = raw.replace(/[_]+/g, " ").trim();
+  if (!cleaned) return "";
+  const acronyms: Record<string, string> = {
+    vae: "VAE",
+    tae: "TAESD",
+    taesd: "TAESD",
+    lora: "LoRA",
+    clip: "CLIP",
+    ai: "AI",
+    mcp: "MCP",
+    yolo: "YOLO",
+  };
+  return cleaned
+    .split(/\s+/)
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (acronyms[lower]) return acronyms[lower];
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(" ");
+}
+
 type WorkspaceMode = "create" | "img2img" | "inpaint" | "refine" | "gallery";
 type CreateTab = "prompt" | "params" | "enhance";
 
@@ -1804,24 +1827,8 @@ export default function App() {
           </span>
         </div>
 
-        {/* Uninterrupted drag region; only surfaces live AI pill while MCP is active */}
-        <div
-          data-tauri-drag-region
-          className="flex h-full min-w-4 flex-1 items-center justify-center"
-        >
-          {mcpRunning && (
-            <button
-              type="button"
-              onClick={() => setShowMcp(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/50 bg-violet-500/20 px-2.5 py-0.5 text-xs font-medium text-violet-100 transition hover:bg-violet-500/30"
-              title={t.mcpModalTitle}
-            >
-              <span className="h-1.5 w-1.5 animate-ping rounded-full bg-violet-400" />
-              <Bot className="h-3 w-3 text-violet-300" />
-              {t.aiActive}
-            </button>
-          )}
-        </div>
+        {/* Uninterrupted drag region */}
+        <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
 
         {/* Native-style Window Controls */}
         <div className="flex h-full items-center border-l border-white/8">
@@ -1891,7 +1898,7 @@ export default function App() {
           </div>
 
           {/* Rail Utility Dock (MCP, Update, Settings) */}
-          <div className="flex w-full flex-col items-center gap-1 border-t border-white/6 pt-2.5">
+          <div className="flex w-full flex-col items-center gap-1">
             {updateStatus === "available" && updateInfo && (
               <button
                 type="button"
@@ -4120,19 +4127,6 @@ export default function App() {
               livePreviewB64={mcpActivity?.previewB64 || previewB64}
               isBusy={isBusy}
               mcpRunning={mcpRunning}
-              progressLabel={
-                mcpRunning
-                  ? `AI · ${mcpActivity?.stage || "generating"}`
-                  : postProcessStage || jobStage || t.working
-              }
-              progressStep={
-                mcpRunning ? mcpActivity?.step ?? 0 : jobProgress?.step ?? 0
-              }
-              progressTotal={
-                mcpRunning
-                  ? mcpActivity?.totalSteps ?? 0
-                  : jobProgress?.steps ?? 0
-              }
             />
           ) : mode === "inpaint" ? (
             /* Inpaint & Outpaint Interactive Canvas */
@@ -4257,58 +4251,6 @@ export default function App() {
                   </div>
                 </div>
               )}
-
-              {/* Live Progress Pill */}
-              {isBusy && (
-                <div
-                  className={`absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border px-4 py-2 shadow-2xl backdrop-blur-md ${
-                    mcpRunning
-                      ? "border-violet-400/40 bg-[#1a1529]/95"
-                      : "border-white/12 bg-[#141720]/95"
-                  }`}
-                >
-                  {mcpRunning ? (
-                    <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
-                  ) : (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                  )}
-                  <span className="text-xs font-medium text-zinc-200 capitalize">
-                    {mcpRunning
-                      ? `AI · ${mcpActivity?.stage || "generating"}`
-                      : postProcessStage || jobStage || "Working"}
-                  </span>
-                  {(() => {
-                    const step = mcpRunning
-                      ? mcpActivity?.step ?? 0
-                      : jobProgress?.step ?? 0;
-                    const total = mcpRunning
-                      ? mcpActivity?.totalSteps ?? 0
-                      : jobProgress?.steps ?? 0;
-                    const pct =
-                      total > 0 ? Math.round((step / total) * 100) : 0;
-                    if ((!mcpRunning && postProcessStage) || total <= 0) {
-                      return null;
-                    }
-                    return (
-                      <>
-                        <div className="h-1.5 w-28 overflow-hidden rounded-full bg-white/10">
-                          <div
-                            className={`h-full transition-all duration-200 ${
-                              mcpRunning ? "bg-violet-400" : "bg-indigo-400"
-                            }`}
-                            style={{
-                              width: `${Math.min(100, Math.max(4, pct))}%`,
-                            }}
-                          />
-                        </div>
-                        <span className="font-mono text-sm text-zinc-400">
-                          {step}/{total}
-                        </span>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
             </div>
           )}
 
@@ -4377,19 +4319,6 @@ export default function App() {
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {applyNotice && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs ${
-                      applyNotice.warn
-                        ? "border-amber-400/30 bg-amber-500/15 text-amber-200"
-                        : "border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
-                    }`}
-                  >
-                    <Check className="h-3 w-3 shrink-0" />
-                    {applyNotice.text}
-                  </span>
-                )}
-
                 <div ref={applyMenuRef} className="relative inline-flex items-stretch">
                   <button
                     type="button"
@@ -4504,6 +4433,219 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* App Status Footer */}
+      <footer className="flex h-[28px] shrink-0 select-none items-center justify-between gap-4 border-t border-white/8 bg-[#0f1116] px-3 text-xs text-zinc-400">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          {/* Engine status */}
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 text-zinc-400 transition hover:text-zinc-200"
+            title={serverStatus.error ?? t.settings}
+          >
+            {serverStatus.state === "starting" ? (
+              <Loader2 className="h-3 w-3 animate-spin text-amber-400" />
+            ) : (
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  serverStatus.state === "ready"
+                    ? "bg-emerald-400"
+                    : "bg-red-400"
+                }`}
+              />
+            )}
+            <span
+              className={
+                serverStatus.state === "error" || serverStatus.state === "stopped"
+                  ? "text-red-300"
+                  : serverStatus.state === "starting"
+                  ? "text-amber-300"
+                  : "text-zinc-400"
+              }
+            >
+              {serverStatus.state === "ready"
+                ? t.engineReady
+                : serverStatus.state === "starting"
+                ? t.engineBooting
+                : t.engineOffline}
+            </span>
+          </button>
+
+          {/* Active generation / refine / MCP progress */}
+          {isBusy && (() => {
+            const step = mcpRunning
+              ? mcpActivity?.step ?? 0
+              : jobProgress?.step ?? 0;
+            const total = mcpRunning
+              ? mcpActivity?.totalSteps ?? 0
+              : jobProgress?.steps ?? 0;
+            const pct = total > 0 ? Math.round((step / total) * 100) : 0;
+            const showBar = total > 0 && (mcpRunning || !postProcessStage);
+            const rawLabel = mcpRunning
+              ? `AI · ${mcpActivity?.stage || "generating"}`
+              : postProcessStage
+              ? postProcessStage
+              : refineBusy
+              ? t.refining
+              : jobStage || t.working;
+            return (
+              <>
+                <span className="h-3 w-px shrink-0 bg-white/10" />
+                <div className="flex min-w-0 items-center gap-2">
+                  {mcpRunning ? (
+                    <Bot className="h-3.5 w-3.5 shrink-0 animate-pulse text-violet-300" />
+                  ) : (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+                  )}
+                  <span
+                    className={`truncate font-medium ${
+                      mcpRunning ? "text-violet-200" : "text-zinc-200"
+                    }`}
+                  >
+                    {formatStatusStage(rawLabel)}
+                  </span>
+                  {showBar && (
+                    <>
+                      <div className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className={`h-full transition-all duration-200 ${
+                            mcpRunning ? "bg-violet-400" : "bg-indigo-400"
+                          }`}
+                          style={{
+                            width: `${Math.min(100, Math.max(4, pct))}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="shrink-0 font-mono text-zinc-400 tabular-nums">
+                        {step}/{total} ({pct}%)
+                      </span>
+                    </>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+
+          {/* Error notice (visible across all modes, dismissible) */}
+          {errorMsg && (
+            <>
+              <span className="h-3 w-px shrink-0 bg-white/10" />
+              <div
+                className="flex min-w-0 items-center gap-1.5 text-red-300"
+                title={errorMsg}
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
+                <span className="truncate">{errorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setErrorMsg(null)}
+                  className="shrink-0 rounded p-0.5 text-red-400/80 hover:bg-white/5 hover:text-red-200"
+                  aria-label="Dismiss error"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* Transient feedback / refine completion / update download */}
+          {!isBusy && !errorMsg && applyNotice && (
+            <>
+              <span className="h-3 w-px shrink-0 bg-white/10" />
+              <span
+                className={`inline-flex min-w-0 items-center gap-1 truncate ${
+                  applyNotice.warn ? "text-amber-300" : "text-emerald-300"
+                }`}
+              >
+                <Check className="h-3 w-3 shrink-0" />
+                <span className="truncate">{applyNotice.text}</span>
+              </span>
+            </>
+          )}
+
+          {!isBusy && !errorMsg && !applyNotice && refineNote && (
+            <>
+              <span className="h-3 w-px shrink-0 bg-white/10" />
+              <div className="flex min-w-0 items-center gap-1.5 text-emerald-300">
+                <Check className="h-3 w-3 shrink-0" />
+                <span className="truncate">{refineNote}</span>
+                <button
+                  type="button"
+                  onClick={() => setRefineNote(null)}
+                  className="shrink-0 rounded p-0.5 text-emerald-400/70 hover:bg-white/5 hover:text-emerald-200"
+                  aria-label="Dismiss notice"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </>
+          )}
+
+          {!isBusy &&
+            !errorMsg &&
+            !applyNotice &&
+            !refineNote &&
+            (updateStatus === "downloading" || updateStatus === "installing") && (
+              <>
+                <span className="h-3 w-px shrink-0 bg-white/10" />
+                <div className="flex items-center gap-1.5 text-indigo-300">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>
+                    {updateStatus === "installing"
+                      ? t.installingUpdate
+                      : `${t.downloadingUpdate} ${updateProgress}%`}
+                  </span>
+                </div>
+              </>
+            )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-3">
+          {genQueue.length > 0 && (
+            <span className="inline-flex items-center gap-1 font-mono text-indigo-300 tabular-nums">
+              <ListOrdered className="h-3 w-3" />
+              {t.queuedJobs}: {genQueue.length}
+            </span>
+          )}
+
+          {updateStatus === "available" && updateInfo && (
+            <button
+              type="button"
+              onClick={() => setShowUpdateModal(true)}
+              className="inline-flex items-center gap-1 text-emerald-300 transition hover:text-emerald-200"
+              title={`${t.updateAvailable}: ${updateInfo.version.replace(/^v/i, "")}`}
+            >
+              <Download className="h-3 w-3" />
+              <span>{updateInfo.version.replace(/^v/i, "")}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowMcp(true)}
+            className="inline-flex items-center gap-1.5 text-zinc-400 transition hover:text-zinc-200"
+            title={
+              config?.mcpEnabled === false
+                ? `${t.mcpModalTitle} (${t.disabled})`
+                : t.mcpModalTitle
+            }
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                mcpRunning
+                  ? "animate-ping bg-violet-400"
+                  : config?.mcpEnabled === false
+                  ? "bg-zinc-600"
+                  : "bg-emerald-400"
+              }`}
+            />
+            <span className={mcpRunning ? "text-violet-300" : undefined}>
+              {mcpRunning ? t.aiActive : "MCP"}
+            </span>
+          </button>
+        </div>
+      </footer>
 
       {showSettings && config && (
         <SettingsModal
