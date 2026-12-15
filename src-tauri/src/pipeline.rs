@@ -168,6 +168,86 @@ pub fn build_lora_json(loras: &[LoraSelection]) -> Value {
     Value::Array(arr)
 }
 
+/// Strips user comments from a prompt so they are never sent to the engine or
+/// embedded into generated PNG metadata.
+///
+/// Supported syntax:
+/// - `/* ... */` inline or multi-line block comments (unclosed strips to EOF)
+/// - `// ...` line comments (preserving `://` such as URLs)
+/// - `# ...` full-line comments (leading optional whitespace)
+pub fn strip_prompt_comments(raw: &str) -> String {
+    // 1. Strip /* ... */ block comments.
+    let mut no_block = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    no_block.push('\n');
+                }
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2; // consume */
+            } else {
+                break; // unclosed block comment runs to EOF
+            }
+        } else {
+            let ch = raw[i..].chars().next().unwrap();
+            no_block.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+
+    // 2. Strip // line comments (not ://) and full-line # comments.
+    let mut lines: Vec<String> = Vec::new();
+    for line in no_block.lines() {
+        let trimmed_start = line.trim_start();
+        if trimmed_start.starts_with('#') {
+            continue;
+        }
+        let mut cut = line.len();
+        let lb = line.as_bytes();
+        let mut j = 0;
+        while j + 1 < lb.len() {
+            if lb[j] == b'/' && lb[j + 1] == b'/' {
+                let is_url = j > 0 && lb[j - 1] == b':';
+                if !is_url {
+                    cut = j;
+                    break;
+                }
+            }
+            j += 1;
+        }
+        let cleaned = line[..cut].trim();
+        if !cleaned.is_empty() {
+            lines.push(cleaned.to_string());
+        }
+    }
+
+    // 3. Collapse accidental duplicate commas left by inline /* ... */ removals.
+    let joined = lines.join("\n");
+    let mut out = String::with_capacity(joined.len());
+    let mut prev_comma = false;
+    for ch in joined.chars() {
+        if ch == ',' {
+            if prev_comma {
+                continue;
+            }
+            prev_comma = true;
+            out.push(',');
+        } else if ch == ' ' || ch == '\t' {
+            out.push(ch);
+        } else {
+            prev_comma = false;
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
+}
+
 pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
     let mut clean_slots = serde_json::Map::new();
     for (k, v) in &req.model_slots {
@@ -819,12 +899,14 @@ pub async fn run_full_generation_sync<F>(
     cfg: &AppConfig,
     base_url: &str,
     client: &reqwest::Client,
-    req: GenerateRequest,
+    mut req: GenerateRequest,
     on_progress: F,
 ) -> Result<Vec<GalleryItem>, String>
 where
     F: Fn(ProgressUpdate) + Send + Sync,
 {
+    req.prompt = strip_prompt_comments(&req.prompt);
+    req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
     let actual_seed = resolve_seed(req.seed);
     let body = build_img_gen_payload(&req, actual_seed);
 
@@ -1025,4 +1107,39 @@ where
     }
 
     Ok(saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_prompt_comments;
+
+    #[test]
+    fn strips_line_hash_and_block_comments() {
+        let input = "\
+// character
+1girl, solo, // main subject
+# outfit note
+white shirt, /* red dress, */ purple hair,
+/* multi-line
+   experiment */
+(ears up:1.1)";
+        assert_eq!(
+            strip_prompt_comments(input),
+            "1girl, solo,\nwhite shirt,  purple hair,\n(ears up:1.1)"
+        );
+    }
+
+    #[test]
+    fn preserves_weights_and_midline_hash() {
+        assert_eq!(
+            strip_prompt_comments("1girl, color #ff00aa, (detail:1.2)"),
+            "1girl, color #ff00aa, (detail:1.2)"
+        );
+    }
+
+    #[test]
+    fn handles_all_comments_and_unclosed_block() {
+        assert_eq!(strip_prompt_comments("// only comment\n# another"), "");
+        assert_eq!(strip_prompt_comments("1girl /* unclosed"), "1girl");
+    }
 }

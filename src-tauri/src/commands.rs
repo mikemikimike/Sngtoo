@@ -5,8 +5,8 @@ use crate::engine::{
     ServerStatus,
 };
 use crate::pipeline::{
-    build_img_gen_payload, build_lora_json, resolve_seed, save_png_and_meta, GalleryItem,
-    GenerateRequest, GenerationMeta, LoraSelection,
+    build_img_gen_payload, build_lora_json, resolve_seed, save_png_and_meta,
+    strip_prompt_comments, GalleryItem, GenerateRequest, GenerationMeta, LoraSelection,
 };
 use base64::Engine as _;
 use chrono::Local;
@@ -283,8 +283,13 @@ pub async fn refresh_catalog(state: State<'_, AppState>) -> Result<CatalogRespon
 #[tauri::command]
 pub async fn submit_generation(
     state: State<'_, AppState>,
-    req: GenerateRequest,
+    mut req: GenerateRequest,
 ) -> Result<Value, String> {
+    req.prompt = strip_prompt_comments(&req.prompt);
+    req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    if req.prompt.is_empty() {
+        return Err("Prompt is empty after removing comments.".into());
+    }
     let cfg = state.config.lock().await.clone();
     ensure_engine_circular_mode(&state.engine, &cfg, &state.client, &req.circular_mode).await?;
     let base = engine_base_url(&state).await?;
@@ -464,8 +469,10 @@ pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<Va
 #[tauri::command]
 pub async fn refine_image(
     state: State<'_, AppState>,
-    req: RefineRequest,
+    mut req: RefineRequest,
 ) -> Result<RefineResponse, String> {
+    req.prompt = strip_prompt_comments(&req.prompt);
+    req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
     let base = engine_base_url(&state).await?;
     let cfg = state.config.lock().await.clone();
 

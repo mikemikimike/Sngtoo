@@ -46,6 +46,10 @@ import {
 import { api } from "./api";
 import { applyUiScale } from "./utils/uiScale";
 import {
+  stripPromptComments,
+  toggleLineComments,
+} from "./utils/promptComments";
+import {
   DraftStudioCanvas,
   type DraftSourceMode,
 } from "./components/DraftStudioCanvas";
@@ -398,6 +402,9 @@ export default function App() {
   } | null>(null);
   const applyMenuRef = useRef<HTMLDivElement | null>(null);
   const applyNoticeTimerRef = useRef<number | null>(null);
+  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const negativeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const promptNeedsFitRef = useRef(false);
 
   // Auto-updater state
   const [appVersion, setAppVersion] = useState("0.2.0");
@@ -417,6 +424,34 @@ export default function App() {
   useEffect(() => {
     applyUiScale(config?.uiScale);
   }, [config?.uiScale, showSettings]);
+
+  // Auto-grow prompt textareas when long prompts are imported, pasted, or wrap.
+  useEffect(() => {
+    const shrinkToFit = promptNeedsFitRef.current;
+    promptNeedsFitRef.current = false;
+
+    const fit = (
+      el: HTMLTextAreaElement | null,
+      minH: number,
+      maxH: number
+    ) => {
+      if (!el) return;
+      if (shrinkToFit) {
+        el.style.height = "auto";
+        const target = Math.min(maxH, Math.max(minH, el.scrollHeight + 2));
+        el.style.height = `${target}px`;
+      } else if (el.scrollHeight > el.clientHeight + 2) {
+        const target = Math.min(maxH, Math.max(minH, el.scrollHeight + 2));
+        el.style.height = `${target}px`;
+      }
+    };
+
+    const raf = requestAnimationFrame(() => {
+      fit(promptTextareaRef.current, mode === "img2img" ? 76 : 108, 420);
+      fit(negativeTextareaRef.current, 52, 240);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [prompt, negativePrompt, mode, createTab, sidebarWidth]);
 
   // Keep sidebar width clamped when window resizes
   useEffect(() => {
@@ -1052,7 +1087,9 @@ export default function App() {
     if (!currentModel || serverStatus.state !== "ready") {
       return;
     }
-    if (!prompt.trim()) {
+    const cleanPrompt = stripPromptComments(prompt);
+    const cleanNegative = stripPromptComments(negativePrompt);
+    if (!cleanPrompt) {
       setErrorMsg("Enter a prompt first.");
       return;
     }
@@ -1127,8 +1164,8 @@ export default function App() {
             handFix: { ...handFix },
           },
       req: {
-        prompt: prompt.trim(),
-        negativePrompt: negativePrompt.trim(),
+        prompt: cleanPrompt,
+        negativePrompt: cleanNegative,
         recipe: submitRecipe,
         modelLabel: currentModel.label,
         modelSlots: submitSlots,
@@ -1226,13 +1263,15 @@ export default function App() {
     setRefineBusy(true);
     try {
       const m = activeItem.meta;
+      const cleanPrompt = stripPromptComments(prompt);
+      const cleanNegative = stripPromptComments(negativePrompt);
       const res = await api.refineImage({
         filePath: activeItem.filePath,
         recipe: m?.recipe ?? currentModel.recipeId,
         modelLabel: m?.modelLabel ?? currentModel.label,
         modelSlots: m?.modelSlots ?? effectiveSlots,
-        prompt: prompt.trim() || m?.prompt || "masterpiece, best quality, detailed",
-        negativePrompt: negativePrompt.trim() || m?.negativePrompt || "",
+        prompt: cleanPrompt || m?.prompt || "masterpiece, best quality, detailed",
+        negativePrompt: cleanNegative || m?.negativePrompt || "",
         cfgScale: m?.cfgScale ?? cfgScale,
         samplingMethod: m?.samplingMethod ?? samplingMethod,
         scheduler: m?.scheduler ?? scheduler,
@@ -1334,7 +1373,10 @@ export default function App() {
           if (item.meta) {
             setWidth(item.meta.width);
             setHeight(item.meta.height);
-            if (!prompt.trim()) setPrompt(item.meta.prompt);
+            if (!prompt.trim()) {
+              promptNeedsFitRef.current = true;
+              setPrompt(item.meta.prompt);
+            }
           }
           setMode("inpaint");
         }
@@ -1392,6 +1434,7 @@ export default function App() {
     }
 
     if (scope === "prompt") {
+      promptNeedsFitRef.current = true;
       setPrompt(m.prompt);
       setNegativePrompt(m.negativePrompt);
       if (mode === "gallery" || mode === "refine") setMode("create");
@@ -1399,6 +1442,7 @@ export default function App() {
       return;
     }
 
+    promptNeedsFitRef.current = true;
     setPrompt(m.prompt);
     setNegativePrompt(m.negativePrompt);
     setWidth(m.width);
@@ -1461,6 +1505,7 @@ export default function App() {
   };
 
   const applyPreset = (p: PromptPreset) => {
+    promptNeedsFitRef.current = true;
     setPrompt(p.prompt);
     setNegativePrompt(p.negativePrompt);
     setWidth(p.width);
@@ -2138,9 +2183,28 @@ export default function App() {
                       )}
                     </div>
                     <textarea
+                      ref={promptTextareaRef}
                       rows={mode === "img2img" ? 3 : 5}
                       value={prompt}
                       onChange={(e) => setPrompt(e.target.value)}
+                      onPaste={() => {
+                        promptNeedsFitRef.current = true;
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+                          e.preventDefault();
+                          const el = e.currentTarget;
+                          const next = toggleLineComments(
+                            prompt,
+                            el.selectionStart,
+                            el.selectionEnd
+                          );
+                          setPrompt(next.value);
+                          requestAnimationFrame(() => {
+                            el.setSelectionRange(next.selStart, next.selEnd);
+                          });
+                        }
+                      }}
                       placeholder={
                         mode === "inpaint"
                           ? t.promptPlaceholderInpaint
@@ -2151,9 +2215,28 @@ export default function App() {
                       className="min-h-[76px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
                     />
                     <textarea
+                      ref={negativeTextareaRef}
                       rows={2}
                       value={negativePrompt}
                       onChange={(e) => setNegativePrompt(e.target.value)}
+                      onPaste={() => {
+                        promptNeedsFitRef.current = true;
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+                          e.preventDefault();
+                          const el = e.currentTarget;
+                          const next = toggleLineComments(
+                            negativePrompt,
+                            el.selectionStart,
+                            el.selectionEnd
+                          );
+                          setNegativePrompt(next.value);
+                          requestAnimationFrame(() => {
+                            el.setSelectionRange(next.selStart, next.selEnd);
+                          });
+                        }
+                      }}
                       placeholder={t.negativePlaceholder}
                       className="min-h-[52px] w-full resize-y rounded-lg border border-white/8 bg-[#0c0d11] p-2 text-xs leading-relaxed text-zinc-300 placeholder-zinc-600 outline-none focus:border-indigo-400/50"
                     />
@@ -3723,7 +3806,10 @@ export default function App() {
                 </div>
                 {mcpActivity.prompt && (
                   <button
-                    onClick={() => setPrompt(mcpActivity.prompt ?? "")}
+                    onClick={() => {
+                    promptNeedsFitRef.current = true;
+                    setPrompt(mcpActivity.prompt ?? "");
+                  }}
                     className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-sm text-violet-200 hover:bg-violet-500/25"
                   >
                     {t.copyAiPrompt}

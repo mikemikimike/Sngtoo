@@ -9,7 +9,8 @@ use crate::detailer::{
 use crate::engine::{ensure_engine_circular_mode, is_server_alive, EngineState};
 use crate::pipeline::{
     build_lora_json, fetch_resolved_models, resolve_seed, run_full_generation_sync,
-    save_png_and_meta, GenerateRequest, GenerationMeta, HiresOptions, LoraSelection,
+    save_png_and_meta, strip_prompt_comments, GenerateRequest, GenerationMeta, HiresOptions,
+    LoraSelection,
 };
 use base64::Engine as _;
 use bytes::Bytes;
@@ -649,18 +650,22 @@ async fn handle_tool_call(
                 "totalSteps": 0,
             }));
 
-            let prompt = args
-                .get("prompt")
-                .and_then(|v| v.as_str())
-                .map(String::from)
-                .or_else(|| existing_meta.as_ref().map(|m| m.prompt.clone()))
-                .unwrap_or_else(|| "masterpiece, best quality, detailed".into());
-            let negative_prompt = args
-                .get("negative_prompt")
-                .and_then(|v| v.as_str())
-                .map(String::from)
-                .or_else(|| existing_meta.as_ref().map(|m| m.negative_prompt.clone()))
-                .unwrap_or_else(|| "lowres, bad anatomy, bad hands, blurry".into());
+            let prompt = strip_prompt_comments(
+                &args
+                    .get("prompt")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .or_else(|| existing_meta.as_ref().map(|m| m.prompt.clone()))
+                    .unwrap_or_else(|| "masterpiece, best quality, detailed".into()),
+            );
+            let negative_prompt = strip_prompt_comments(
+                &args
+                    .get("negative_prompt")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .or_else(|| existing_meta.as_ref().map(|m| m.negative_prompt.clone()))
+                    .unwrap_or_else(|| "lowres, bad anatomy, bad hands, blurry".into()),
+            );
 
             let mut used_model_label = existing_meta
                 .as_ref()
