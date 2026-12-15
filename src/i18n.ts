@@ -35,6 +35,11 @@ export interface TranslationDict {
   engineReady: string;
   engineBooting: string;
   engineOffline: string;
+  updateShort: string;
+  unloadModel: string;
+  unloadingModel: string;
+  noModelLoaded: string;
+  modelUnloaded: string;
   openOutputs: string;
   engineLogs: string;
   settings: string;
@@ -330,6 +335,11 @@ const en: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "Booting",
   engineOffline: "Offline",
+  updateShort: "Update",
+  unloadModel: "Unload",
+  unloadingModel: "Unloading...",
+  noModelLoaded: "No model loaded",
+  modelUnloaded: "Model unloaded",
   openOutputs: "Open outputs folder",
   engineLogs: "Engine logs",
   settings: "Settings",
@@ -611,6 +621,11 @@ const zhTW: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "啟動中",
   engineOffline: "離線",
+  updateShort: "更新",
+  unloadModel: "卸載",
+  unloadingModel: "卸載中...",
+  noModelLoaded: "未載入模型",
+  modelUnloaded: "已卸載模型",
   openOutputs: "開啟輸出資料夾",
   engineLogs: "引擎日誌",
   settings: "設定",
@@ -892,6 +907,11 @@ const ja: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "起動中",
   engineOffline: "オフライン",
+  updateShort: "更新",
+  unloadModel: "解除",
+  unloadingModel: "解除中...",
+  noModelLoaded: "モデル未読込",
+  modelUnloaded: "モデルを解除しました",
   openOutputs: "出力フォルダを開く",
   engineLogs: "エンジンログ",
   settings: "設定",

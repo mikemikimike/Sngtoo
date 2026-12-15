@@ -31,6 +31,7 @@ import {
   Paintbrush,
   Plug,
   Plus,
+  Power,
   RefreshCw,
   RotateCcw,
   ScanFace,
@@ -83,6 +84,7 @@ import {
   type GenerateRequest,
   type HiresOptions,
   type LoraSelection,
+  type ModelStatus,
   type PromptPreset,
   type ServerStatus,
   type SmartModelOption,
@@ -239,6 +241,8 @@ export default function App() {
     enginePath: "",
   });
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
+  const [loadedModelStatus, setLoadedModelStatus] = useState<ModelStatus | null>(null);
+  const [unloadingModel, setUnloadingModel] = useState(false);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [gallerySearch, setGallerySearch] = useState("");
   const [activeItem, setActiveItem] = useState<GalleryItem | null>(null);
@@ -730,10 +734,20 @@ export default function App() {
     []
   );
 
+  const refreshModelStatus = useCallback(async () => {
+    try {
+      const ms = await api.getModelStatus();
+      setLoadedModelStatus(ms);
+    } catch {
+      // ignore while engine is starting/restarting
+    }
+  }, []);
+
   const loadCatalogAndGallery = useCallback(async () => {
     try {
       const [cat, gal] = await Promise.all([api.getCatalog(), api.listGallery()]);
       setCatalog(cat);
+      setLoadedModelStatus(cat.modelStatus ?? null);
       setGallery(gal);
       setActiveItem((prev) => prev ?? gal[0] ?? null);
 
@@ -909,12 +923,18 @@ export default function App() {
   useEffect(() => {
     if (!activeJobId) return;
     let alive = true;
+    let fetchedLoadedOnce = false;
     const timer = setInterval(async () => {
       try {
         const res = await api.pollJob(activeJobId);
         if (!alive) return;
         const raw = res.raw;
         const st = raw.status ?? "";
+
+        if (!fetchedLoadedOnce && st === "generating") {
+          fetchedLoadedOnce = true;
+          void refreshModelStatus();
+        }
 
         if (raw.progress) {
           const step = raw.progress.completed ?? raw.progress.step ?? 0;
@@ -1799,6 +1819,50 @@ export default function App() {
     (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
   const isBusy = Boolean(activeJobId || postProcessStage || refineBusy || mcpRunning);
 
+  useEffect(() => {
+    if (serverStatus.state !== "ready") {
+      if (serverStatus.state !== "starting") {
+        setLoadedModelStatus(null);
+      }
+      return;
+    }
+    void refreshModelStatus();
+  }, [
+    serverStatus.state,
+    activeJobId,
+    postProcessStage,
+    refineBusy,
+    mcpRunning,
+    refreshModelStatus,
+  ]);
+
+  const loadedModelLabel = useMemo(() => {
+    if (!loadedModelStatus || loadedModelStatus.state === "empty") return null;
+    const slots = loadedModelStatus.models ?? {};
+    const primary = slots.diffusion_model || slots.model;
+    if (!primary) return null;
+    const hit = parsedCatalog.models.find((m) => m.fileId === primary);
+    if (hit) return hit.label;
+    const tail = primary.replace(/\\/g, "/").split("/").pop() ?? primary;
+    return tail.replace(/\.(safetensors|gguf|ckpt)$/i, "");
+  }, [loadedModelStatus, parsedCatalog.models]);
+
+  const handleUnloadModel = useCallback(async () => {
+    if (unloadingModel || isBusy || serverStatus.state !== "ready") return;
+    setUnloadingModel(true);
+    setErrorMsg(null);
+    try {
+      const st = await api.unloadModel();
+      setServerStatus(st);
+      setLoadedModelStatus({ state: "empty", models: {}, recipe: null });
+      showApplyFeedback(t.modelUnloaded);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setUnloadingModel(false);
+    }
+  }, [unloadingModel, isBusy, serverStatus.state, t.modelUnloaded]);
+
   const toggleLora = (path: string) => {
     setSelectedLoras((prev) =>
       prev.some((l) => l.path === path)
@@ -1898,29 +1962,30 @@ export default function App() {
             })}
           </div>
 
-          {/* Rail Utility Dock (MCP, Update, Settings) */}
-          <div className="flex w-full flex-col items-center gap-1">
+          {/* Rail Utility Dock (Update, MCP, Settings) */}
+          <div className="flex flex-col items-center gap-1.5">
             {updateStatus === "available" && updateInfo && (
               <button
                 type="button"
                 onClick={() => setShowUpdateModal(true)}
-                className="relative flex h-9 w-11 items-center justify-center rounded-lg text-emerald-300 transition hover:bg-emerald-500/15"
+                className="relative flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium text-emerald-300 transition hover:bg-emerald-500/15"
                 title={`${t.updateAvailable}: ${updateInfo.version.replace(/^v/i, "")}`}
               >
-                <Download className="h-4 w-4" />
-                <span className="absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <Download className="h-4 w-4 shrink-0" />
+                <span className="max-w-full truncate">{t.updateShort}</span>
+                <span className="absolute top-1.5 right-2.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setShowMcp(true)}
-              className={`relative flex h-9 w-11 items-center justify-center rounded-lg transition ${
+              className={`relative flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium transition ${
                 mcpRunning
-                  ? "bg-violet-500/20 text-violet-200"
+                  ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-400/40"
                   : config?.mcpEnabled === false
                   ? "text-zinc-600 hover:bg-white/5 hover:text-zinc-300"
-                  : "text-zinc-400 hover:bg-white/5 hover:text-white"
+                  : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
               }`}
               title={
                 config?.mcpEnabled === false
@@ -1929,12 +1994,15 @@ export default function App() {
               }
             >
               {mcpRunning ? (
-                <Bot className="h-4 w-4" />
+                <Bot className="h-4 w-4 shrink-0" />
               ) : (
-                <Plug className="h-4 w-4" />
+                <Plug className="h-4 w-4 shrink-0" />
               )}
+              <span className="max-w-full truncate">
+                {mcpRunning ? "AI" : "MCP"}
+              </span>
               <span
-                className={`absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full ${
+                className={`absolute top-1.5 right-2.5 h-1.5 w-1.5 rounded-full ${
                   mcpRunning
                     ? "animate-ping bg-violet-400"
                     : config?.mcpEnabled === false
@@ -1947,10 +2015,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className="flex h-9 w-11 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/5 hover:text-white"
+              className="flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
               title={t.settings}
             >
-              <Settings className="h-4 w-4" />
+              <Settings className="h-4 w-4 shrink-0" />
+              <span className="max-w-full truncate">{t.settings}</span>
             </button>
           </div>
         </nav>
@@ -4437,42 +4506,41 @@ export default function App() {
 
       {/* App Status Footer */}
       <footer className="flex h-[28px] shrink-0 select-none items-center justify-between gap-4 border-t border-white/8 bg-[#0f1116] px-3 text-xs text-zinc-400">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          {/* Engine status */}
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            className="inline-flex shrink-0 items-center gap-1.5 text-zinc-400 transition hover:text-zinc-200"
-            title={serverStatus.error ?? t.settings}
-          >
-            {serverStatus.state === "starting" ? (
-              <Loader2 className="h-3 w-3 animate-spin text-amber-400" />
-            ) : (
+        {/* Left: Currently loaded model + Unload action */}
+        <div className="flex min-w-0 items-center gap-2">
+          {loadedModelLabel ? (
+            <>
+              <Layers className="h-3 w-3 shrink-0 text-indigo-400" />
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  serverStatus.state === "ready"
-                    ? "bg-emerald-400"
-                    : "bg-red-400"
-                }`}
-              />
-            )}
-            <span
-              className={
-                serverStatus.state === "error" || serverStatus.state === "stopped"
-                  ? "text-red-300"
-                  : serverStatus.state === "starting"
-                  ? "text-amber-300"
-                  : "text-zinc-400"
-              }
-            >
-              {serverStatus.state === "ready"
-                ? t.engineReady
-                : serverStatus.state === "starting"
-                ? t.engineBooting
-                : t.engineOffline}
+                className="max-w-[280px] truncate font-mono text-zinc-200"
+                title={loadedModelLabel}
+              >
+                {loadedModelLabel}
+              </span>
+              <button
+                type="button"
+                onClick={handleUnloadModel}
+                disabled={isBusy || unloadingModel || serverStatus.state !== "ready"}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-xs text-zinc-300 transition hover:border-red-400/40 hover:bg-red-500/15 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-40"
+                title={t.unloadModel}
+              >
+                {unloadingModel ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Power className="h-3 w-3" />
+                )}
+                <span>{unloadingModel ? t.unloadingModel : t.unloadModel}</span>
+              </button>
+            </>
+          ) : (
+            <span className="truncate text-zinc-500">
+              {unloadingModel ? t.unloadingModel : t.noModelLoaded}
             </span>
-          </button>
+          )}
+        </div>
 
+        {/* Right: All runtime & generation statuses */}
+        <div className="flex min-w-0 items-center justify-end gap-2.5">
           {/* Active generation / refine / MCP progress */}
           {isBusy && (() => {
             const step = mcpRunning
@@ -4491,49 +4559,46 @@ export default function App() {
               ? t.refining
               : jobStage || t.working;
             return (
-              <>
-                <span className="h-3 w-px shrink-0 bg-white/10" />
-                <div className="flex min-w-0 items-center gap-2">
-                  {mcpRunning ? (
-                    <Bot className="h-3.5 w-3.5 shrink-0 animate-pulse text-violet-300" />
-                  ) : (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
-                  )}
-                  <span
-                    className={`truncate font-medium ${
-                      mcpRunning ? "text-violet-200" : "text-zinc-200"
-                    }`}
-                  >
-                    {formatStatusStage(rawLabel)}
-                  </span>
-                  {showBar && (
-                    <>
-                      <div className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-white/10">
-                        <div
-                          className={`h-full transition-all duration-200 ${
-                            mcpRunning ? "bg-violet-400" : "bg-indigo-400"
-                          }`}
-                          style={{
-                            width: `${Math.min(100, Math.max(4, pct))}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="shrink-0 font-mono text-zinc-400 tabular-nums">
-                        {step}/{total} ({pct}%)
-                      </span>
-                    </>
-                  )}
-                </div>
-              </>
+              <div className="flex min-w-0 items-center gap-2">
+                {mcpRunning ? (
+                  <Bot className="h-3.5 w-3.5 shrink-0 animate-pulse text-violet-300" />
+                ) : (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+                )}
+                <span
+                  className={`truncate font-medium ${
+                    mcpRunning ? "text-violet-200" : "text-zinc-200"
+                  }`}
+                >
+                  {formatStatusStage(rawLabel)}
+                </span>
+                {showBar && (
+                  <>
+                    <div className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className={`h-full transition-all duration-200 ${
+                          mcpRunning ? "bg-violet-400" : "bg-indigo-400"
+                        }`}
+                        style={{
+                          width: `${Math.min(100, Math.max(4, pct))}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="shrink-0 font-mono text-zinc-400 tabular-nums">
+                      {step}/{total} ({pct}%)
+                    </span>
+                  </>
+                )}
+              </div>
             );
           })()}
 
           {/* Error notice (visible across all modes, dismissible) */}
           {errorMsg && (
             <>
-              <span className="h-3 w-px shrink-0 bg-white/10" />
+              {isBusy && <span className="h-3 w-px shrink-0 bg-white/10" />}
               <div
-                className="flex min-w-0 items-center gap-1.5 text-red-300"
+                className="flex min-w-0 max-w-[360px] items-center gap-1.5 text-red-300"
                 title={errorMsg}
               >
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
@@ -4552,35 +4617,29 @@ export default function App() {
 
           {/* Transient feedback / refine completion / update download */}
           {!isBusy && !errorMsg && applyNotice && (
-            <>
-              <span className="h-3 w-px shrink-0 bg-white/10" />
-              <span
-                className={`inline-flex min-w-0 items-center gap-1 truncate ${
-                  applyNotice.warn ? "text-amber-300" : "text-emerald-300"
-                }`}
-              >
-                <Check className="h-3 w-3 shrink-0" />
-                <span className="truncate">{applyNotice.text}</span>
-              </span>
-            </>
+            <span
+              className={`inline-flex min-w-0 items-center gap-1 truncate ${
+                applyNotice.warn ? "text-amber-300" : "text-emerald-300"
+              }`}
+            >
+              <Check className="h-3 w-3 shrink-0" />
+              <span className="truncate">{applyNotice.text}</span>
+            </span>
           )}
 
           {!isBusy && !errorMsg && !applyNotice && refineNote && (
-            <>
-              <span className="h-3 w-px shrink-0 bg-white/10" />
-              <div className="flex min-w-0 items-center gap-1.5 text-emerald-300">
-                <Check className="h-3 w-3 shrink-0" />
-                <span className="truncate">{refineNote}</span>
-                <button
-                  type="button"
-                  onClick={() => setRefineNote(null)}
-                  className="shrink-0 rounded p-0.5 text-emerald-400/70 hover:bg-white/5 hover:text-emerald-200"
-                  aria-label="Dismiss notice"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            </>
+            <div className="flex min-w-0 items-center gap-1.5 text-emerald-300">
+              <Check className="h-3 w-3 shrink-0" />
+              <span className="truncate">{refineNote}</span>
+              <button
+                type="button"
+                onClick={() => setRefineNote(null)}
+                className="shrink-0 rounded p-0.5 text-emerald-400/70 hover:bg-white/5 hover:text-emerald-200"
+                aria-label="Dismiss notice"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
           )}
 
           {!isBusy &&
@@ -4588,61 +4647,70 @@ export default function App() {
             !applyNotice &&
             !refineNote &&
             (updateStatus === "downloading" || updateStatus === "installing") && (
-              <>
-                <span className="h-3 w-px shrink-0 bg-white/10" />
-                <div className="flex items-center gap-1.5 text-indigo-300">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>
-                    {updateStatus === "installing"
-                      ? t.installingUpdate
-                      : `${t.downloadingUpdate} ${updateProgress}%`}
-                  </span>
-                </div>
-              </>
+              <div className="flex shrink-0 items-center gap-1.5 text-indigo-300">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                <span>
+                  {updateStatus === "installing"
+                    ? t.installingUpdate
+                    : `${t.downloadingUpdate} ${updateProgress}%`}
+                </span>
+              </div>
             )}
-        </div>
 
-        <div className="flex shrink-0 items-center gap-3">
           {genQueue.length > 0 && (
-            <span className="inline-flex items-center gap-1 font-mono text-indigo-300 tabular-nums">
-              <ListOrdered className="h-3 w-3" />
-              {t.queuedJobs}: {genQueue.length}
-            </span>
+            <>
+              <span className="h-3 w-px shrink-0 bg-white/10" />
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-indigo-300 tabular-nums">
+                <ListOrdered className="h-3 w-3" />
+                {t.queuedJobs}: {genQueue.length}
+              </span>
+            </>
           )}
 
-          {updateStatus === "available" && updateInfo && (
-            <button
-              type="button"
-              onClick={() => setShowUpdateModal(true)}
-              className="inline-flex items-center gap-1 text-emerald-300 transition hover:text-emerald-200"
-              title={`${t.updateAvailable}: ${updateInfo.version.replace(/^v/i, "")}`}
-            >
-              <Download className="h-3 w-3" />
-              <span>{updateInfo.version.replace(/^v/i, "")}</span>
-            </button>
+          {(isBusy ||
+            errorMsg ||
+            applyNotice ||
+            refineNote ||
+            genQueue.length > 0 ||
+            updateStatus === "downloading" ||
+            updateStatus === "installing") && (
+            <span className="h-3 w-px shrink-0 bg-white/10" />
           )}
 
+          {/* Engine status */}
           <button
             type="button"
-            onClick={() => setShowMcp(true)}
-            className="inline-flex items-center gap-1.5 text-zinc-400 transition hover:text-zinc-200"
-            title={
-              config?.mcpEnabled === false
-                ? `${t.mcpModalTitle} (${t.disabled})`
-                : t.mcpModalTitle
-            }
+            onClick={() => setShowSettings(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 text-zinc-400 transition hover:text-zinc-200"
+            title={serverStatus.error ?? t.settings}
           >
+            {serverStatus.state === "starting" || unloadingModel ? (
+              <Loader2 className="h-3 w-3 animate-spin text-amber-400" />
+            ) : (
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  serverStatus.state === "ready"
+                    ? "bg-emerald-400"
+                    : "bg-red-400"
+                }`}
+              />
+            )}
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                mcpRunning
-                  ? "animate-ping bg-violet-400"
-                  : config?.mcpEnabled === false
-                  ? "bg-zinc-600"
-                  : "bg-emerald-400"
-              }`}
-            />
-            <span className={mcpRunning ? "text-violet-300" : undefined}>
-              {mcpRunning ? t.aiActive : "MCP"}
+              className={
+                serverStatus.state === "error" || serverStatus.state === "stopped"
+                  ? "text-red-300"
+                  : serverStatus.state === "starting" || unloadingModel
+                  ? "text-amber-300"
+                  : "text-zinc-400"
+              }
+            >
+              {unloadingModel
+                ? t.unloadingModel
+                : serverStatus.state === "ready"
+                ? t.engineReady
+                : serverStatus.state === "starting"
+                ? t.engineBooting
+                : t.engineOffline}
             </span>
           </button>
         </div>

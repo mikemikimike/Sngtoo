@@ -73,6 +73,8 @@ pub fn run() {
             commands::delete_preset,
             commands::get_server_status,
             commands::restart_server,
+            commands::get_model_status,
+            commands::unload_model,
             commands::prepare_for_update,
             commands::get_logs,
             commands::get_mcp_info,

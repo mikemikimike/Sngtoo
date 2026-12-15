@@ -115,15 +115,17 @@ export interface CapabilitiesData {
   };
 }
 
+export interface ModelStatus {
+  state?: string;
+  recipe?: string | null;
+  models?: Record<string, string>;
+}
+
 export interface CatalogResponse {
   recipes: { recipes?: RecipeEntry[]; errors?: string[] };
   files: { files?: ModelFileEntry[]; errors?: string[] };
   capabilities: CapabilitiesData;
-  modelStatus: {
-    state?: string;
-    recipe?: string | null;
-    models?: Record<string, string>;
-  };
+  modelStatus: ModelStatus;
   detectorsReady: {
     face: boolean;
     hand: boolean;

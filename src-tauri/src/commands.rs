@@ -170,6 +170,28 @@ pub async fn restart_server(state: State<'_, AppState>) -> Result<ServerStatus, 
 }
 
 #[tauri::command]
+pub async fn get_model_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let base = engine_base_url(&state).await?;
+    let resp = state
+        .client
+        .get(format!("{base}/sdcpp/v1/models/status"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn unload_model(state: State<'_, AppState>) -> Result<ServerStatus, String> {
+    let cfg = state.config.lock().await.clone();
+    let circular = {
+        let g = state.engine.lock().await;
+        g.circular_mode.clone()
+    };
+    crate::engine::start_engine_with_circular(&state.engine, &cfg, &state.client, &circular).await
+}
+
+#[tauri::command]
 pub async fn prepare_for_update(state: State<'_, AppState>) -> Result<(), String> {
     stop_engine(&state.engine).await;
     Ok(())
