@@ -1808,7 +1808,7 @@ export default function App() {
             className="flex shrink-0 flex-col bg-[#12141a]"
           >
             {/* Model & Component Slots Header */}
-            <div className="relative flex items-center gap-1.5 border-b border-white/8 px-3 py-2.5">
+            <div className="relative flex items-stretch gap-1.5 border-b border-white/8 px-3 py-2.5">
               <select
                 value={selectedModelKey}
                 onChange={(e) => {
@@ -1818,7 +1818,7 @@ export default function App() {
                   if (m) selectModel(m, true);
                 }}
                 disabled={parsedCatalog.models.length === 0}
-                className="min-w-0 flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1.5 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
+                className="min-h-8 min-w-0 flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
               >
                 {parsedCatalog.models.length === 0 && (
                   <option value="">{t.scanningModels}</option>
@@ -1895,7 +1895,7 @@ export default function App() {
                     setShowComponents((v) => !v);
                     setShowPresets(false);
                   }}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex w-8 shrink-0 items-center justify-center rounded-md border text-xs font-medium transition ${
                     showComponents
                       ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
                       : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
@@ -1916,7 +1916,7 @@ export default function App() {
                     setErrorMsg(String(e));
                   }
                 }}
-                className="shrink-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-white/5 hover:text-white"
+                className="inline-flex w-8 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/5 text-zinc-400 transition hover:bg-white/10 hover:text-white"
                 title={t.rescanModels}
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -3586,7 +3586,7 @@ export default function App() {
                   )}
                 </button>
               ) : isBusy ? (
-                <div className="flex items-center gap-2">
+                <div className="flex items-stretch gap-2">
                   <button
                     type="button"
                     onClick={handleGenerate}
@@ -4128,14 +4128,14 @@ export default function App() {
                   </span>
                 )}
 
-                <div ref={applyMenuRef} className="relative flex items-center">
+                <div ref={applyMenuRef} className="relative inline-flex items-stretch">
                   <button
                     type="button"
                     onClick={() => applyImageSettings(activeItem, "all")}
-                    className="inline-flex items-center gap-1.5 rounded-l-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                    className="inline-flex min-h-7 items-center gap-1.5 rounded-l-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25"
                     title={t.applyAllWithSeed}
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
                     {t.applySettings}
                   </button>
                   <button
@@ -4144,9 +4144,9 @@ export default function App() {
                     aria-haspopup="menu"
                     aria-expanded={showApplyMenu}
                     aria-label={t.applySettings}
-                    className="inline-flex items-center rounded-r-md border border-l-0 border-indigo-400/35 bg-indigo-500/15 px-1.5 py-1 text-indigo-200 transition hover:bg-indigo-500/25"
+                    className="inline-flex min-h-7 items-center justify-center rounded-r-md border border-l-0 border-indigo-400/35 bg-indigo-500/15 px-2 text-indigo-200 transition hover:bg-indigo-500/25"
                   >
-                    <ChevronDown className="h-3.5 w-3.5" />
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                   </button>
 
                   {showApplyMenu && (
