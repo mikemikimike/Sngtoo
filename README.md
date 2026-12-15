@@ -8,6 +8,7 @@ Designed for fast, zero-bloat local generation with **Anima**, **IllustriousXL /
 
 - **Native Tauri v2 Desktop App** — small binary, instant startup, no Python/Node runtime required at runtime, automatic `sd-server` process management.
 - **Smart Model & Component Wiring** — automatically classifies `checkpoints/` (IllustriousXL / SDXL) and `diffusion_models/` (Anima, Qwen-Image) and pairs Anima with `Qwen3-0.6B` + `qwen_image_vae` (with manual override popover).
+- **Dedicated Img2Img & Draft Studio** — separate workspace supporting image drafts (drag & drop / `Ctrl+V` clipboard paste), a built-in **Sketch Pad**, an interactive **2D OpenPose Skeleton Editor**, **SDXL ControlNet & Union ProMax** (`openpose`, `scribble`, `canny`, `anime_lineart`, `depth`, `normal`, `tile`, `repaint`) with real-time client-side Canny / Lineart / Scribble preprocessors, plus multi-image **Reference Images** (`anima-edit` / `qwen-image-edit`).
 - **Family-Aware LoRA Picker** — searches local LoRAs and filters by active model family with per-LoRA strength sliders.
 - **Optional Hires Fix** — native second-pass upscaling via `sd-server` (`4x-AnimeSharp`, `RealESRGAN_x2`, `RealESRGAN_x4`, `Latent`, etc.).
 - **Pure-Rust Face Fix & Hand Fix** — YOLOv8 ONNX detection (`tract-onnx`) + padded crop img2img refinement + smooth feathered blending (usable automatically after generation or on demand in **Refine** mode).
@@ -15,7 +16,7 @@ Designed for fast, zero-bloat local generation with **Anima**, **IllustriousXL /
 - **Standalone Upscale & Presets** — crisp ESRGAN/AnimeSharp upscaling via `sd-cli` and reusable prompt/parameter presets.
 - **Configurable Save Templates** — defaults to `{date}/{seq:5d}_{seed}` (e.g. `2026-12-15/00001_17473910.png`) with recursive gallery scanning and live preview in Settings.
 - **Multi-Language UI** — instant switching between **English**, **正體中文 (臺灣)**, and **日本語**.
-- **Embedded Local MCP Server** — built-in Streamable HTTP MCP endpoint (`http://127.0.0.1:17861/mcp`) hosted directly inside `sngtoo.exe` (only available while the app is open).
+- **Embedded Local MCP Server + Live AI Agent HUD** — built-in Streamable HTTP MCP endpoint (`http://127.0.0.1:17861/mcp`) hosted directly inside `sngtoo.exe` (only available while the app is open), displaying live AI prompts, previews, and progress inside the app window.
 
 ## Setup
 

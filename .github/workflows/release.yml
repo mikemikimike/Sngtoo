@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0). Leave blank to use current tag ref."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Release (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            $tag = "${{ github.ref_name }}"
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Sngtoo (Tauri v2 Windows bundles)
+        run: npx tauri build
+
+      - name: Package release assets
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+
+          # Portable zip (sngtoo.exe + docs + license)
+          $stage = "release-staging/Sngtoo-$tag-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "src-tauri/target/release/sngtoo.exe" "$stage/sngtoo.exe"
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$stage/LICENSE" }
+          if (Test-Path "README.md") { Copy-Item "README.md" "$stage/README.md" }
+          Compress-Archive -Path "$stage/*" -DestinationPath "release-assets/Sngtoo-$tag-windows-x64-portable.zip" -Force
+
+          # Windows installers (NSIS .exe and MSI .msi)
+          Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName "release-assets/"
+          }
+          Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName "release-assets/"
+          }
+
+          # SHA256 checksums
+          $hashes = Get-ChildItem "release-assets/*" | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          }
+          $hashes | Set-Content -Path "release-assets/SHA256SUMS.txt" -Encoding UTF8
+
+          Write-Host "Prepared release assets:"
+          Get-ChildItem "release-assets" | Select-Object Name, Length
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Sngtoo ${{ steps.meta.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## Sngtoo ${{ steps.meta.outputs.tag }}
+
+            Lightweight native desktop studio & embedded local MCP server for [`stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp).
+
+            ### Downloads (Windows x64)
+            - **Installer (`.exe` / `.msi`)** — standard Windows installer.
+            - **Portable (`.zip`)** — unzip and run `sngtoo.exe` directly.
+
+            ### Engine Setup
+            Download a Windows CUDA 12 (or Vulkan) build from [`leejet/stable-diffusion.cpp/releases`](https://github.com/leejet/stable-diffusion.cpp/releases) and extract `sd-server.exe`, `sd-cli.exe`, and runtime DLLs into an `engine/` folder next to `sngtoo.exe` (or point **Settings → Engine Folder** to where you extracted them).
+
+            *(Optional)* For Face Fix & Hand Fix, place `face_yolov8n.onnx` and `hand_yolov8n.onnx` inside `engine/detectors/`.
+          files: |
+            release-assets/*

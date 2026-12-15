@@ -857,7 +857,7 @@ async fn handle_jsonrpc(ctx: &McpServerContext, req: Value) -> Option<Value> {
                     "capabilities": { "tools": {} },
                     "serverInfo": {
                         "name": "sngtoo",
-                        "version": "0.2.0"
+                        "version": env!("CARGO_PKG_VERSION")
                     }
                 }
             })
