@@ -2,7 +2,8 @@
 name = "sngtoo"
 version = "0.2.0"
 description = "Sngtoo — Lightweight desktop studio & MCP server for stable-diffusion.cpp"
-authors = ["hank"]
+authors = ["puetsua"]
+license = "MIT"
 edition = "2021"
 
 [lib]
