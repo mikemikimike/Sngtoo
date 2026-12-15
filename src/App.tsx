@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   ArrowLeftRight,
   Bookmark,
+  Bot,
   ChevronDown,
   ChevronRight,
   Dices,
@@ -205,6 +207,26 @@ export default function App() {
   const [previewB64, setPreviewB64] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Live MCP Agent Control State
+  const [mcpActivity, setMcpActivity] = useState<{
+    active: boolean;
+    tool: string;
+    model?: string;
+    prompt?: string;
+    negativePrompt?: string;
+    loras?: string[];
+    hires?: boolean;
+    faceFix?: boolean;
+    handFix?: boolean;
+    width?: number;
+    height?: number;
+    stage?: string;
+    step?: number;
+    totalSteps?: number;
+    previewB64?: string | null;
+  } | null>(null);
+  const [mcpItemIds, setMcpItemIds] = useState<Set<string>>(() => new Set());
+
   // Modals
   const [showSettings, setShowSettings] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
@@ -352,6 +374,75 @@ export default function App() {
       clearInterval(timer);
     };
   }, [loadCatalogAndGallery]);
+
+  // Listen for live AI Agent MCP activity
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listen<{
+      active: boolean;
+      tool: string;
+      model?: string;
+      prompt?: string;
+      negativePrompt?: string;
+      loras?: string[];
+      hires?: boolean;
+      faceFix?: boolean;
+      handFix?: boolean;
+      width?: number;
+      height?: number;
+      stage?: string;
+      step?: number;
+      totalSteps?: number;
+      previewB64?: string | null;
+      savedItems?: GalleryItem[];
+      error?: string;
+    }>("mcp-activity", (event) => {
+      const p = event.payload;
+      if (p.active) {
+        setMcpActivity((prev) => ({
+          active: true,
+          tool: p.tool,
+          model: p.model ?? prev?.model,
+          prompt: p.prompt ?? prev?.prompt,
+          negativePrompt: p.negativePrompt ?? prev?.negativePrompt,
+          loras: p.loras ?? prev?.loras,
+          hires: p.hires ?? prev?.hires,
+          faceFix: p.faceFix ?? prev?.faceFix,
+          handFix: p.handFix ?? prev?.handFix,
+          width: p.width ?? prev?.width,
+          height: p.height ?? prev?.height,
+          stage: p.stage ?? prev?.stage,
+          step: p.step ?? prev?.step ?? 0,
+          totalSteps: p.totalSteps ?? prev?.totalSteps ?? 0,
+          previewB64: p.previewB64 ?? prev?.previewB64 ?? null,
+        }));
+        setMode("create");
+      } else {
+        setMcpActivity(null);
+        if (p.savedItems && p.savedItems.length > 0) {
+          const freshItems = p.savedItems;
+          setMcpItemIds((prev) => {
+            const next = new Set(prev);
+            freshItems.forEach((it) => next.add(it.id));
+            return next;
+          });
+          setGallery((prev) => {
+            const ids = new Set(prev.map((x) => x.id));
+            return [...freshItems.filter((x) => !ids.has(x.id)), ...prev];
+          });
+          setActiveItem(freshItems[0]);
+        }
+        if (p.error) {
+          setErrorMsg(`MCP Agent error: ${p.error}`);
+        }
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   // Poll active generation job + auto-run Face/Hand detailer if enabled
   useEffect(() => {
@@ -853,7 +944,8 @@ export default function App() {
 
   const activeEnhanceCount =
     (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
-  const isBusy = Boolean(activeJobId || postProcessStage || refineBusy);
+  const mcpRunning = Boolean(mcpActivity?.active);
+  const isBusy = Boolean(activeJobId || postProcessStage || refineBusy || mcpRunning);
 
   const toggleLora = (path: string) => {
     setSelectedLoras((prev) =>
@@ -1106,10 +1198,24 @@ export default function App() {
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => setShowMcp(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-indigo-400/40 hover:bg-indigo-500/10"
-            title="Local MCP Server for AI agents"
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+              mcpRunning
+                ? "border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-sm shadow-violet-500/20"
+                : "border-white/10 bg-white/5 text-zinc-200 hover:border-indigo-400/40 hover:bg-indigo-500/10"
+            }`}
+            title="Embedded Local MCP Server"
           >
-            <Plug className="h-3 w-3 text-indigo-400" /> MCP
+            {mcpRunning ? (
+              <>
+                <span className="h-2 w-2 animate-ping rounded-full bg-violet-400" />
+                <Bot className="h-3.5 w-3.5 text-violet-300" />
+                AI Active
+              </>
+            ) : (
+              <>
+                <Plug className="h-3 w-3 text-indigo-400" /> MCP
+              </>
+            )}
           </button>
 
           <div
@@ -2260,7 +2366,70 @@ export default function App() {
         )}
 
         {/* Main Right Area */}
-        <main className="flex min-w-0 flex-1 flex-col bg-[#0a0b0e]">
+        <main
+          className={`flex min-w-0 flex-1 flex-col bg-[#0a0b0e] transition ${
+            mcpRunning ? "ring-1 ring-inset ring-violet-500/40" : ""
+          }`}
+        >
+          {/* Live AI Agent Control Bar (appears whenever an AI drives Sngtoo via MCP) */}
+          {mcpRunning && mcpActivity && (
+            <div className="shrink-0 border-b border-violet-500/30 bg-gradient-to-r from-violet-950/60 via-[#151324] to-[#12141a] px-4 py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/40">
+                    <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
+                    AI Agent Controlling
+                  </span>
+                  {mcpActivity.model && (
+                    <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                      {mcpActivity.model}
+                    </span>
+                  )}
+                  {mcpActivity.width && mcpActivity.height && (
+                    <span className="font-mono text-[11px] text-zinc-400">
+                      {mcpActivity.width}×{mcpActivity.height}
+                    </span>
+                  )}
+                  {mcpActivity.hires && (
+                    <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                      Hires
+                    </span>
+                  )}
+                  {mcpActivity.faceFix && (
+                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                      Face Fix
+                    </span>
+                  )}
+                  {mcpActivity.handFix && (
+                    <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] text-amber-200">
+                      Hand Fix
+                    </span>
+                  )}
+                  {(mcpActivity.loras ?? []).map((ln) => (
+                    <span
+                      key={ln}
+                      className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-zinc-300"
+                    >
+                      LoRA: {ln}
+                    </span>
+                  ))}
+                </div>
+                {mcpActivity.prompt && (
+                  <button
+                    onClick={() => setPrompt(mcpActivity.prompt ?? "")}
+                    className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/25"
+                  >
+                    Copy AI Prompt
+                  </button>
+                )}
+              </div>
+              {mcpActivity.prompt && (
+                <div className="mt-1.5 line-clamp-2 rounded-md border border-white/8 bg-black/30 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200">
+                  {mcpActivity.prompt}
+                </div>
+              )}
+            </div>
+          )}
           {mode === "gallery" ? (
             /* Full Gallery Library */
             <div className="flex min-h-0 flex-1 flex-col">
@@ -2360,15 +2529,20 @@ export default function App() {
           ) : (
             /* Create & Refine Image Viewport */
             <div className="relative flex min-h-0 flex-1 items-center justify-center p-5">
-              {isBusy && previewB64 ? (
+              {isBusy && (mcpActivity?.previewB64 || previewB64) ? (
                 <img
-                  src={
-                    previewB64.startsWith("data:")
-                      ? previewB64
-                      : `data:image/png;base64,${previewB64}`
-                  }
+                  src={(() => {
+                    const p = mcpActivity?.previewB64 || previewB64 || "";
+                    return p.startsWith("data:")
+                      ? p
+                      : `data:image/png;base64,${p}`;
+                  })()}
                   alt="Live preview"
-                  className="max-h-full max-w-full rounded-lg border border-white/10 object-contain shadow-2xl"
+                  className={`max-h-full max-w-full rounded-lg border object-contain shadow-2xl ${
+                    mcpRunning
+                      ? "border-violet-400/50 shadow-violet-500/20"
+                      : "border-white/10"
+                  }`}
                 />
               ) : activeItem ? (
                 <div className="group relative flex h-full w-full items-center justify-center">
@@ -2445,26 +2619,53 @@ export default function App() {
 
               {/* Live Progress Pill */}
               {isBusy && (
-                <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/12 bg-[#141720]/95 px-4 py-2 shadow-2xl backdrop-blur-md">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                  <span className="text-xs font-medium text-zinc-200 capitalize">
-                    {postProcessStage || jobStage || "Working"}
-                  </span>
-                  {!postProcessStage && jobProgress && jobProgress.steps > 0 && (
-                    <>
-                      <div className="h-1.5 w-28 overflow-hidden rounded-full bg-white/10">
-                        <div
-                          className="h-full bg-indigo-400 transition-all duration-200"
-                          style={{
-                            width: `${Math.min(100, Math.max(4, jobProgress.percent))}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="font-mono text-[11px] text-zinc-400">
-                        {jobProgress.step}/{jobProgress.steps}
-                      </span>
-                    </>
+                <div
+                  className={`absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border px-4 py-2 shadow-2xl backdrop-blur-md ${
+                    mcpRunning
+                      ? "border-violet-400/40 bg-[#1a1529]/95"
+                      : "border-white/12 bg-[#141720]/95"
+                  }`}
+                >
+                  {mcpRunning ? (
+                    <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
+                  ) : (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
                   )}
+                  <span className="text-xs font-medium text-zinc-200 capitalize">
+                    {mcpRunning
+                      ? `AI · ${mcpActivity?.stage || "generating"}`
+                      : postProcessStage || jobStage || "Working"}
+                  </span>
+                  {(() => {
+                    const step = mcpRunning
+                      ? mcpActivity?.step ?? 0
+                      : jobProgress?.step ?? 0;
+                    const total = mcpRunning
+                      ? mcpActivity?.totalSteps ?? 0
+                      : jobProgress?.steps ?? 0;
+                    const pct =
+                      total > 0 ? Math.round((step / total) * 100) : 0;
+                    if ((!mcpRunning && postProcessStage) || total <= 0) {
+                      return null;
+                    }
+                    return (
+                      <>
+                        <div className="h-1.5 w-28 overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className={`h-full transition-all duration-200 ${
+                              mcpRunning ? "bg-violet-400" : "bg-indigo-400"
+                            }`}
+                            style={{
+                              width: `${Math.min(100, Math.max(4, pct))}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="font-mono text-[11px] text-zinc-400">
+                          {step}/{total}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -2541,6 +2742,11 @@ export default function App() {
                       loading="lazy"
                       className="h-full w-full object-cover"
                     />
+                    {mcpItemIds.has(item.id) && (
+                      <span className="absolute top-1 left-1 rounded bg-violet-600/90 px-1 py-0.2 text-[9px] font-semibold text-white">
+                        AI
+                      </span>
+                    )}
                   </button>
                 );
               })}

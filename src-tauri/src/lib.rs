@@ -2,11 +2,13 @@ pub mod commands;
 pub mod config;
 pub mod detailer;
 pub mod engine;
+pub mod mcp;
 pub mod pipeline;
 
 use commands::AppState;
 use config::AppConfig;
 use engine::{start_engine, stop_engine, EngineState};
+use mcp::{run_mcp_http_server, McpServerContext};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::{Manager, RunEvent};
@@ -29,12 +31,21 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(state)
-        .setup(move |_app| {
+        .setup(move |app| {
             let eng = Arc::clone(&engine);
             let cfg_clone = cfg.clone();
             let cli = client.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = start_engine(&eng, &cfg_clone, &cli).await;
+            });
+            let mcp_ctx = McpServerContext {
+                app: app.handle().clone(),
+                config: Arc::clone(&config_arc),
+                engine: Arc::clone(&engine),
+                client: client.clone(),
+            };
+            tauri::async_runtime::spawn(async move {
+                run_mcp_http_server(mcp_ctx).await;
             });
             Ok(())
         })

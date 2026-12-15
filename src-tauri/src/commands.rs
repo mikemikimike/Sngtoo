@@ -80,9 +80,9 @@ pub struct RefineResponse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpInfo {
-    pub binary_path: String,
-    pub binary_exists: bool,
-    pub claude_snippet: String,
+    pub enabled: bool,
+    pub url: String,
+    pub snippet: String,
     pub tools: Vec<String>,
 }
 
@@ -161,37 +161,17 @@ pub async fn get_logs(state: State<'_, AppState>) -> Result<Vec<String>, String>
 }
 
 #[tauri::command]
-pub async fn get_mcp_info() -> Result<McpInfo, String> {
-    let base = AppConfig::resolve_base_dir();
-    let release_mcp = base
-        .join("src-tauri")
-        .join("target")
-        .join("release")
-        .join("sngtoo-mcp.exe");
-    let sibling_mcp = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("sngtoo-mcp.exe")));
-
-    let binary = if let Some(ref sib) = sibling_mcp {
-        if sib.exists() {
-            sib.clone()
-        } else {
-            release_mcp
-        }
-    } else {
-        release_mcp
-    };
-
-    let binary_str = binary.to_string_lossy().to_string();
-    let escaped = binary_str.replace('\\', "\\\\");
+pub async fn get_mcp_info(state: State<'_, AppState>) -> Result<McpInfo, String> {
+    let cfg = state.config.lock().await;
+    let url = format!("http://127.0.0.1:{}/mcp", cfg.mcp_port);
     let snippet = format!(
-        "{{\n  \"mcpServers\": {{\n    \"sngtoo\": {{\n      \"command\": \"{escaped}\"\n    }}\n  }}\n}}"
+        "{{\n  \"mcpServers\": {{\n    \"sngtoo\": {{\n      \"url\": \"{url}\"\n    }}\n  }}\n}}"
     );
 
     Ok(McpInfo {
-        binary_path: binary_str,
-        binary_exists: binary.exists(),
-        claude_snippet: snippet,
+        enabled: cfg.mcp_enabled,
+        url,
+        snippet,
         tools: vec![
             "list_models".into(),
             "generate_image".into(),

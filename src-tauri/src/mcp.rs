@@ -1,39 +1,58 @@
-//! Local stdio MCP server for Sngtoo (`sngtoo-mcp.exe`).
-//! Connects only to a running Sngtoo desktop app instance (never auto-spawns `sd-server.exe`).
+//! Embedded Streamable HTTP MCP server hosted inside `sngtoo.exe`.
+//! Listens on `http://127.0.0.1:<mcp_port>/mcp` only while the Sngtoo app is running.
 
-use base64::Engine as _;
-use serde_json::{json, Value};
-use sngtoo_lib::commands::list_gallery_dir;
-use sngtoo_lib::config::AppConfig;
-use sngtoo_lib::detailer::{
+use crate::commands::list_gallery_dir;
+use crate::config::AppConfig;
+use crate::detailer::{
     run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions,
 };
-use sngtoo_lib::engine::is_server_alive;
-use sngtoo_lib::pipeline::{
+use crate::engine::{is_server_alive, EngineState};
+use crate::pipeline::{
     build_lora_json, fetch_resolved_models, resolve_seed, run_full_generation_sync,
     save_png_and_meta, GenerateRequest, GenerationMeta, HiresOptions, LoraSelection,
 };
+use base64::Engine as _;
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use serde_json::{json, Value};
+use std::net::SocketAddr;
 use std::path::PathBuf;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter};
+use tokio::net::TcpListener;
+use tokio::sync::Mutex;
 
-struct McpContext {
-    cfg: AppConfig,
-    client: reqwest::Client,
+#[derive(Clone)]
+pub struct McpServerContext {
+    pub app: AppHandle,
+    pub config: Arc<Mutex<AppConfig>>,
+    pub engine: Arc<Mutex<EngineState>>,
+    pub client: reqwest::Client,
 }
 
-impl McpContext {
-    async fn require_running_app(&self) -> Result<String, String> {
-        let port = self.cfg.port;
-        if is_server_alive(port, &self.client).await {
-            return Ok(format!("http://127.0.0.1:{port}"));
+impl McpServerContext {
+    fn emit_activity(&self, payload: Value) {
+        let _ = self.app.emit("mcp-activity", payload);
+    }
+    async fn engine_base_url(&self) -> Result<String, String> {
+        let eng = self.engine.lock().await;
+        let port = eng.port;
+        let state = eng.state.clone();
+        drop(eng);
+        if state == "ready" || is_server_alive(port, &self.client).await {
+            Ok(format!("http://127.0.0.1:{port}"))
+        } else {
+            Err(format!("Sngtoo engine is not ready yet (state: {state})."))
         }
-        Err(format!(
-            "Sngtoo is not running (no active engine on 127.0.0.1:{port}). Open the Sngtoo desktop app to enable MCP tools."
-        ))
     }
 }
 
-fn tool_definitions() -> Value {
+pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "list_models",
@@ -50,13 +69,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "generate_image",
-            "description": "Generate one or more local images using stable-diffusion.cpp (Anima, IllustriousXL, SDXL, Qwen). Supports LoRAs, img2img, optional Hires Fix, Face Fix, and Hand Fix. Returns absolute PNG file paths.",
+            "description": "Generate one or more local images using Sngtoo's running stable-diffusion.cpp engine (Anima, IllustriousXL, SDXL, Qwen). Supports LoRAs, img2img, optional Hires Fix, Face Fix, and Hand Fix. Returns absolute PNG file paths.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "prompt": { "type": "string", "description": "Positive prompt describing the image." },
                     "negative_prompt": { "type": "string", "description": "Negative prompt (optional)." },
-                    "model": { "type": "string", "description": "Model name or substring (e.g. 'waiANIMA_pw3', 'illustriousXL10_v10', 'novaKemonoXL_v80'). Defaults to first Anima or SDXL model." },
+                    "model": { "type": "string", "description": "Model name or substring (e.g. 'waiANIMA_pw3', 'novaKemonoXL_v80', 'novaKemonoAM_v1029B'). Defaults to first Anima or SDXL model." },
                     "width": { "type": "integer", "description": "Image width (default 832)." },
                     "height": { "type": "integer", "description": "Image height (default 1216)." },
                     "steps": { "type": "integer", "description": "Sampling steps (default 24)." },
@@ -119,47 +138,48 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "get_engine_status",
-            "description": "Check Sngtoo engine health, active port, model directories, and ONNX detector availability.",
+            "description": "Check Sngtoo engine health, active ports, model directories, and ONNX detector availability.",
             "inputSchema": { "type": "object", "properties": {} }
         }
     ])
 }
 
-async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<Value, String> {
+async fn handle_tool_call(
+    ctx: &McpServerContext,
+    name: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    let cfg = ctx.config.lock().await.clone();
+
     match name {
         "get_engine_status" => {
-            let alive = is_server_alive(ctx.cfg.port, &ctx.client).await;
-            let det = ctx.cfg.detectors_dir();
+            let eng = ctx.engine.lock().await.snapshot();
+            let det = cfg.detectors_dir();
             Ok(json!({
-                "available": alive,
-                "serverRunning": alive,
-                "message": if alive {
-                    "Sngtoo is running and ready."
-                } else {
-                    "Sngtoo is not running. Open the Sngtoo desktop app to enable MCP tools."
-                },
-                "port": ctx.cfg.port,
-                "modelDirs": ctx.cfg.model_dirs,
-                "upscalerDir": ctx.cfg.upscaler_dir,
-                "outputDir": ctx.cfg.output_dir,
+                "available": eng.state == "ready",
+                "engineState": eng.state,
+                "enginePort": eng.port,
+                "mcpPort": cfg.mcp_port,
+                "modelDirs": cfg.model_dirs,
+                "upscalerDir": cfg.upscaler_dir,
+                "outputDir": cfg.output_dir,
                 "faceDetectorReady": det.join("face_yolov8n.onnx").exists(),
                 "handDetectorReady": det.join("hand_yolov8n.onnx").exists(),
             }))
         }
 
         "list_gallery" => {
-            let _ = ctx.require_running_app().await?;
             let limit = args
                 .get("limit")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(20)
                 .clamp(1, 100) as usize;
-            let items = list_gallery_dir(&ctx.cfg.output_dir, limit)?;
+            let items = list_gallery_dir(&cfg.output_dir, limit)?;
             Ok(json!({ "count": items.len(), "items": items }))
         }
 
         "list_models" => {
-            let base = ctx.require_running_app().await?;
+            let base = ctx.engine_base_url().await?;
             let models = fetch_resolved_models(&base, &ctx.client).await?;
             let cap: Value = ctx
                 .client
@@ -213,7 +233,7 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                 .ok_or_else(|| "Missing required parameter 'prompt'".to_string())?
                 .to_string();
 
-            let base = ctx.require_running_app().await?;
+            let base = ctx.engine_base_url().await?;
             let models = fetch_resolved_models(&base, &ctx.client).await?;
             if models.is_empty() {
                 return Err("No local models found in configured model directories.".into());
@@ -373,6 +393,24 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                     prompt_override: String::new(),
                 });
 
+            let model_name_for_ui = chosen.name.clone();
+            let prompt_for_ui = prompt.clone();
+            let neg_for_ui = negative_prompt.clone();
+            let loras_for_ui: Vec<String> = loras
+                .iter()
+                .map(|l| {
+                    l.path
+                        .split(['/', '\\'])
+                        .next_back()
+                        .unwrap_or(&l.path)
+                        .trim_end_matches(".safetensors")
+                        .to_string()
+                })
+                .collect();
+            let hires_ui = hires.as_ref().map(|h| h.enabled).unwrap_or(false);
+            let face_ui = face_fix.as_ref().map(|f| f.enabled).unwrap_or(false);
+            let hand_ui = hand_fix.as_ref().map(|h| h.enabled).unwrap_or(false);
+
             let req = GenerateRequest {
                 prompt,
                 negative_prompt,
@@ -393,18 +431,80 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                 mask_image: None,
                 ref_images: Vec::new(),
                 strength,
-                preview: "none".into(),
+                preview: "proj".into(),
                 hires,
                 face_fix,
                 hand_fix,
             };
 
-            let items = run_full_generation_sync(&ctx.cfg, &base, &ctx.client, req).await?;
-            Ok(json!({ "images": items }))
+            ctx.emit_activity(json!({
+                "active": true,
+                "tool": "generate_image",
+                "model": model_name_for_ui,
+                "prompt": prompt_for_ui,
+                "negativePrompt": neg_for_ui,
+                "loras": loras_for_ui,
+                "hires": hires_ui,
+                "faceFix": face_ui,
+                "handFix": hand_ui,
+                "width": width,
+                "height": height,
+                "stage": "starting",
+                "step": 0,
+                "totalSteps": steps,
+                "previewB64": null,
+            }));
+
+            let ctx_prog = ctx.clone();
+            let m_prog = model_name_for_ui.clone();
+            let p_prog = prompt_for_ui.clone();
+            let n_prog = neg_for_ui.clone();
+            let l_prog = loras_for_ui.clone();
+            let res = run_full_generation_sync(&cfg, &base, &ctx.client, req, move |upd| {
+                ctx_prog.emit_activity(json!({
+                    "active": true,
+                    "tool": "generate_image",
+                    "model": m_prog,
+                    "prompt": p_prog,
+                    "negativePrompt": n_prog,
+                    "loras": l_prog,
+                    "hires": hires_ui,
+                    "faceFix": face_ui,
+                    "handFix": hand_ui,
+                    "width": width,
+                    "height": height,
+                    "stage": upd.stage,
+                    "step": upd.step,
+                    "totalSteps": upd.total_steps,
+                    "previewB64": upd.preview_b64,
+                }));
+            })
+            .await;
+
+            match res {
+                Ok(items) => {
+                    ctx.emit_activity(json!({
+                        "active": false,
+                        "tool": "generate_image",
+                        "model": model_name_for_ui,
+                        "prompt": prompt_for_ui,
+                        "savedItems": items,
+                    }));
+                    Ok(json!({ "images": items }))
+                }
+                Err(e) => {
+                    ctx.emit_activity(json!({
+                        "active": false,
+                        "tool": "generate_image",
+                        "error": e,
+                    }));
+                    Err(e)
+                }
+            }
         }
 
         "refine_image" => {
-            let base = ctx.require_running_app().await?;
+            let base = ctx.engine_base_url().await?;
             let image_path = args
                 .get("image_path")
                 .and_then(|v| v.as_str())
@@ -435,6 +535,16 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
             let mut cur_img = image::open(&src).map_err(|e| e.to_string())?;
             let mut faces_fixed = 0usize;
             let mut hands_fixed = 0usize;
+
+            ctx.emit_activity(json!({
+                "active": true,
+                "tool": "refine_image",
+                "model": existing_meta.as_ref().map(|m| m.model_label.as_str()).unwrap_or("Refine"),
+                "prompt": args.get("prompt").and_then(|v| v.as_str()).or_else(|| existing_meta.as_ref().map(|m| m.prompt.as_str())).unwrap_or("Refining image via MCP..."),
+                "stage": "refining",
+                "step": 0,
+                "totalSteps": 0,
+            }));
 
             let prompt = args
                 .get("prompt")
@@ -496,9 +606,7 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                     .map(|m| m.loras.clone())
                     .unwrap_or_default();
                 let lora_val = build_lora_json(&loras);
-                let seed = resolve_seed(
-                    existing_meta.as_ref().map(|m| m.seed).unwrap_or(-1),
-                );
+                let seed = resolve_seed(existing_meta.as_ref().map(|m| m.seed).unwrap_or(-1));
 
                 let dctx = DetailerContext {
                     base_url: &base,
@@ -532,7 +640,7 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                         max_detections: 3,
                         prompt_override: String::new(),
                     };
-                    let (next, cnt) = run_detailer_pass(cur_img, "face", &ctx.cfg, &opts, &dctx).await?;
+                    let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, &opts, &dctx).await?;
                     cur_img = next;
                     faces_fixed = cnt;
                 }
@@ -547,24 +655,24 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                         max_detections: 4,
                         prompt_override: String::new(),
                     };
-                    let (next, cnt) = run_detailer_pass(cur_img, "hand", &ctx.cfg, &opts, &dctx).await?;
+                    let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, &opts, &dctx).await?;
                     cur_img = next;
                     hands_fixed = cnt;
                 }
             }
 
             let final_bytes = if !upscaler.is_empty() {
-                let tmp_in = PathBuf::from(&ctx.cfg.output_dir).join(format!(
+                let tmp_in = PathBuf::from(&cfg.output_dir).join(format!(
                     "_tmp_mcp_in_{}.png",
                     chrono::Local::now().timestamp_millis()
                 ));
-                let tmp_out = PathBuf::from(&ctx.cfg.output_dir).join(format!(
+                let tmp_out = PathBuf::from(&cfg.output_dir).join(format!(
                     "_tmp_mcp_out_{}.png",
                     chrono::Local::now().timestamp_millis()
                 ));
-                let _ = std::fs::create_dir_all(&ctx.cfg.output_dir);
+                let _ = std::fs::create_dir_all(&cfg.output_dir);
                 cur_img.save(&tmp_in).map_err(|e| e.to_string())?;
-                let r = upscale_with_sd_cli(&ctx.cfg, &tmp_in, &tmp_out, upscaler, 128).await;
+                let r = upscale_with_sd_cli(&cfg, &tmp_in, &tmp_out, upscaler, 128).await;
                 let _ = std::fs::remove_file(&tmp_in);
                 r?;
                 let bytes = std::fs::read(&tmp_out).map_err(|e| e.to_string())?;
@@ -614,7 +722,12 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
                 },
             };
 
-            let item = save_png_and_meta(&ctx.cfg.output_dir, &final_bytes, Some(meta), "refined")?;
+            let item = save_png_and_meta(&cfg.output_dir, &final_bytes, Some(meta), "refined")?;
+            ctx.emit_activity(json!({
+                "active": false,
+                "tool": "refine_image",
+                "savedItems": [item],
+            }));
             Ok(json!({
                 "image": item,
                 "facesFixed": faces_fixed,
@@ -627,108 +740,190 @@ async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<
     }
 }
 
-async fn write_json_line(stdout: &mut tokio::io::Stdout, val: &Value) {
-    if let Ok(mut s) = serde_json::to_string(val) {
-        s.push('\n');
-        let _ = stdout.write_all(s.as_bytes()).await;
-        let _ = stdout.flush().await;
-    }
-}
+async fn handle_jsonrpc(ctx: &McpServerContext, req: Value) -> Option<Value> {
+    let id = req.get("id").cloned()?;
+    let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or(json!({}));
 
-#[tokio::main]
-async fn main() {
-    let cfg = AppConfig::load();
-    let ctx = McpContext {
-        cfg,
-        client: reqwest::Client::new(),
-    };
-
-    let stdin = tokio::io::stdin();
-    let mut stdout = tokio::io::stdout();
-    let mut lines = BufReader::new(stdin).lines();
-
-    while let Ok(Some(line)) = lines.next_line().await {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+    let resp = match method {
+        "initialize" => {
+            let client_proto = params
+                .get("protocolVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or("2025-03-26");
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": client_proto,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": {
+                        "name": "sngtoo",
+                        "version": "0.2.0"
+                    }
+                }
+            })
         }
-        let req: Value = match serde_json::from_str(trimmed) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-
-        let id = req.get("id").cloned();
-        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
-        let params = req.get("params").cloned().unwrap_or(json!({}));
-
-        // Notifications have no id -> no response
-        if id.is_none() {
-            continue;
-        }
-        let id = id.unwrap();
-
-        let response = match method {
-            "initialize" => {
-                let client_proto = params
-                    .get("protocolVersion")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("2024-11-05");
-                json!({
+        "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        "tools/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "tools": tool_definitions() }
+        }),
+        "tools/call" => {
+            let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let tool_args = params.get("arguments").cloned().unwrap_or(json!({}));
+            match handle_tool_call(ctx, tool_name, &tool_args).await {
+                Ok(res) => json!({
                     "jsonrpc": "2.0",
                     "id": id,
                     "result": {
-                        "protocolVersion": client_proto,
-                        "capabilities": { "tools": {} },
-                        "serverInfo": {
-                            "name": "sngtoo",
-                            "version": "0.2.0"
-                        }
+                        "content": [{
+                            "type": "text",
+                            "text": serde_json::to_string_pretty(&res).unwrap_or_default()
+                        }]
                     }
-                })
+                }),
+                Err(err) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "isError": true,
+                        "content": [{
+                            "type": "text",
+                            "text": err
+                        }]
+                    }
+                }),
             }
-            "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
-            "tools/list" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": { "tools": tool_definitions() }
-            }),
-            "tools/call" => {
-                let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let tool_args = params.get("arguments").cloned().unwrap_or(json!({}));
-                match handle_tool_call(&ctx, tool_name, &tool_args).await {
-                    Ok(res) => json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "content": [{
-                                "type": "text",
-                                "text": serde_json::to_string_pretty(&res).unwrap_or_default()
-                            }]
-                        }
-                    }),
-                    Err(err) => json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "isError": true,
-                            "content": [{
-                                "type": "text",
-                                "text": err
-                            }]
-                        }
-                    }),
-                }
+        }
+        _ => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": -32601,
+                "message": format!("Method not found: {method}")
             }
-            _ => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {
-                    "code": -32601,
-                    "message": format!("Method not found: {method}")
-                }
-            }),
-        };
+        }),
+    };
 
-        write_json_line(&mut stdout, &response).await;
+    Some(resp)
+}
+
+fn json_response(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
+    let bytes = serde_json::to_vec(body).unwrap_or_default();
+    Response::builder()
+        .status(status)
+        .header("Content-Type", "application/json")
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id")
+        .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
+        .body(Full::new(Bytes::from(bytes)))
+        .unwrap()
+}
+
+fn empty_response(status: StatusCode) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id")
+        .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
+        .body(Full::new(Bytes::new()))
+        .unwrap()
+}
+
+async fn handle_http(
+    req: Request<Incoming>,
+    ctx: McpServerContext,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let path = req.uri().path();
+    let method = req.method().clone();
+
+    if method == Method::OPTIONS {
+        return Ok(empty_response(StatusCode::NO_CONTENT));
+    }
+
+    if path != "/mcp" && path != "/" {
+        return Ok(json_response(
+            StatusCode::NOT_FOUND,
+            &json!({ "error": "Not found. Use POST /mcp." }),
+        ));
+    }
+
+    match method {
+        Method::DELETE => Ok(empty_response(StatusCode::OK)),
+        Method::GET => Ok(empty_response(StatusCode::METHOD_NOT_ALLOWED)),
+        Method::POST => {
+            let body_bytes = req.into_body().collect().await?.to_bytes();
+            let parsed: Value = match serde_json::from_slice(&body_bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    return Ok(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": null,
+                            "error": { "code": -32700, "message": format!("Parse error: {e}") }
+                        }),
+                    ));
+                }
+            };
+
+            // Support both single request and JSON-RPC batch array
+            if let Some(batch) = parsed.as_array() {
+                let mut responses = Vec::new();
+                for item in batch {
+                    if let Some(r) = handle_jsonrpc(&ctx, item.clone()).await {
+                        responses.push(r);
+                    }
+                }
+                if responses.is_empty() {
+                    Ok(empty_response(StatusCode::ACCEPTED))
+                } else {
+                    Ok(json_response(StatusCode::OK, &Value::Array(responses)))
+                }
+            } else if let Some(resp) = handle_jsonrpc(&ctx, parsed).await {
+                Ok(json_response(StatusCode::OK, &resp))
+            } else {
+                Ok(empty_response(StatusCode::ACCEPTED))
+            }
+        }
+        _ => Ok(empty_response(StatusCode::METHOD_NOT_ALLOWED)),
+    }
+}
+
+pub async fn run_mcp_http_server(ctx: McpServerContext) {
+    let (enabled, port) = {
+        let cfg = ctx.config.lock().await;
+        (cfg.mcp_enabled, cfg.mcp_port)
+    };
+    if !enabled {
+        return;
+    }
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = match TcpListener::bind(addr).await {
+        Ok(l) => {
+            let mut eng = ctx.engine.lock().await;
+            eng.push_log(format!("[sngtoo] MCP HTTP server listening on http://127.0.0.1:{port}/mcp"));
+            l
+        }
+        Err(e) => {
+            let mut eng = ctx.engine.lock().await;
+            eng.push_log(format!("[sngtoo] Failed to bind MCP HTTP server on {addr}: {e}"));
+            return;
+        }
+    };
+
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
+        let io = TokioIo::new(stream);
+        let ctx_clone = ctx.clone();
+        tokio::spawn(async move {
+            let svc = service_fn(move |req| handle_http(req, ctx_clone.clone()));
+            let _ = http1::Builder::new().serve_connection(io, svc).await;
+        });
     }
 }

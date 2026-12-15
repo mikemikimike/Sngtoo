@@ -13,7 +13,7 @@ Designed for fast, zero-bloat local generation with **Anima**, **IllustriousXL /
 - **Pure-Rust Face Fix & Hand Fix** — YOLOv8 ONNX detection (`tract-onnx`) + padded crop img2img refinement + smooth feathered blending (usable automatically after generation or on demand in **Refine** mode).
 - **Interactive Inpaint Canvas** — paint/erase masks directly over any generated or uploaded image.
 - **Standalone Upscale & Presets** — crisp ESRGAN/AnimeSharp upscaling via `sd-cli` and reusable prompt/parameter presets.
-- **Local Stdio MCP Server (`sngtoo-mcp`)** — lets AI agents (T3 Code, Claude Code, Codex, Cursor) generate and refine local images directly.
+- **Embedded Local MCP Server** — built-in Streamable HTTP MCP endpoint (`http://127.0.0.1:17861/mcp`) hosted directly inside `sngtoo.exe` (only available while the app is open).
 
 ## Setup
 
@@ -35,12 +35,10 @@ Place YOLOv8n ONNX detector weights in `engine/detectors/`:
 ```bash
 npm install
 npx tauri build --no-bundle
-cd src-tauri && cargo build --release --bin sngtoo-mcp
 ```
 
-Outputs:
-- Desktop app: `src-tauri/target/release/sngtoo.exe`
-- MCP server: `src-tauri/target/release/sngtoo-mcp.exe`
+Output:
+- Desktop app (with embedded MCP server): `src-tauri/target/release/sngtoo.exe`
 
 For UI development with hot reload:
 
@@ -48,15 +46,15 @@ For UI development with hot reload:
 npm run tauri dev
 ```
 
-## Local MCP Server
+## Embedded Local MCP Server
 
-Register `sngtoo-mcp.exe` as a stdio MCP server in your AI client (tools are active only while the Sngtoo desktop app is open — it never auto-spawns `sd-server.exe` in the background):
+Sngtoo hosts a Streamable HTTP MCP server directly inside `sngtoo.exe` at `http://127.0.0.1:17861/mcp` while the app is open:
 
 ```json
 {
   "mcpServers": {
     "sngtoo": {
-      "command": "path\\to\\Sngtoo\\src-tauri\\target\\release\\sngtoo-mcp.exe"
+      "url": "http://127.0.0.1:17861/mcp"
     }
   }
 }

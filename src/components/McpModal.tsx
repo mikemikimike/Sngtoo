@@ -17,7 +17,7 @@ export function McpModal({ onClose }: Props) {
 
   const copyConfig = async () => {
     if (!info) return;
-    await navigator.clipboard.writeText(info.claudeSnippet);
+    await navigator.clipboard.writeText(info.snippet);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
@@ -28,13 +28,15 @@ export function McpModal({ onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="w-[540px] max-w-[92vw] rounded-xl border border-white/10 bg-[#15171d] shadow-2xl"
+        className="w-[520px] max-w-[92vw] rounded-xl border border-white/10 bg-[#15171d] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-white/8 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Plug className="h-4 w-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-white">Local MCP Server</h2>
+            <h2 className="text-sm font-semibold text-white">
+              Embedded Local MCP Server
+            </h2>
           </div>
           <button
             onClick={onClose}
@@ -46,26 +48,25 @@ export function McpModal({ onClose }: Props) {
 
         <div className="space-y-4 px-5 py-4">
           <p className="text-xs leading-relaxed text-zinc-400">
-            Connect AI agents (Claude Code, T3 Code, Codex, Cursor) directly to
-            Sngtoo via stdio MCP. MCP tools are only active while the Sngtoo
-            desktop app is running (no background engine auto-spawning), and
-            generated images appear directly in your gallery.
+            Sngtoo hosts a built-in Streamable HTTP MCP server directly inside
+            the app. It is only available while Sngtoo is open, and shuts down
+            automatically when you close the window.
           </p>
 
           {info && (
             <>
               <div className="flex items-center justify-between rounded-lg border border-white/8 bg-[#0e0f12] px-3 py-2 text-xs">
-                <span className="truncate font-mono text-zinc-300">
-                  {info.binaryPath}
+                <span className="truncate font-mono text-zinc-200">
+                  {info.url}
                 </span>
                 <span
                   className={`ml-2 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    info.binaryExists
+                    info.enabled
                       ? "bg-emerald-500/15 text-emerald-300"
-                      : "bg-amber-500/15 text-amber-300"
+                      : "bg-zinc-500/20 text-zinc-400"
                   }`}
                 >
-                  {info.binaryExists ? "Ready" : "Not Built"}
+                  {info.enabled ? "Listening" : "Disabled"}
                 </span>
               </div>
 
@@ -87,7 +88,7 @@ export function McpModal({ onClose }: Props) {
                   </button>
                 </div>
                 <pre className="overflow-x-auto rounded-lg border border-white/8 bg-[#0b0c0f] p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
-                  {info.claudeSnippet}
+                  {info.snippet}
                 </pre>
               </div>
 

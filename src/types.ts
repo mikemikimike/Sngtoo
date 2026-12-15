@@ -22,6 +22,8 @@ export interface AppConfig {
   upscalerDir: string;
   outputDir: string;
   port: number;
+  mcpEnabled: boolean;
+  mcpPort: number;
   extraArgs: string[];
   offloadToCpu: boolean;
   vaeOnCpu: boolean;
@@ -213,9 +215,9 @@ export interface RefineResponse {
 }
 
 export interface McpInfo {
-  binaryPath: string;
-  binaryExists: boolean;
-  claudeSnippet: string;
+  enabled: boolean;
+  url: string;
+  snippet: string;
   tools: string[];
 }
 

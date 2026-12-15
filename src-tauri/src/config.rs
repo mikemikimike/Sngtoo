@@ -33,6 +33,10 @@ pub struct AppConfig {
     pub upscaler_dir: String,
     pub output_dir: String,
     pub port: u16,
+    #[serde(default = "default_true")]
+    pub mcp_enabled: bool,
+    #[serde(default = "default_mcp_port")]
+    pub mcp_port: u16,
     #[serde(default)]
     pub extra_args: Vec<String>,
     #[serde(default)]
@@ -49,6 +53,10 @@ pub struct AppConfig {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_mcp_port() -> u16 {
+    17861
 }
 
 pub fn default_presets() -> Vec<PromptPreset> {
@@ -170,6 +178,8 @@ impl AppConfig {
             upscaler_dir,
             output_dir,
             port: 17860,
+            mcp_enabled: true,
+            mcp_port: 17861,
             extra_args: Vec::new(),
             offload_to_cpu: false,
             vae_on_cpu: false,

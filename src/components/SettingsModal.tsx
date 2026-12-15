@@ -154,7 +154,7 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-zinc-400">
-                Local Port
+                Engine Port
               </label>
               <input
                 type="number"
@@ -165,17 +165,46 @@ export function SettingsModal({ config, onClose, onSave }: Props) {
                 className="w-full rounded-lg border border-white/10 bg-[#0e0f12] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
               />
             </div>
-            <div className="col-span-2">
+            <div>
               <label className="mb-1 block text-xs font-medium text-zinc-400">
-                Extra CLI Flags
+                MCP HTTP Port
               </label>
               <input
-                value={extraText}
-                onChange={(e) => setExtraText(e.target.value)}
-                placeholder="e.g. --vae-tiling --weight-residency-ttl 600"
+                type="number"
+                value={draft.mcpPort}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    mcpPort: Number(e.target.value) || 17861,
+                  })
+                }
                 className="w-full rounded-lg border border-white/10 bg-[#0e0f12] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
               />
             </div>
+            <div className="flex items-end pb-1.5">
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={draft.mcpEnabled}
+                  onChange={(e) =>
+                    setDraft({ ...draft, mcpEnabled: e.target.checked })
+                  }
+                />
+                Enable MCP
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-400">
+              Extra CLI Flags
+            </label>
+            <input
+              value={extraText}
+              onChange={(e) => setExtraText(e.target.value)}
+              placeholder="e.g. --vae-tiling --weight-residency-ttl 600"
+              className="w-full rounded-lg border border-white/10 bg-[#0e0f12] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
+            />
           </div>
 
           <div className="rounded-lg border border-white/8 bg-[#0e0f12] p-3">

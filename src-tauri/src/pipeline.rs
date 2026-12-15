@@ -399,15 +399,35 @@ pub async fn fetch_resolved_models(
     Ok(models)
 }
 
-/// Complete end-to-end synchronous generation + optional Face/Hand detailer (used by MCP server).
-pub async fn run_full_generation_sync(
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressUpdate {
+    pub stage: String,
+    pub step: u32,
+    pub total_steps: u32,
+    pub preview_b64: Option<String>,
+}
+
+/// Complete end-to-end synchronous generation + optional Face/Hand detailer (used by embedded MCP server).
+pub async fn run_full_generation_sync<F>(
     cfg: &AppConfig,
     base_url: &str,
     client: &reqwest::Client,
     req: GenerateRequest,
-) -> Result<Vec<GalleryItem>, String> {
+    on_progress: F,
+) -> Result<Vec<GalleryItem>, String>
+where
+    F: Fn(ProgressUpdate) + Send + Sync,
+{
     let actual_seed = resolve_seed(req.seed);
     let body = build_img_gen_payload(&req, actual_seed);
+
+    on_progress(ProgressUpdate {
+        stage: "queued".into(),
+        step: 0,
+        total_steps: req.steps,
+        preview_b64: None,
+    });
 
     let sub_resp = client
         .post(format!("{base_url}/sdcpp/v1/img_gen"))
@@ -438,7 +458,30 @@ pub async fn run_full_generation_sync(
             .await
             .map_err(|e| e.to_string())?;
 
-        match poll.get("status").and_then(|v| v.as_str()).unwrap_or("") {
+        let st = poll.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        let stage = poll
+            .get("progress")
+            .and_then(|p| p.get("stage"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(st)
+            .to_string();
+        let step = poll
+            .get("progress")
+            .and_then(|p| p.get("completed").or_else(|| p.get("step")))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        let total = poll
+            .get("progress")
+            .and_then(|p| p.get("total").or_else(|| p.get("steps")))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(req.steps as u64) as u32;
+        let preview_b64 = poll.get("preview").and_then(|p| {
+            p.as_str()
+                .map(String::from)
+                .or_else(|| p.get("b64_json").and_then(|b| b.as_str()).map(String::from))
+        });
+
+        match st {
             "completed" => break poll,
             "failed" => {
                 let msg = poll
@@ -449,7 +492,15 @@ pub async fn run_full_generation_sync(
                 return Err(msg.to_string());
             }
             "cancelled" => return Err("Job cancelled".to_string()),
-            _ => continue,
+            _ => {
+                on_progress(ProgressUpdate {
+                    stage,
+                    step,
+                    total_steps: total,
+                    preview_b64,
+                });
+                continue;
+            }
         }
     };
 
@@ -493,6 +544,12 @@ pub async fn run_full_generation_sync(
         let mut hands_fixed = 0;
         if let Some(ref ff) = req.face_fix {
             if ff.enabled {
+                on_progress(ProgressUpdate {
+                    stage: "refining faces".into(),
+                    step: 0,
+                    total_steps: 0,
+                    preview_b64: None,
+                });
                 let (next_img, cnt) = run_detailer_pass(cur_img, "face", cfg, ff, &ctx).await?;
                 cur_img = next_img;
                 faces_fixed = cnt;
@@ -500,6 +557,12 @@ pub async fn run_full_generation_sync(
         }
         if let Some(ref hf) = req.hand_fix {
             if hf.enabled {
+                on_progress(ProgressUpdate {
+                    stage: "refining hands".into(),
+                    step: 0,
+                    total_steps: 0,
+                    preview_b64: None,
+                });
                 let (next_img, cnt) = run_detailer_pass(cur_img, "hand", cfg, hf, &ctx).await?;
                 cur_img = next_img;
                 hands_fixed = cnt;
