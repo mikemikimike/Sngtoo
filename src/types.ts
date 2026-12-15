@@ -381,6 +381,11 @@ export function buildSmartModels(catalog: CatalogResponse): {
   const seenTaeIds = new Set<string>();
   const taes: ModelFileEntry[] = [];
   for (const f of files) {
+    // Skip ComfyUI split *_decoder.pth / *_encoder.pth files: stable-diffusion.cpp
+    // requires diffusers-format TAESD weights (auto-converted to .safetensors by Sngtoo).
+    if (/_(decoder|encoder)\.pth$/i.test(f.name)) {
+      continue;
+    }
     if (
       f.category === "vae_approx" ||
       (f.category === "vae" &&
@@ -392,6 +397,12 @@ export function buildSmartModels(catalog: CatalogResponse): {
       }
     }
   }
+  taes.sort((a, b) => {
+    const aSafe = /\.safetensors$/i.test(a.name) ? 0 : 1;
+    const bSafe = /\.safetensors$/i.test(b.name) ? 0 : 1;
+    if (aSafe !== bSafe) return aSafe - bSafe;
+    return a.name.localeCompare(b.name);
+  });
   const textEncoders = files.filter(
     (f) => f.category === "text_encoders" || f.category === "clip"
   );

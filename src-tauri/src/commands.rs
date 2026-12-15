@@ -277,6 +277,9 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
 
 #[tauri::command]
 pub async fn refresh_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, String> {
+    let model_dirs = state.config.lock().await.model_dirs.clone();
+    let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
+    let _ = crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs, &cache_root);
     let base = engine_base_url(&state).await?;
     let _ = state
         .client

@@ -167,6 +167,17 @@ pub async fn start_engine_with_circular(
         }
     }
 
+    let taesd_cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
+    let (taesd_dir_opt, taesd_logs) =
+        crate::taesd_convert::sync_comfy_taesd_cache(&cfg.model_dirs, &taesd_cache_root);
+    if let Some(taesd_dir) = taesd_dir_opt {
+        let taesd_str = taesd_dir.to_string_lossy().to_string();
+        if !cfg.model_dirs.iter().any(|d| d.trim().eq_ignore_ascii_case(&taesd_str)) {
+            args.push("--model-dir".into());
+            args.push(taesd_str);
+        }
+    }
+
     if !cfg.upscaler_dir.trim().is_empty() && PathBuf::from(cfg.upscaler_dir.trim()).exists() {
         args.push("--hires-upscalers-dir".into());
         args.push(cfg.upscaler_dir.trim().to_string());
@@ -232,6 +243,9 @@ pub async fn start_engine_with_circular(
         guard.error = None;
         guard.engine_path = exe_path.to_string_lossy().to_string();
         guard.circular_mode = norm_circular.clone();
+        for line in taesd_logs {
+            guard.push_log(line);
+        }
         guard.push_log(format!(
             "[sngtoo] launching {} {}",
             exe_path.display(),

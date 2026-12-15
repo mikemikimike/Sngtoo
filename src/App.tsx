@@ -1610,7 +1610,8 @@ export default function App() {
     let modelMissing = false;
     if (found) {
       setSelectedModelKey(found.key);
-      setSlotOverrides(m.modelSlots ?? {});
+      const { tae: _ignoredTae, ...restSlots } = m.modelSlots ?? {};
+      setSlotOverrides(restSlots);
     } else if (m.modelLabel) {
       modelMissing = true;
     }

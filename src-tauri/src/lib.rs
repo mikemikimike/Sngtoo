@@ -5,6 +5,7 @@ pub mod engine;
 pub mod mcp;
 pub mod pipeline;
 pub mod png_meta;
+pub mod taesd_convert;
 
 use commands::AppState;
 use config::AppConfig;
