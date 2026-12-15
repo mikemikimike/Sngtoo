@@ -37,7 +37,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
-  Terminal,
   Trash2,
   Upload,
   Wand2,
@@ -54,7 +53,6 @@ import {
   type InpaintExportPayload,
   type OutpaintPadding,
 } from "./components/InpaintCanvas";
-import { LogsDrawer } from "./components/LogsDrawer";
 import { McpModal } from "./components/McpModal";
 import {
   SettingsModal,
@@ -103,22 +101,6 @@ const SIZE_PRESETS = [
   { label: "3:2", sub: "1216×832", w: 1216, h: 832 },
 ];
 
-const QUICK_TAGS: Record<string, string[]> = {
-  anima: [
-    "masterpiece, best quality",
-    "anime illustration",
-    "soft cinematic lighting",
-    "detailed eyes",
-    "crisp lineart",
-  ],
-  sdxl: [
-    "masterpiece, best quality, newest, absurdres",
-    "highres, detailed background",
-    "dynamic lighting",
-    "expressive eyes",
-  ],
-};
-
 const DEFAULT_SAMPLERS = [
   "euler",
   "euler_a",
@@ -140,6 +122,71 @@ const DEFAULT_SCHEDULERS = [
   "beta",
   "ays",
 ];
+
+function LoraWeightInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+}) {
+  const [text, setText] = useState(() => value.toFixed(2));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(value.toFixed(2));
+    }
+  }, [value, focused]);
+
+  const commit = (raw: string) => {
+    const parsed = Number.parseFloat(raw.trim());
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.round(Math.min(3, Math.max(-3, parsed)) * 100) / 100;
+      onChange(clamped);
+      setText(clamped.toFixed(2));
+    } else {
+      setText(value.toFixed(2));
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label="LoRA weight"
+      value={text}
+      onFocus={(e) => {
+        setFocused(true);
+        e.currentTarget.select();
+      }}
+      onChange={(e) => {
+        const nextText = e.target.value;
+        setText(nextText);
+        if (/^-?\d*\.?\d+$/.test(nextText.trim())) {
+          const parsed = Number.parseFloat(nextText);
+          if (Number.isFinite(parsed)) {
+            onChange(Math.min(3, Math.max(-3, parsed)));
+          }
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        commit(text);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commit(text);
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          setText(value.toFixed(2));
+          e.currentTarget.blur();
+        }
+      }}
+      className="w-14 rounded border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-right font-mono text-xs text-indigo-300 outline-none focus:border-indigo-400/60"
+    />
+  );
+}
 
 export default function App() {
   const [mode, setMode] = useState<WorkspaceMode>("create");
@@ -305,7 +352,6 @@ export default function App() {
 
   // Modals
   const [showSettings, setShowSettings] = useState(false);
-  const [showLogs, setShowLogs] = useState(false);
   const [showMcp, setShowMcp] = useState(false);
   const [showApplyMenu, setShowApplyMenu] = useState(false);
   const [applyNotice, setApplyNotice] = useState<{
@@ -1100,7 +1146,6 @@ export default function App() {
         setShowComponents(false);
         setShowPresets(false);
         setShowSettings(false);
-        setShowLogs(false);
         setShowMcp(false);
         setShowApplyMenu(false);
       }
@@ -1382,15 +1427,6 @@ export default function App() {
     } catch (e) {
       setErrorMsg(String(e));
     }
-  };
-
-  const appendTag = (tag: string) => {
-    setPrompt((prev) => {
-      const t = prev.trim();
-      if (!t) return tag;
-      if (t.toLowerCase().includes(tag.toLowerCase())) return prev;
-      return `${t.replace(/,\s*$/, "")}, ${tag}`;
-    });
   };
 
   const filteredLoras = useMemo(() => {
@@ -1800,41 +1836,12 @@ export default function App() {
             )}
           </button>
 
-          <div
-            className="flex items-center gap-1.5 rounded-full border border-white/8 bg-[#0c0d11] px-2.5 py-1 text-sm"
-            title={serverStatus.enginePath}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                serverStatus.state === "ready"
-                  ? "bg-emerald-400"
-                  : serverStatus.state === "starting"
-                  ? "animate-pulse bg-amber-400"
-                  : "bg-red-400"
-              }`}
-            />
-            <span className="text-zinc-300">
-              {serverStatus.state === "ready"
-                ? t.engineReady
-                : serverStatus.state === "starting"
-                ? t.engineBooting
-                : t.engineOffline}
-            </span>
-          </div>
-
           <button
             onClick={() => api.openOutputFolder()}
             className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
             title={t.openOutputs}
           >
             <FolderOpen className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => setShowLogs(true)}
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
-            title={t.engineLogs}
-          >
-            <Terminal className="h-4 w-4" />
           </button>
           <button
             onClick={() => setShowSettings(true)}
@@ -1991,32 +1998,14 @@ export default function App() {
                           ? t.promptPlaceholderAnima
                           : t.promptPlaceholderSdxl
                       }
-                      className="w-full resize-none rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
+                      className="min-h-[76px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
                     />
-                    {/* Quick Quality Tag Chips */}
-                    {mode === "create" && (
-                      <div className="flex flex-wrap gap-1">
-                        {(
-                          QUICK_TAGS[
-                            currentModel?.family === "sdxl" ? "sdxl" : "anima"
-                          ] ?? []
-                        ).map((tag) => (
-                          <button
-                            key={tag}
-                            onClick={() => appendTag(tag)}
-                            className="rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-xs text-zinc-400 hover:border-indigo-400/40 hover:text-indigo-200"
-                          >
-                            + {tag.split(",")[0]}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                     <textarea
                       rows={2}
                       value={negativePrompt}
                       onChange={(e) => setNegativePrompt(e.target.value)}
                       placeholder={t.negativePlaceholder}
-                      className="w-full resize-none rounded-lg border border-white/8 bg-[#0c0d11] p-2 text-xs leading-relaxed text-zinc-300 placeholder-zinc-600 outline-none focus:border-indigo-400/50"
+                      className="min-h-[52px] w-full resize-y rounded-lg border border-white/8 bg-[#0c0d11] p-2 text-xs leading-relaxed text-zinc-300 placeholder-zinc-600 outline-none focus:border-indigo-400/50"
                     />
                   </div>
 
@@ -2147,9 +2136,18 @@ export default function App() {
                                   {shortName}
                                 </span>
                                 <div className="flex items-center gap-1.5">
-                                  <span className="w-8 text-right font-mono text-sm text-indigo-300">
-                                    {l.multiplier.toFixed(2)}
-                                  </span>
+                                  <LoraWeightInput
+                                    value={l.multiplier}
+                                    onChange={(nextVal) =>
+                                      setSelectedLoras((prev) =>
+                                        prev.map((x) =>
+                                          x.path === l.path
+                                            ? { ...x, multiplier: nextVal }
+                                            : x
+                                        )
+                                      )
+                                    }
+                                  />
                                   <button
                                     onClick={() => toggleLora(l.path)}
                                     className="text-zinc-500 hover:text-red-400"
@@ -4125,7 +4123,6 @@ export default function App() {
         </div>
       )}
 
-      {showLogs && <LogsDrawer t={t} onClose={() => setShowLogs(false)} />}
       {showMcp && (
         <McpModal
           t={t}
