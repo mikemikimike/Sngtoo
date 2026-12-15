@@ -19,6 +19,7 @@
         "minWidth": 1024,
         "minHeight": 680,
         "resizable": true,
+        "decorations": false,
         "backgroundColor": "#0e0f12"
       }
     ],

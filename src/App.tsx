@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
@@ -11,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Dices,
   Download,
   FolderOpen,
@@ -22,6 +24,7 @@ import {
   Layers,
   Loader2,
   Maximize2,
+  Minus,
   Network,
   Paintbrush,
   Plug,
@@ -314,6 +317,7 @@ export default function App() {
 
   // Auto-updater state
   const [appVersion, setAppVersion] = useState("0.2.0");
+  const [isMaximized, setIsMaximized] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>("idle");
   const [updateInfo, setUpdateInfo] = useState<UpdateSummary | null>(null);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
@@ -329,6 +333,24 @@ export default function App() {
   useEffect(() => {
     applyUiScale(config?.uiScale);
   }, [config?.uiScale, showSettings]);
+
+  // Track window maximized state for the custom title bar restore/maximize icon.
+  useEffect(() => {
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | null = null;
+    win.isMaximized().then(setIsMaximized).catch(() => {});
+    win
+      .onResized(() => {
+        win.isMaximized().then(setIsMaximized).catch(() => {});
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   const handleCheckUpdate = useCallback(async (silent = false) => {
     if (!silent) {
@@ -1444,20 +1466,23 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]">
-      {/* Sleek Top Bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/8 bg-[#12141a] px-3">
+      {/* Custom Title Bar */}
+      <header
+        data-tauri-drag-region
+        className="flex h-11 shrink-0 select-none items-center border-b border-white/8 bg-[#12141a] pl-3"
+      >
         <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-2 pr-1">
+          <div
+            data-tauri-drag-region
+            className="flex items-center gap-2 pr-1"
+          >
             <img
               src="/sngtoo-icon.svg"
               alt="Sngtoo"
-              className="h-6 w-6 rounded-md shadow-xs"
+              className="pointer-events-none h-6 w-6 rounded-md shadow-xs"
             />
-            <span className="text-sm font-semibold tracking-tight text-white">
+            <span className="pointer-events-none text-sm font-semibold tracking-tight text-white">
               Sngtoo
-            </span>
-            <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-xs text-zinc-400">
-              v{appVersion}
             </span>
           </div>
 
@@ -1717,8 +1742,11 @@ export default function App() {
           </div>
         </div>
 
-        {/* Right Actions */}
-        <div className="flex items-center gap-1.5">
+        {/* Flexible drag spacer between left toolbar and right actions */}
+        <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
+
+        {/* Right Actions & Window Controls */}
+        <div className="flex h-full items-center gap-1.5">
           {updateStatus === "available" && updateInfo && (
             <button
               onClick={() => setShowUpdateModal(true)}
@@ -1815,6 +1843,38 @@ export default function App() {
           >
             <Settings className="h-4 w-4" />
           </button>
+
+          {/* Native-style Window Controls */}
+          <div className="ml-1 flex h-full items-center border-l border-white/8">
+            <button
+              type="button"
+              onClick={() => getCurrentWindow().minimize()}
+              aria-label="Minimize"
+              className="inline-flex h-full w-11 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => getCurrentWindow().toggleMaximize()}
+              aria-label={isMaximized ? "Restore" : "Maximize"}
+              className="inline-flex h-full w-11 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
+            >
+              {isMaximized ? (
+                <Copy className="h-3.5 w-3.5 -scale-x-100" />
+              ) : (
+                <Square className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => getCurrentWindow().close()}
+              aria-label="Close"
+              className="inline-flex h-full w-11 items-center justify-center text-zinc-400 transition hover:bg-red-500/85 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </header>
 
