@@ -80,20 +80,26 @@ export function ImageLightbox({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [goNext, goPrev, onClose, resetView]);
 
-  const stepZoom = (delta: number) => {
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const stepZoom = useCallback((delta: number) => {
     setZoom((z) => {
       const base = z ?? 1;
       const next = Math.min(4, Math.max(0.5, Math.round((base + delta) * 100) / 100));
       if (next <= 1) setPan({ x: 0, y: 0 });
       return next;
     });
-  };
+  }, []);
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.2 : -0.2;
-    stepZoom(delta);
-  };
+  useEffect(() => {
+    const el = overlayRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      stepZoom(e.deltaY < 0 ? 0.2 : -0.2);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [stepZoom]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -150,9 +156,9 @@ export function ImageLightbox({
 
   return (
     <div
+      ref={overlayRef}
       className="fixed inset-0 z-50 flex flex-col bg-black/92 backdrop-blur-xs"
       onClick={onClose}
-      onWheel={handleWheel}
     >
       {/* Top Bar */}
       <div
@@ -246,6 +252,7 @@ export function ImageLightbox({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           className={`rounded-lg border border-white/10 shadow-2xl ${
             zoom === null
               ? "max-h-full max-w-full cursor-zoom-in object-contain"

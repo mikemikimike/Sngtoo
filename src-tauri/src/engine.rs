@@ -168,14 +168,22 @@ pub async fn start_engine_with_circular(
     }
 
     let taesd_cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
-    let (taesd_dir_opt, taesd_logs) =
-        crate::taesd_convert::sync_comfy_taesd_cache(&cfg.model_dirs, &taesd_cache_root);
-    if let Some(taesd_dir) = taesd_dir_opt {
-        let taesd_str = taesd_dir.to_string_lossy().to_string();
-        if !cfg.model_dirs.iter().any(|d| d.trim().eq_ignore_ascii_case(&taesd_str)) {
-            args.push("--model-dir".into());
-            args.push(taesd_str);
-        }
+    let _ = std::fs::create_dir_all(taesd_cache_root.join("vae_approx"));
+    let model_dirs_clone = cfg.model_dirs.clone();
+    let cache_root_clone = taesd_cache_root.clone();
+    let (_, taesd_logs) = tokio::task::spawn_blocking(move || {
+        crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs_clone, &cache_root_clone)
+    })
+    .await
+    .unwrap_or_else(|_| (None, Vec::new()));
+    let taesd_str = taesd_cache_root.to_string_lossy().to_string();
+    if !cfg
+        .model_dirs
+        .iter()
+        .any(|d| d.trim().eq_ignore_ascii_case(&taesd_str))
+    {
+        args.push("--model-dir".into());
+        args.push(taesd_str);
     }
 
     if !cfg.upscaler_dir.trim().is_empty() && PathBuf::from(cfg.upscaler_dir.trim()).exists() {

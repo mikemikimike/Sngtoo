@@ -680,6 +680,9 @@ async fn handle_tool_call(
                 .map(|m| m.model_slots.clone())
                 .unwrap_or_default();
 
+            let mut used_face_opts: Option<DetailerOptions> = None;
+            let mut used_hand_opts: Option<DetailerOptions> = None;
+
             if face_enabled || hand_enabled {
                 let models = fetch_resolved_models(&base, &ctx.client).await?;
                 let req_model = args.get("model").and_then(|v| v.as_str()).unwrap_or("");
@@ -751,6 +754,7 @@ async fn handle_tool_call(
                     let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, &opts, &dctx).await?;
                     cur_img = next;
                     faces_fixed = cnt;
+                    used_face_opts = Some(opts);
                 }
                 if hand_enabled {
                     let opts = DetailerOptions {
@@ -766,6 +770,7 @@ async fn handle_tool_call(
                     let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, &opts, &dctx).await?;
                     cur_img = next;
                     hands_fixed = cnt;
+                    used_hand_opts = Some(opts);
                 }
             }
 
@@ -835,35 +840,11 @@ async fn handle_tool_call(
                 hires_enabled: existing_meta.as_ref().map(|m| m.hires_enabled).unwrap_or(false),
                 hires: existing_meta.as_ref().and_then(|m| m.hires.clone()),
                 faces_fixed: existing_meta.as_ref().map(|m| m.faces_fixed).unwrap_or(0) + faces_fixed,
-                face_fix: if face_enabled {
-                    Some(DetailerOptions {
-                        enabled: true,
-                        confidence: 0.35,
-                        denoising_strength: 0.38,
-                        steps: 16,
-                        padding: 0.35,
-                        crop_size: 512,
-                        max_detections: 4,
-                        prompt_override: String::new(),
-                    })
-                } else {
-                    existing_meta.as_ref().and_then(|m| m.face_fix.clone())
-                },
+                face_fix: used_face_opts
+                    .or_else(|| existing_meta.as_ref().and_then(|m| m.face_fix.clone())),
                 hands_fixed: existing_meta.as_ref().map(|m| m.hands_fixed).unwrap_or(0) + hands_fixed,
-                hand_fix: if hand_enabled {
-                    Some(DetailerOptions {
-                        enabled: true,
-                        confidence: 0.35,
-                        denoising_strength: 0.42,
-                        steps: 18,
-                        padding: 0.4,
-                        crop_size: 512,
-                        max_detections: 4,
-                        prompt_override: String::new(),
-                    })
-                } else {
-                    existing_meta.as_ref().and_then(|m| m.hand_fix.clone())
-                },
+                hand_fix: used_hand_opts
+                    .or_else(|| existing_meta.as_ref().and_then(|m| m.hand_fix.clone())),
                 upscaled_with: if upscaler.is_empty() {
                     existing_meta.as_ref().and_then(|m| m.upscaled_with.clone())
                 } else {

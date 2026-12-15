@@ -10,7 +10,10 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 struct TensorData {
@@ -606,7 +609,8 @@ fn write_safetensors(out_path: &Path, tensors: &BTreeMap<String, TensorData>) ->
         out.extend_from_slice(&t.bytes);
     }
 
-    let tmp_path = out_path.with_extension("safetensors.tmp");
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = out_path.with_extension(format!("safetensors.{}.{}.tmp", std::process::id(), seq));
     fs::write(&tmp_path, &out)
         .map_err(|e| format!("Failed to write {}: {e}", tmp_path.display()))?;
     fs::rename(&tmp_path, out_path).or_else(|_| {

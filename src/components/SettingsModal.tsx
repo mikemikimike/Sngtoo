@@ -145,6 +145,20 @@ export function SettingsModal({
     applyUiScale(draft.uiScale);
   }, [draft.uiScale]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !saving) {
+        if (confirmRestart) {
+          setConfirmRestart(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [saving, confirmRestart, onClose]);
+
   const needsEngineRestart = useMemo(() => {
     const parsedExtra = extraText
       .split(/\s+/)

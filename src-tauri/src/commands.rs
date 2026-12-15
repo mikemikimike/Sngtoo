@@ -12,7 +12,7 @@ use base64::Engine as _;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::State;
@@ -24,6 +24,7 @@ pub struct AppState {
     pub client: reqwest::Client,
     pub pending_meta: Arc<Mutex<HashMap<String, GenerationMeta>>>,
     pub saved_jobs: Arc<Mutex<HashMap<String, Vec<GalleryItem>>>>,
+    pub saving_jobs: Arc<Mutex<HashSet<String>>>,
     pub mcp: crate::mcp::SharedMcpController,
 }
 
@@ -301,7 +302,10 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
 pub async fn refresh_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, String> {
     let model_dirs = state.config.lock().await.model_dirs.clone();
     let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
-    let _ = crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs, &cache_root);
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs, &cache_root)
+    })
+    .await;
     let base = engine_base_url(&state).await?;
     let _ = state
         .client
@@ -430,11 +434,24 @@ pub async fn poll_job(
 
     let mut saved_items = Vec::new();
     if status == "completed" {
-        if let Some(existing) = state.saved_jobs.lock().await.get(&job_id) {
-            return Ok(PollJobResponse {
-                raw,
-                saved_items: existing.clone(),
-            });
+        {
+            let saved = state.saved_jobs.lock().await;
+            if let Some(existing) = saved.get(&job_id) {
+                return Ok(PollJobResponse {
+                    raw,
+                    saved_items: existing.clone(),
+                });
+            }
+            let mut saving = state.saving_jobs.lock().await;
+            if !saving.insert(job_id.clone()) {
+                // Another poll is currently saving this completed job; wait for it to finish.
+                let mut pending_raw = raw;
+                pending_raw["status"] = Value::String("generating".to_string());
+                return Ok(PollJobResponse {
+                    raw: pending_raw,
+                    saved_items: Vec::new(),
+                });
+            }
         }
 
         let (output_dir, filename_template) = {
@@ -484,11 +501,11 @@ pub async fn poll_job(
             }
         }
 
-        state
-            .saved_jobs
-            .lock()
-            .await
-            .insert(job_id.clone(), saved_items.clone());
+        {
+            let mut saved = state.saved_jobs.lock().await;
+            saved.insert(job_id.clone(), saved_items.clone());
+            state.saving_jobs.lock().await.remove(&job_id);
+        }
     } else if status == "failed" || status == "cancelled" {
         state.pending_meta.lock().await.remove(&job_id);
     }
@@ -737,12 +754,21 @@ pub async fn refine_image(
         circular_mode: existing_meta.as_ref().and_then(|m| m.circular_mode.clone()),
     };
 
+    let item = save_png_and_meta(
+        &cfg.output_dir,
+        &cfg.filename_template,
+        &final_bytes,
+        Some(meta),
+        &suffix,
+    )?;
+
     if req.delete_source {
-        if let (Ok(canon_out), Ok(canon_src)) = (
+        if let (Ok(canon_out), Ok(canon_src), Ok(canon_saved)) = (
             std::fs::canonicalize(&cfg.output_dir),
             std::fs::canonicalize(&src_path),
+            std::fs::canonicalize(&item.file_path),
         ) {
-            if canon_src.starts_with(&canon_out) {
+            if canon_src.starts_with(&canon_out) && canon_src != canon_saved {
                 let _ = std::fs::remove_file(&canon_src);
                 let legacy_json = canon_src.with_extension("json");
                 if legacy_json.exists() {
@@ -752,13 +778,6 @@ pub async fn refine_image(
         }
     }
 
-    let item = save_png_and_meta(
-        &cfg.output_dir,
-        &cfg.filename_template,
-        &final_bytes,
-        Some(meta),
-        &suffix,
-    )?;
     Ok(RefineResponse {
         item,
         faces_fixed,

@@ -379,6 +379,7 @@ export default function App() {
 
   // Active Job state
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [postProcessStage, setPostProcessStage] = useState<string | null>(null);
   const [jobStage, setJobStage] = useState<string>("");
   const [jobProgress, setJobProgress] = useState<{
@@ -919,12 +920,43 @@ export default function App() {
     };
   }, []);
 
+  // Keep latest fallback detailer params in a ref so the polling effect never restarts on edits
+  const pollFallbackRef = useRef({
+    recipeId: "anima",
+    modelLabel: "",
+    effectiveSlots: {} as Record<string, string>,
+    prompt: "",
+    negativePrompt: "",
+    cfgScale: 4.5,
+    samplingMethod: "euler",
+    scheduler: "discrete",
+    clipSkip: -1,
+    seed: -1,
+    selectedLoras: [] as LoraSelection[],
+  });
+  pollFallbackRef.current = {
+    recipeId: currentModel?.recipeId ?? "anima",
+    modelLabel: currentModel?.label ?? "",
+    effectiveSlots,
+    prompt,
+    negativePrompt,
+    cfgScale,
+    samplingMethod,
+    scheduler,
+    clipSkip,
+    seed,
+    selectedLoras,
+  };
+
   // Poll active generation job + auto-run Face/Hand detailer if enabled
   useEffect(() => {
     if (!activeJobId) return;
     let alive = true;
+    let inFlight = false;
     let fetchedLoadedOnce = false;
     const timer = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const res = await api.pollJob(activeJobId);
         if (!alive) return;
@@ -992,24 +1024,25 @@ export default function App() {
             // Optional post-generation Face / Hand Fix pass
             if (willRefine && det) {
               const dropIntermediate = !saveIntermediateRef.current;
+              const fb = pollFallbackRef.current;
+              const refinedList: GalleryItem[] = [];
+              const removedPaths = new Set<string>();
               try {
-                const refinedList: GalleryItem[] = [];
-                const removedPaths = new Set<string>();
                 for (const item of finalItems) {
                   const m = item.meta;
                   const refRes = await api.refineImage({
                     filePath: item.filePath,
-                    recipe: m?.recipe ?? currentModel?.recipeId ?? "anima",
-                    modelLabel: m?.modelLabel ?? currentModel?.label ?? "",
-                    modelSlots: m?.modelSlots ?? effectiveSlots,
-                    prompt: m?.prompt ?? prompt,
-                    negativePrompt: m?.negativePrompt ?? negativePrompt,
-                    cfgScale: m?.cfgScale ?? cfgScale,
-                    samplingMethod: m?.samplingMethod ?? samplingMethod,
-                    scheduler: m?.scheduler ?? scheduler,
-                    clipSkip: m?.clipSkip ?? clipSkip,
-                    seed: m?.seed ?? seed,
-                    loras: m?.loras ?? selectedLoras,
+                    recipe: m?.recipe ?? fb.recipeId,
+                    modelLabel: m?.modelLabel ?? fb.modelLabel,
+                    modelSlots: m?.modelSlots ?? fb.effectiveSlots,
+                    prompt: m?.prompt ?? fb.prompt,
+                    negativePrompt: m?.negativePrompt ?? fb.negativePrompt,
+                    cfgScale: m?.cfgScale ?? fb.cfgScale,
+                    samplingMethod: m?.samplingMethod ?? fb.samplingMethod,
+                    scheduler: m?.scheduler ?? fb.scheduler,
+                    clipSkip: m?.clipSkip ?? fb.clipSkip,
+                    seed: m?.seed ?? fb.seed,
+                    loras: m?.loras ?? fb.selectedLoras,
                     faceFix: det.faceFix.enabled ? det.faceFix : null,
                     handFix: det.handFix.enabled ? det.handFix : null,
                     upscaler: null,
@@ -1024,16 +1057,18 @@ export default function App() {
                     }
                   }
                 }
-                if (refinedList.length > 0) {
+              } catch (e) {
+                setErrorMsg(`Detailer error: ${String(e)}`);
+              } finally {
+                if (refinedList.length > 0 || removedPaths.size > 0) {
                   setGallery((prev) => [
                     ...refinedList,
                     ...prev.filter((g) => !removedPaths.has(g.filePath)),
                   ]);
-                  setActiveItem(refinedList[0]);
+                  if (refinedList.length > 0) {
+                    setActiveItem(refinedList[0]);
+                  }
                 }
-              } catch (e) {
-                setErrorMsg(`Detailer error: ${String(e)}`);
-              } finally {
                 setPostProcessStage(null);
               }
             }
@@ -1050,9 +1085,7 @@ export default function App() {
           setJobStage("");
           setPreviewB64(null);
           if (st === "failed") {
-            setErrorMsg(
-              raw.error?.message ?? "Generation failed (check Logs for details)"
-            );
+            setErrorMsg(raw.error?.message ?? "Generation failed");
           }
         }
       } catch (e) {
@@ -1060,6 +1093,8 @@ export default function App() {
         setErrorMsg(String(e));
         clearInterval(timer);
         setActiveJobId(null);
+      } finally {
+        inFlight = false;
       }
     }, 350);
 
@@ -1067,19 +1102,7 @@ export default function App() {
       alive = false;
       clearInterval(timer);
     };
-  }, [
-    activeJobId,
-    currentModel,
-    effectiveSlots,
-    prompt,
-    negativePrompt,
-    cfgScale,
-    samplingMethod,
-    scheduler,
-    clipSkip,
-    seed,
-    selectedLoras,
-  ]);
+  }, [activeJobId, refreshModelStatus]);
 
   const handleDraftSourceModeChange = useCallback(
     (next: DraftSourceMode) => {
@@ -1115,6 +1138,7 @@ export default function App() {
 
   const startQueuedGeneration = useCallback(async (job: QueuedGeneration) => {
     submittingRef.current = true;
+    setSubmitting(true);
     setErrorMsg(null);
     setPreviewB64(null);
     setJobStage("submitting");
@@ -1130,6 +1154,7 @@ export default function App() {
       setJobProgress(null);
     } finally {
       submittingRef.current = false;
+      setSubmitting(false);
     }
   }, []);
 
@@ -1141,6 +1166,7 @@ export default function App() {
       postProcessStage ||
       refineBusy ||
       mcpRunning ||
+      submitting ||
       submittingRef.current ||
       serverStatus.state !== "ready"
     ) {
@@ -1156,6 +1182,7 @@ export default function App() {
     postProcessStage,
     refineBusy,
     mcpRunning,
+    submitting,
     serverStatus.state,
     startQueuedGeneration,
   ]);
@@ -1350,7 +1377,16 @@ export default function App() {
   ]);
 
   const handleRunRefine = async () => {
-    if (!activeItem || !currentModel || refineBusy) return;
+    if (
+      !activeItem ||
+      !currentModel ||
+      refineBusy ||
+      isBusy ||
+      unloadingModel ||
+      serverStatus.state !== "ready"
+    ) {
+      return;
+    }
     if (!refineFace && !refineHand && refineUpscaler === "None") {
       setErrorMsg("Enable Face Fix, Hand Fix, or pick an Upscaler.");
       return;
@@ -1418,7 +1454,6 @@ export default function App() {
       } else if (e.key === "Escape") {
         setShowComponents(false);
         setShowPresets(false);
-        setShowSettings(false);
         setShowMcp(false);
         setShowApplyMenu(false);
         setShowPromptHelp(false);
@@ -1630,8 +1665,17 @@ export default function App() {
     let modelMissing = false;
     if (found) {
       setSelectedModelKey(found.key);
-      const { tae: _ignoredTae, ...restSlots } = m.modelSlots ?? {};
-      setSlotOverrides(restSlots);
+      const allowedSlots = new Set<string>([
+        found.primarySlot,
+        ...found.componentSlotIds.filter((s) => s !== "tae"),
+      ]);
+      const filteredSlots: Record<string, string> = {};
+      for (const [k, v] of Object.entries(m.modelSlots ?? {})) {
+        if (allowedSlots.has(k) && v) {
+          filteredSlots[k] = v;
+        }
+      }
+      setSlotOverrides(filteredSlots);
     } else if (m.modelLabel) {
       modelMissing = true;
     }
@@ -1817,7 +1861,9 @@ export default function App() {
 
   const activeEnhanceCount =
     (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
-  const isBusy = Boolean(activeJobId || postProcessStage || refineBusy || mcpRunning);
+  const isBusy = Boolean(
+    activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
+  );
 
   useEffect(() => {
     if (serverStatus.state !== "ready") {
@@ -3942,7 +3988,12 @@ export default function App() {
               {mode === "refine" ? (
                 <button
                   onClick={handleRunRefine}
-                  disabled={!activeItem || refineBusy || serverStatus.state !== "ready"}
+                  disabled={
+                    !activeItem ||
+                    isBusy ||
+                    unloadingModel ||
+                    serverStatus.state !== "ready"
+                  }
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:opacity-40"
                 >
                   {refineBusy ? (
@@ -4652,7 +4703,9 @@ export default function App() {
                 <span>
                   {updateStatus === "installing"
                     ? t.installingUpdate
-                    : `${t.downloadingUpdate} ${updateProgress}%`}
+                    : updateProgress !== null
+                    ? `${t.downloadingUpdate} ${updateProgress}%`
+                    : t.downloadingUpdate}
                 </span>
               </div>
             )}

@@ -11,7 +11,7 @@ use commands::AppState;
 use config::AppConfig;
 use engine::{start_engine, stop_engine, EngineState};
 use mcp::{McpController, McpServerContext};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tauri::{Manager, RunEvent};
 use tokio::sync::Mutex;
@@ -30,6 +30,7 @@ pub fn run() {
         client: client.clone(),
         pending_meta: Arc::new(Mutex::new(HashMap::new())),
         saved_jobs: Arc::new(Mutex::new(HashMap::new())),
+        saving_jobs: Arc::new(Mutex::new(HashSet::new())),
         mcp: Arc::clone(&mcp),
     };
 
@@ -40,7 +41,11 @@ pub fn run() {
 
     #[cfg(debug_assertions)]
     {
-        builder = builder.plugin(tauri_plugin_mcp_bridge::init());
+        builder = builder.plugin(
+            tauri_plugin_mcp_bridge::Builder::new()
+                .bind_address("127.0.0.1")
+                .build(),
+        );
     }
 
     let app = builder
