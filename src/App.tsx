@@ -14,7 +14,6 @@ import {
   Dices,
   Download,
   FolderOpen,
-  Globe,
   Grid2x2,
   Hand,
   Image as ImageIcon,
@@ -59,7 +58,7 @@ import {
   type UpdateStatus,
   type UpdateSummary,
 } from "./components/SettingsModal";
-import { getDict, LANGUAGES, normalizeLang, type LanguageCode } from "./i18n";
+import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import {
   preprocessControlImage,
   type ControlPreprocessor,
@@ -330,17 +329,6 @@ export default function App() {
   useEffect(() => {
     applyUiScale(config?.uiScale);
   }, [config?.uiScale, showSettings]);
-
-  const switchLanguage = async (nextLang: LanguageCode) => {
-    if (!config) return;
-    const updated = { ...config, language: nextLang };
-    setConfig(updated);
-    try {
-      await api.saveConfig(updated, false);
-    } catch {
-      // keep local state even if disk write fails
-    }
-  };
 
   const handleCheckUpdate = useCallback(async (silent = false) => {
     if (!silent) {
@@ -1741,26 +1729,6 @@ export default function App() {
               v{updateInfo.version}
             </button>
           )}
-          {/* Quick Language Selector */}
-          <div className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-sm text-zinc-300">
-            <Globe className="h-3 w-3 text-zinc-500" />
-            <select
-              value={lang}
-              onChange={(e) => switchLanguage(e.target.value as LanguageCode)}
-              aria-label={t.languageLabel}
-              className="cursor-pointer bg-transparent text-sm text-zinc-200 outline-none"
-            >
-              {LANGUAGES.map((l) => (
-                <option
-                  key={l.code}
-                  value={l.code}
-                  className="bg-[#15171d] text-zinc-100"
-                >
-                  {l.short}
-                </option>
-              ))}
-            </select>
-          </div>
 
           <button
             onClick={() => setShowMcp(true)}
