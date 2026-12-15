@@ -32,9 +32,17 @@ pub fn run() {
         mcp: Arc::clone(&mcp),
     };
 
-    let app = tauri::Builder::default()
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+
+    #[cfg(debug_assertions)]
+    {
+        builder = builder.plugin(tauri_plugin_mcp_bridge::init());
+    }
+
+    let app = builder
         .manage(state)
         .setup(move |app| {
             let eng = Arc::clone(&engine);
