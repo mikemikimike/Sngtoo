@@ -98,6 +98,10 @@ pub fn tool_definitions() -> Value {
                     },
                     "init_image_path": { "type": "string", "description": "Optional local image path for img2img." },
                     "strength": { "type": "number", "description": "Img2img denoising strength (default 0.65)." },
+                    "control_image_path": { "type": "string", "description": "Optional local ControlNet guide image path (e.g. OpenPose, Canny, Scribble, Depth)." },
+                    "control_net": { "type": "string", "description": "Optional ControlNet model name or substring (SDXL models; auto-switches to sdxl-controlnet)." },
+                    "control_type": { "type": "string", "description": "Optional ControlNet Union type (openpose, scribble, canny, anime_lineart, depth, normal, tile, repaint)." },
+                    "control_strength": { "type": "number", "description": "ControlNet strength (default 0.9)." },
                     "hires_fix": { "type": "boolean", "description": "Enable Hires Fix second pass (default false)." },
                     "hires_scale": { "type": "number", "description": "Hires Fix scale factor (default 1.5)." },
                     "hires_upscaler": { "type": "string", "description": "Hires upscaler (e.g. '4x-AnimeSharp', 'RealESRGAN_x2', 'Latent')." },
@@ -219,8 +223,29 @@ async fn handle_tool_call(
                 .unwrap_or_default();
 
             let upscalers = cap.get("upscalers").cloned().unwrap_or(json!([]));
+            let files_val: Value = ctx
+                .client
+                .get(format!("{base}/sdcpp/v1/model-files"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .unwrap_or(json!({}));
+            let control_nets: Vec<Value> = files_val
+                .get("files")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|f| f.get("category").and_then(|c| c.as_str()) == Some("controlnet"))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+
             Ok(json!({
                 "models": models,
+                "controlNets": control_nets,
                 "loras": loras,
                 "upscalers": upscalers,
             }))
@@ -411,12 +436,73 @@ async fn handle_tool_call(
             let face_ui = face_fix.as_ref().map(|f| f.enabled).unwrap_or(false);
             let hand_ui = hand_fix.as_ref().map(|h| h.enabled).unwrap_or(false);
 
+            let control_image = if let Some(ctrl_path) =
+                args.get("control_image_path").and_then(|v| v.as_str())
+            {
+                let bytes = std::fs::read(ctrl_path)
+                    .map_err(|e| format!("Failed to read control_image_path '{ctrl_path}': {e}"))?;
+                Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+            } else {
+                None
+            };
+            let control_strength = args
+                .get("control_strength")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .or_else(|| control_image.as_ref().map(|_| 0.9));
+            let control_type = args
+                .get("control_type")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+
+            let mut chosen_recipe = chosen.recipe.clone();
+            let mut chosen_slots = chosen.slots.clone();
+            if control_image.is_some() && chosen.family == "sdxl" {
+                if let Some(req_cn) = args.get("control_net").and_then(|v| v.as_str()) {
+                    let files_val: Value = ctx
+                        .client
+                        .get(format!("{base}/sdcpp/v1/model-files"))
+                        .send()
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .json()
+                        .await
+                        .unwrap_or(json!({}));
+                    let needle = req_cn.to_lowercase();
+                    let found_cn = files_val
+                        .get("files")
+                        .and_then(|v| v.as_array())
+                        .and_then(|arr| {
+                            arr.iter().find(|f| {
+                                f.get("category").and_then(|c| c.as_str()) == Some("controlnet")
+                                    && (f
+                                        .get("id")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_lowercase()
+                                        .contains(&needle)
+                                        || f.get("name")
+                                            .and_then(|s| s.as_str())
+                                            .unwrap_or("")
+                                            .to_lowercase()
+                                            .contains(&needle))
+                            })
+                        })
+                        .and_then(|f| f.get("id").and_then(|s| s.as_str()))
+                        .map(String::from);
+                    if let Some(cn_id) = found_cn {
+                        chosen_recipe = "sdxl-controlnet".into();
+                        chosen_slots.insert("control_net".into(), cn_id);
+                    }
+                }
+            }
+
             let req = GenerateRequest {
                 prompt,
                 negative_prompt,
-                recipe: chosen.recipe,
+                recipe: chosen_recipe,
                 model_label: chosen.name,
-                model_slots: chosen.slots,
+                model_slots: chosen_slots,
                 width,
                 height,
                 steps,
@@ -430,6 +516,9 @@ async fn handle_tool_call(
                 init_image,
                 mask_image: None,
                 ref_images: Vec::new(),
+                control_image,
+                control_strength,
+                control_type,
                 strength,
                 preview: "proj".into(),
                 hires,
@@ -720,6 +809,9 @@ async fn handle_tool_call(
                 } else {
                     Some(upscaler.to_string())
                 },
+                control_net_label: None,
+                control_type: None,
+                control_strength: None,
             };
 
             let item = save_png_and_meta(

@@ -162,6 +162,9 @@ export interface GenerationMeta {
   facesFixed?: number;
   handsFixed?: number;
   upscaledWith?: string | null;
+  controlNetLabel?: string | null;
+  controlType?: string | null;
+  controlStrength?: number | null;
 }
 
 export interface GenerateRequest {
@@ -183,6 +186,9 @@ export interface GenerateRequest {
   initImage: string | null;
   maskImage: string | null;
   refImages: string[];
+  controlImage: string | null;
+  controlStrength: number | null;
+  controlType: string | null;
   strength: number;
   preview: string;
   hires: HiresOptions | null;
@@ -279,10 +285,48 @@ export interface SmartModelOption {
   };
 }
 
+export interface ControlNetOption {
+  id: string;
+  label: string;
+  rawName: string;
+  isUnion: boolean;
+  defaultType: string;
+}
+
+export function formatControlNetOption(f: ModelFileEntry): ControlNetOption {
+  const parts = f.name.replace(/\\/g, "/").split("/").filter(Boolean);
+  const last = parts[parts.length - 1] ?? f.name;
+  let label = last.replace(/\.(safetensors|gguf|ckpt|pt|pth)$/i, "");
+  if (
+    /^diffusion_pytorch_model/i.test(label) &&
+    parts.length >= 2
+  ) {
+    label = parts[parts.length - 2];
+  }
+  const hay = `${f.id} ${f.name}`.toLowerCase();
+  const isUnion = hay.includes("union") || hay.includes("promax");
+  let defaultType = "openpose";
+  if (hay.includes("openpose") || hay.includes("pose")) defaultType = "openpose";
+  else if (hay.includes("scribble") || hay.includes("sketch")) defaultType = "scribble";
+  else if (hay.includes("canny")) defaultType = "canny";
+  else if (hay.includes("lineart")) defaultType = "anime_lineart";
+  else if (hay.includes("depth")) defaultType = "depth";
+  else if (hay.includes("normal")) defaultType = "normal";
+  else if (hay.includes("tile")) defaultType = "tile";
+  return {
+    id: f.id,
+    label,
+    rawName: f.name,
+    isUnion,
+    defaultType,
+  };
+}
+
 export function buildSmartModels(catalog: CatalogResponse): {
   models: SmartModelOption[];
   vaes: ModelFileEntry[];
   textEncoders: ModelFileEntry[];
+  controlNets: ControlNetOption[];
   loras: LoraInfo[];
   upscalers: UpscalerInfo[];
 } {
@@ -293,6 +337,9 @@ export function buildSmartModels(catalog: CatalogResponse): {
   const textEncoders = files.filter(
     (f) => f.category === "text_encoders" || f.category === "clip"
   );
+  const controlNets = files
+    .filter((f) => f.category === "controlnet")
+    .map(formatControlNetOption);
   const loras = catalog.capabilities?.loras ?? [];
   const upscalers = catalog.capabilities?.upscalers ?? [];
 
@@ -382,5 +429,5 @@ export function buildSmartModels(catalog: CatalogResponse): {
     });
   }
 
-  return { models, vaes, textEncoders, loras, upscalers };
+  return { models, vaes, textEncoders, controlNets, loras, upscalers };
 }

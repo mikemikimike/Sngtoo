@@ -75,6 +75,12 @@ pub struct GenerationMeta {
     pub hands_fixed: usize,
     #[serde(default)]
     pub upscaled_with: Option<String>,
+    #[serde(default)]
+    pub control_net_label: Option<String>,
+    #[serde(default)]
+    pub control_type: Option<String>,
+    #[serde(default)]
+    pub control_strength: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +106,12 @@ pub struct GenerateRequest {
     pub mask_image: Option<String>,
     #[serde(default)]
     pub ref_images: Vec<String>,
+    #[serde(default)]
+    pub control_image: Option<String>,
+    #[serde(default)]
+    pub control_strength: Option<f32>,
+    #[serde(default)]
+    pub control_type: Option<String>,
     pub strength: f32,
     pub preview: String,
     #[serde(default)]
@@ -202,6 +214,19 @@ pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
 
     if !req.ref_images.is_empty() {
         body["ref_images"] = json!(req.ref_images);
+    }
+
+    if let Some(ctrl_img) = &req.control_image {
+        if !ctrl_img.trim().is_empty() {
+            body["control_image"] = json!(ctrl_img);
+            body["control_strength"] = json!(req.control_strength.unwrap_or(0.9).clamp(0.0, 2.0));
+            if let Some(ct) = &req.control_type {
+                let trimmed = ct.trim();
+                if !trimmed.is_empty() && trimmed != "auto" {
+                    body["control_type"] = json!(trimmed);
+                }
+            }
+        }
     }
 
     if let Some(hires) = &req.hires {
@@ -740,6 +765,9 @@ where
             faces_fixed,
             hands_fixed,
             upscaled_with: None,
+            control_net_label: req.model_slots.get("control_net").cloned(),
+            control_type: req.control_type.clone(),
+            control_strength: req.control_image.as_ref().and_then(|_| req.control_strength),
         };
 
         let item = save_png_and_meta(

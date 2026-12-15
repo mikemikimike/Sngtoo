@@ -9,12 +9,14 @@ export const LANGUAGES: { code: LanguageCode; label: string; short: string }[] =
 export interface TranslationDict {
   // Modes
   modeCreate: string;
+  modeImg2Img: string;
   modeInpaint: string;
   modeRefine: string;
   modeGallery: string;
 
-  // Create tabs
+  // Create / Img2Img tabs
   tabPrompt: string;
+  tabDraft: string;
   tabParams: string;
   tabEnhance: string;
 
@@ -126,6 +128,57 @@ export interface TranslationDict {
   clearMask: string;
   replace: string;
 
+  // Draft / Img2Img / ControlNet / OpenPose
+  draftSourceImage: string;
+  draftSourceSketch: string;
+  draftSourceOpenPose: string;
+  viewDraft: string;
+  viewSplit: string;
+  viewResult: string;
+  previewControlMap: string;
+  controlMapLabel: string;
+  dropDraftTitle: string;
+  dropDraftDesc: string;
+  useLatestOutput: string;
+  matchSize: string;
+  bgBlack: string;
+  bgWhite: string;
+  importUnderlay: string;
+  undo: string;
+  poseStanding: string;
+  posePortrait: string;
+  poseWaving: string;
+  poseSitting: string;
+  poseDynamic: string;
+  openPoseDragHint: string;
+  addPerson: string;
+  removePerson: string;
+  resultWillAppearHere: string;
+  img2imgInitToggle: string;
+  img2imgInitHint: string;
+  controlNetTitle: string;
+  controlNetModel: string;
+  controlNetType: string;
+  controlNetPreprocessor: string;
+  controlNetStrength: string;
+  controlNetSourceCanvas: string;
+  controlNetSourceSeparate: string;
+  controlNetUploadGuide: string;
+  controlNetSdxlOnly: string;
+  switchToSdxl: string;
+  noControlNetsFound: string;
+  prepNone: string;
+  prepCanny: string;
+  prepInvertLineart: string;
+  prepScribble: string;
+  cannyLow: string;
+  cannyHigh: string;
+  refImagesTitle: string;
+  addRefImage: string;
+  refImagesHint: string;
+  generateFromDraft: string;
+  img2imgNeedInput: string;
+
   // Settings Modal
   settingsTitle: string;
   languageLabel: string;
@@ -168,11 +221,13 @@ export interface TranslationDict {
 
 const en: TranslationDict = {
   modeCreate: "Create",
+  modeImg2Img: "Img2Img",
   modeInpaint: "Inpaint",
   modeRefine: "Refine",
   modeGallery: "Gallery",
 
   tabPrompt: "Prompt",
+  tabDraft: "Draft",
   tabParams: "Params",
   tabEnhance: "Enhance",
 
@@ -275,6 +330,56 @@ const en: TranslationDict = {
   clearMask: "Clear Mask",
   replace: "Replace",
 
+  draftSourceImage: "Image",
+  draftSourceSketch: "Sketch Pad",
+  draftSourceOpenPose: "OpenPose 2D",
+  viewDraft: "Draft",
+  viewSplit: "Split",
+  viewResult: "Result",
+  previewControlMap: "Control Map",
+  controlMapLabel: "Preprocessed Control Map",
+  dropDraftTitle: "Drop or choose a draft / sketch",
+  dropDraftDesc: "Drag & drop an image, click to browse, or press Ctrl+V to paste.",
+  useLatestOutput: "Use Latest Output",
+  matchSize: "Match Size",
+  bgBlack: "BG: Black",
+  bgWhite: "BG: White",
+  importUnderlay: "Underlay",
+  undo: "Undo",
+  poseStanding: "Standing",
+  posePortrait: "Portrait",
+  poseWaving: "Waving",
+  poseSitting: "Sitting",
+  poseDynamic: "Dynamic",
+  openPoseDragHint: "Drag joints · Shift+drag to move body",
+  addPerson: "Person",
+  removePerson: "Remove person",
+  resultWillAppearHere: "Generated output will appear here for side-by-side comparison.",
+  img2imgInitToggle: "Use Draft as Init Image",
+  img2imgInitHint: "Turn off for pure ControlNet (e.g. OpenPose skeleton + Text2Img).",
+  controlNetTitle: "ControlNet",
+  controlNetModel: "ControlNet Model",
+  controlNetType: "Control Type (Union / ProMax)",
+  controlNetPreprocessor: "Preprocessor",
+  controlNetStrength: "Control Strength",
+  controlNetSourceCanvas: "Use Draft Canvas",
+  controlNetSourceSeparate: "Separate Guide",
+  controlNetUploadGuide: "Upload guide image",
+  controlNetSdxlOnly: "ControlNet currently uses SDXL checkpoints (sdxl-controlnet).",
+  switchToSdxl: "Switch to SDXL",
+  noControlNetsFound: "No ControlNet models found in controlnet/ folder.",
+  prepNone: "None (as-is)",
+  prepCanny: "Canny Edge",
+  prepInvertLineart: "Invert Lineart (Sketch)",
+  prepScribble: "Binary Scribble",
+  cannyLow: "Low",
+  cannyHigh: "High",
+  refImagesTitle: "Reference Images",
+  addRefImage: "Add Ref",
+  refImagesHint: "Multi-image references for Anima Edit / Qwen Image Edit models.",
+  generateFromDraft: "Generate from Draft",
+  img2imgNeedInput: "Add a draft image, draw a sketch/pose, enable ControlNet, or add a reference image first.",
+
   settingsTitle: "Settings & Paths",
   languageLabel: "Language / 語言 / 言語",
   modelDirsLabel: "Model Directories (read-only ComfyUI layout supported)",
@@ -313,12 +418,14 @@ const en: TranslationDict = {
 };
 
 const zhTW: TranslationDict = {
-  modeCreate: "算圖",
+  modeCreate: "文生圖",
+  modeImg2Img: "圖生圖",
   modeInpaint: "重繪",
   modeRefine: "精修",
   modeGallery: "圖庫",
 
   tabPrompt: "提示詞",
+  tabDraft: "草稿控制",
   tabParams: "參數",
   tabEnhance: "增強",
 
@@ -421,6 +528,56 @@ const zhTW: TranslationDict = {
   clearMask: "清除遮罩",
   replace: "更換圖片",
 
+  draftSourceImage: "圖片草稿",
+  draftSourceSketch: "塗鴉板",
+  draftSourceOpenPose: "OpenPose 骨架",
+  viewDraft: "草稿",
+  viewSplit: "並排對比",
+  viewResult: "成圖",
+  previewControlMap: "預覽控制圖",
+  controlMapLabel: "前處理控制圖",
+  dropDraftTitle: "拖放或選擇草稿圖片",
+  dropDraftDesc: "可拖曳檔案、點擊選取，或直接按 Ctrl+V 貼上剪貼簿圖片。",
+  useLatestOutput: "載入最新成圖",
+  matchSize: "套用比例尺寸",
+  bgBlack: "底色：黑",
+  bgWhite: "底色：白",
+  importUnderlay: "匯入底圖",
+  undo: "復原",
+  poseStanding: "站姿",
+  posePortrait: "半身",
+  poseWaving: "揮手",
+  poseSitting: "坐姿",
+  poseDynamic: "動感",
+  openPoseDragHint: "拖曳關節調整姿勢・按住 Shift 可移動整具骨架",
+  addPerson: "新增人物",
+  removePerson: "移除最後人物",
+  resultWillAppearHere: "生成結果會顯示於此，方便與左側草稿並排對照。",
+  img2imgInitToggle: "將草稿作為底圖重繪（Img2Img）",
+  img2imgInitHint: "若只想純用 ControlNet（如 OpenPose 骨架＋文生圖），可關閉此項。",
+  controlNetTitle: "ControlNet 控制網路",
+  controlNetModel: "ControlNet 模型",
+  controlNetType: "控制類型（Union / ProMax）",
+  controlNetPreprocessor: "前處理器",
+  controlNetStrength: "控制強度",
+  controlNetSourceCanvas: "使用左側草稿畫布",
+  controlNetSourceSeparate: "獨立控制圖",
+  controlNetUploadGuide: "上傳獨立控制圖",
+  controlNetSdxlOnly: "ControlNet 目前需搭配 SDXL / IllustriousXL 模型（sdxl-controlnet）。",
+  switchToSdxl: "切換至 SDXL",
+  noControlNetsFound: "controlnet 資料夾內尚未找到 ControlNet 模型。",
+  prepNone: "無（直接使用原圖）",
+  prepCanny: "Canny 邊緣線",
+  prepInvertLineart: "反白線稿（適用白底鉛筆草稿）",
+  prepScribble: "二值塗鴉（Scribble）",
+  cannyLow: "低閾值",
+  cannyHigh: "高閾值",
+  refImagesTitle: "參考圖（Reference Images）",
+  addRefImage: "新增參考圖",
+  refImagesHint: "供 Anima Edit / Qwen Image Edit 等多圖參考模型使用。",
+  generateFromDraft: "依草稿開始算圖",
+  img2imgNeedInput: "請先載入草稿圖片、繪製塗鴉／骨架、啟用 ControlNet，或加入參考圖。",
+
   settingsTitle: "設定與路徑",
   languageLabel: "介面語言",
   modelDirsLabel: "模型資料夾（唯讀相容 ComfyUI 目錄結構）",
@@ -460,11 +617,13 @@ const zhTW: TranslationDict = {
 
 const ja: TranslationDict = {
   modeCreate: "生成",
+  modeImg2Img: "画像から",
   modeInpaint: "部分修正",
   modeRefine: "仕上げ",
   modeGallery: "ギャラリー",
 
   tabPrompt: "プロンプト",
+  tabDraft: "下書き・制御",
   tabParams: "パラメータ",
   tabEnhance: "拡張",
 
@@ -566,6 +725,56 @@ const ja: TranslationDict = {
   brush: "ブラシ",
   clearMask: "マスク消去",
   replace: "画像を変更",
+
+  draftSourceImage: "画像下書き",
+  draftSourceSketch: "スケッチ",
+  draftSourceOpenPose: "OpenPose 2D",
+  viewDraft: "下書き",
+  viewSplit: "並べて比較",
+  viewResult: "生成結果",
+  previewControlMap: "制御マップ",
+  controlMapLabel: "前処理済み制御マップ",
+  dropDraftTitle: "下書き画像をドロップまたは選択",
+  dropDraftDesc: "ドラッグ＆ドロップ、ファイル選択、または Ctrl+V で貼り付けできます。",
+  useLatestOutput: "最新の生成画像を使用",
+  matchSize: "比率を合わせる",
+  bgBlack: "背景：黒",
+  bgWhite: "背景：白",
+  importUnderlay: "下敷き読込",
+  undo: "元に戻す",
+  poseStanding: "立ち姿",
+  posePortrait: "バストアップ",
+  poseWaving: "手を振る",
+  poseSitting: "座り姿",
+  poseDynamic: "アクション",
+  openPoseDragHint: "関節をドラッグ・Shift+ドラッグで全身移動",
+  addPerson: "人物追加",
+  removePerson: "人物削除",
+  resultWillAppearHere: "生成結果がここに表示され、下書きと並べて確認できます。",
+  img2imgInitToggle: "下書きを元画像として使用 (Img2Img)",
+  img2imgInitHint: "OpenPose など純粋な ControlNet 生成時はオフにしてください。",
+  controlNetTitle: "ControlNet",
+  controlNetModel: "ControlNet モデル",
+  controlNetType: "制御タイプ (Union / ProMax)",
+  controlNetPreprocessor: "前処理",
+  controlNetStrength: "制御強度",
+  controlNetSourceCanvas: "下書きキャンバスを使用",
+  controlNetSourceSeparate: "別の制御画像",
+  controlNetUploadGuide: "制御画像をアップロード",
+  controlNetSdxlOnly: "ControlNet は現在 SDXL / IllustriousXL モデル専用です。",
+  switchToSdxl: "SDXL に切替",
+  noControlNetsFound: "controlnet フォルダにモデルが見つかりません。",
+  prepNone: "なし（そのまま）",
+  prepCanny: "Canny エッジ抽出",
+  prepInvertLineart: "線画反転（白背景スケッチ向け）",
+  prepScribble: "二値化スクリブル",
+  cannyLow: "下限",
+  cannyHigh: "上限",
+  refImagesTitle: "参照画像 (Ref Images)",
+  addRefImage: "参照追加",
+  refImagesHint: "Anima Edit / Qwen Image Edit などの参照画像付きモデル用です。",
+  generateFromDraft: "下書きから生成",
+  img2imgNeedInput: "下書き画像、スケッチ／ポーズ、ControlNet、または参照画像を用意してください。",
 
   settingsTitle: "設定・パス",
   languageLabel: "表示言語",

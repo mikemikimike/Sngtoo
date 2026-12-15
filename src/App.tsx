@@ -13,9 +13,12 @@ import {
   Grid2x2,
   Hand,
   Image as ImageIcon,
+  ImagePlus,
+  Images,
   Layers,
   Loader2,
   Maximize2,
+  Network,
   Paintbrush,
   Plug,
   Plus,
@@ -34,11 +37,19 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import {
+  DraftStudioCanvas,
+  type DraftSourceMode,
+} from "./components/DraftStudioCanvas";
 import { InpaintCanvas } from "./components/InpaintCanvas";
 import { LogsDrawer } from "./components/LogsDrawer";
 import { McpModal } from "./components/McpModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { getDict, LANGUAGES, normalizeLang, type LanguageCode } from "./i18n";
+import {
+  preprocessControlImage,
+  type ControlPreprocessor,
+} from "./utils/imagePreprocess";
 import {
   buildSmartModels,
   type AppConfig,
@@ -52,8 +63,19 @@ import {
   type SmartModelOption,
 } from "./types";
 
-type WorkspaceMode = "create" | "inpaint" | "refine" | "gallery";
+type WorkspaceMode = "create" | "img2img" | "inpaint" | "refine" | "gallery";
 type CreateTab = "prompt" | "params" | "enhance";
+
+const CONTROL_TYPES = [
+  { id: "openpose", label: "OpenPose" },
+  { id: "scribble", label: "Scribble" },
+  { id: "canny", label: "Canny" },
+  { id: "anime_lineart", label: "Anime Lineart" },
+  { id: "depth", label: "Depth" },
+  { id: "normal", label: "Normal" },
+  { id: "tile", label: "Tile (ProMax)" },
+  { id: "repaint", label: "Repaint (ProMax)" },
+];
 
 const SIZE_PRESETS = [
   { label: "2:3", sub: "832×1216", w: 832, h: 1216 },
@@ -147,10 +169,29 @@ export default function App() {
   const [loraQuery, setLoraQuery] = useState("");
   const [loraMatchOnly, setLoraMatchOnly] = useState(true);
 
-  // Img2Img / Reference
-  const [showImg2Img, setShowImg2Img] = useState(false);
-  const [initImageDataUrl, setInitImageDataUrl] = useState<string | null>(null);
+  // Dedicated Img2Img / Draft / ControlNet / Reference state
+  const [draftSourceMode, setDraftSourceMode] = useState<DraftSourceMode>("image");
+  const [uploadedDraftUrl, setUploadedDraftUrl] = useState<string | null>(null);
+  const [draftCanvasDataUrl, setDraftCanvasDataUrl] = useState<string | null>(null);
+  const [useInitImage, setUseInitImage] = useState(true);
   const [strength, setStrength] = useState(0.65);
+
+  const [controlEnabled, setControlEnabled] = useState(false);
+  const [controlNetId, setControlNetId] = useState<string>("");
+  const [controlType, setControlType] = useState<string>("openpose");
+  const [controlStrength, setControlStrength] = useState(0.85);
+  const [controlPreprocessor, setControlPreprocessor] =
+    useState<ControlPreprocessor>("none");
+  const [cannyLow, setCannyLow] = useState(65);
+  const [cannyHigh, setCannyHigh] = useState(150);
+  const [controlUseSeparate, setControlUseSeparate] = useState(false);
+  const [separateControlUrl, setSeparateControlUrl] = useState<string | null>(null);
+  const [processedControlUrl, setProcessedControlUrl] = useState<string | null>(null);
+  const [showControlPreview, setShowControlPreview] = useState(false);
+
+  const [refImages, setRefImages] = useState<string[]>([]);
+  const separateCtrlInputRef = useRef<HTMLInputElement | null>(null);
+  const refImageInputRef = useRef<HTMLInputElement | null>(null);
 
   // Inpaint state
   const [inpaintBaseSrc, setInpaintBaseSrc] = useState<string | null>(null);
@@ -248,8 +289,6 @@ export default function App() {
     }
   };
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
   // Keep latest post-gen detailer choices in a ref so poll completion uses exact submission intent
   const pendingDetailerRef = useRef<{
     faceFix: DetailerOptions;
@@ -258,10 +297,65 @@ export default function App() {
 
   const parsedCatalog = useMemo(() => {
     if (!catalog) {
-      return { models: [], vaes: [], textEncoders: [], loras: [], upscalers: [] };
+      return {
+        models: [],
+        vaes: [],
+        textEncoders: [],
+        controlNets: [],
+        loras: [],
+        upscalers: [],
+      };
     }
     return buildSmartModels(catalog);
   }, [catalog]);
+
+  const selectedControlNet = useMemo(
+    () => parsedCatalog.controlNets.find((c) => c.id === controlNetId),
+    [parsedCatalog.controlNets, controlNetId]
+  );
+
+  // Recompute preprocessed ControlNet guide map whenever source or preprocessor changes
+  useEffect(() => {
+    if (!controlEnabled) {
+      setProcessedControlUrl(null);
+      setShowControlPreview(false);
+      return;
+    }
+    const raw = controlUseSeparate ? separateControlUrl : draftCanvasDataUrl;
+    if (!raw) {
+      setProcessedControlUrl(null);
+      return;
+    }
+    if (controlPreprocessor === "none") {
+      setProcessedControlUrl(raw);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      preprocessControlImage(raw, controlPreprocessor, {
+        cannyLow,
+        cannyHigh,
+      })
+        .then((out) => {
+          if (!cancelled) setProcessedControlUrl(out);
+        })
+        .catch(() => {
+          if (!cancelled) setProcessedControlUrl(raw);
+        });
+    }, 90);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    controlEnabled,
+    controlUseSeparate,
+    separateControlUrl,
+    draftCanvasDataUrl,
+    controlPreprocessor,
+    cannyLow,
+    cannyHigh,
+  ]);
 
   const currentModel: SmartModelOption | undefined = useMemo(
     () => parsedCatalog.models.find((m) => m.key === selectedModelKey),
@@ -313,7 +407,14 @@ export default function App() {
       setGallery(gal);
       setActiveItem((prev) => prev ?? gal[0] ?? null);
 
-      const { models, upscalers } = buildSmartModels(cat);
+      const { models, upscalers, controlNets } = buildSmartModels(cat);
+      if (controlNets.length > 0) {
+        setControlNetId((prev) => {
+          if (prev && controlNets.some((c) => c.id === prev)) return prev;
+          const union = controlNets.find((c) => c.isUnion);
+          return (union ?? controlNets[0]).id;
+        });
+      }
       const animeSharp = upscalers.find(
         (u) => u.model && u.name.toLowerCase().includes("animesharp")
       );
@@ -597,6 +698,38 @@ export default function App() {
     selectedLoras,
   ]);
 
+  const handleDraftSourceModeChange = useCallback(
+    (next: DraftSourceMode) => {
+      setDraftSourceMode(next);
+      setShowControlPreview(false);
+      if (next === "openpose") {
+        setUseInitImage(false);
+        setControlPreprocessor("none");
+        setControlType("openpose");
+        if (parsedCatalog.controlNets.length > 0) {
+          setControlEnabled(true);
+          const cur = parsedCatalog.controlNets.find((c) => c.id === controlNetId);
+          if (!cur || (!cur.isUnion && cur.defaultType !== "openpose")) {
+            const poseModel =
+              parsedCatalog.controlNets.find((c) => c.defaultType === "openpose") ??
+              parsedCatalog.controlNets.find((c) => c.isUnion) ??
+              parsedCatalog.controlNets[0];
+            if (poseModel) setControlNetId(poseModel.id);
+          }
+        }
+      } else if (next === "sketch") {
+        if (controlEnabled) {
+          setControlType("scribble");
+        }
+      } else if (next === "image") {
+        if (!useInitImage && !controlEnabled) {
+          setUseInitImage(true);
+        }
+      }
+    },
+    [parsedCatalog.controlNets, controlNetId, controlEnabled, useInitImage]
+  );
+
   const handleGenerate = useCallback(async () => {
     if (!currentModel || serverStatus.state !== "ready" || activeJobId || postProcessStage) {
       return;
@@ -607,9 +740,55 @@ export default function App() {
     }
 
     const isInpaint = mode === "inpaint";
+    const isImg2Img = mode === "img2img";
     if (isInpaint && (!inpaintBaseDataUrl || !inpaintMaskDataUrl)) {
       setErrorMsg("Load an image and paint a mask area before inpainting.");
       return;
+    }
+
+    let submitInitImage: string | null = null;
+    let submitControlImage: string | null = null;
+    let submitControlStrength: number | null = null;
+    let submitControlType: string | null = null;
+    let submitRefImages: string[] = [];
+    let submitRecipe = currentModel.recipeId;
+    let submitSlots: Record<string, string> = { ...effectiveSlots };
+
+    if (isInpaint) {
+      submitInitImage = inpaintBaseDataUrl;
+    } else if (isImg2Img) {
+      if (useInitImage && draftCanvasDataUrl) {
+        submitInitImage = draftCanvasDataUrl;
+      }
+      if (controlEnabled) {
+        if (currentModel.family !== "sdxl") {
+          setErrorMsg(t.controlNetSdxlOnly);
+          return;
+        }
+        const rawCtrl = controlUseSeparate
+          ? separateControlUrl
+          : draftCanvasDataUrl;
+        const ctrlImg = processedControlUrl ?? rawCtrl;
+        if (!controlNetId || !ctrlImg) {
+          setErrorMsg(t.img2imgNeedInput);
+          return;
+        }
+        submitControlImage = ctrlImg;
+        submitControlStrength = controlStrength;
+        submitControlType = controlType || "openpose";
+        submitRecipe = "sdxl-controlnet";
+        submitSlots = { ...effectiveSlots, control_net: controlNetId };
+      }
+      if (refImages.length > 0) {
+        submitRefImages = refImages;
+        if (currentModel.family === "anima") {
+          submitRecipe = "anima-edit";
+        }
+      }
+      if (!submitInitImage && !submitControlImage && submitRefImages.length === 0) {
+        setErrorMsg(t.img2imgNeedInput);
+        return;
+      }
     }
 
     setErrorMsg(null);
@@ -628,9 +807,9 @@ export default function App() {
       const res = await api.submitGeneration({
         prompt: prompt.trim(),
         negativePrompt: negativePrompt.trim(),
-        recipe: currentModel.recipeId,
+        recipe: submitRecipe,
         modelLabel: currentModel.label,
-        modelSlots: effectiveSlots,
+        modelSlots: submitSlots,
         width,
         height,
         steps,
@@ -641,13 +820,12 @@ export default function App() {
         seed,
         batchCount: isInpaint ? 1 : batchCount,
         loras: selectedLoras,
-        initImage: isInpaint
-          ? inpaintBaseDataUrl
-          : showImg2Img
-          ? initImageDataUrl
-          : null,
+        initImage: submitInitImage,
         maskImage: isInpaint ? inpaintMaskDataUrl : null,
-        refImages: [],
+        refImages: submitRefImages,
+        controlImage: submitControlImage,
+        controlStrength: submitControlStrength,
+        controlType: submitControlType,
         strength: isInpaint ? inpaintStrength : strength,
         preview: previewMode,
         hires: !isInpaint && hires.enabled ? hires : null,
@@ -683,13 +861,22 @@ export default function App() {
     seed,
     batchCount,
     selectedLoras,
-    showImg2Img,
-    initImageDataUrl,
+    useInitImage,
+    draftCanvasDataUrl,
+    controlEnabled,
+    controlNetId,
+    controlUseSeparate,
+    separateControlUrl,
+    processedControlUrl,
+    controlStrength,
+    controlType,
+    refImages,
     strength,
     previewMode,
     hires,
     faceFix,
     handFix,
+    t,
   ]);
 
   const handleRunRefine = async () => {
@@ -753,7 +940,9 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        if (mode === "create" || mode === "inpaint") handleGenerate();
+        if (mode === "create" || mode === "img2img" || mode === "inpaint") {
+          handleGenerate();
+        }
       } else if (e.key === "Escape") {
         setShowComponents(false);
         setShowPresets(false);
@@ -798,9 +987,11 @@ export default function App() {
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === "string") {
-          setInitImageDataUrl(reader.result);
-          setShowImg2Img(true);
-          setMode("create");
+          setUploadedDraftUrl(reader.result);
+          setDraftCanvasDataUrl(reader.result);
+          setDraftSourceMode("image");
+          setUseInitImage(true);
+          setMode("img2img");
           setCreateTab("prompt");
         }
       };
@@ -1306,10 +1497,11 @@ export default function App() {
       {/* Body: Mode Rail + Context Sidebar + Workspace */}
       <div className="flex min-h-0 flex-1">
         {/* Left Slim Mode Rail */}
-        <nav className="flex w-13 shrink-0 flex-col items-center gap-1.5 border-r border-white/8 bg-[#101218] py-3">
+        <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1.5 border-r border-white/8 bg-[#101218] py-3">
           {(
             [
               { id: "create", icon: Sparkles, label: t.modeCreate },
+              { id: "img2img", icon: ImagePlus, label: t.modeImg2Img },
               { id: "inpaint", icon: Paintbrush, label: t.modeInpaint },
               { id: "refine", icon: Wand2, label: t.modeRefine },
               { id: "gallery", icon: Grid2x2, label: t.modeGallery },
@@ -1322,14 +1514,14 @@ export default function App() {
                 key={nav.id}
                 onClick={() => setMode(nav.id)}
                 title={nav.label}
-                className={`flex w-10 flex-col items-center gap-0.5 rounded-lg py-2 text-[10px] font-medium transition ${
+                className={`flex w-[52px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-[10px] leading-tight font-medium transition ${
                   active
                     ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40"
                     : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                <span>{nav.label}</span>
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate max-w-full">{nav.label}</span>
               </button>
             );
           })}
@@ -1337,13 +1529,16 @@ export default function App() {
 
         {/* Left Controls Sidebar (Hidden in Gallery mode) */}
         {mode !== "gallery" && (
-          <aside className="flex w-[336px] shrink-0 flex-col border-r border-white/8 bg-[#12141a]">
-            {/* Sub-tabs for Create mode */}
-            {mode === "create" && (
+          <aside className="flex w-[348px] shrink-0 flex-col border-r border-white/8 bg-[#12141a]">
+            {/* Sub-tabs for Create & Img2Img modes */}
+            {(mode === "create" || mode === "img2img") && (
               <div className="grid grid-cols-3 gap-1 border-b border-white/8 p-2">
                 {(
                   [
-                    { id: "prompt", label: t.tabPrompt },
+                    {
+                      id: "prompt",
+                      label: mode === "img2img" ? t.tabDraft : t.tabPrompt,
+                    },
                     { id: "params", label: t.tabParams },
                     {
                       id: "enhance",
@@ -1389,8 +1584,9 @@ export default function App() {
                 </div>
               )}
 
-              {/* CREATE -> PROMPT TAB (also shown in INPAINT) */}
-              {((mode === "create" && createTab === "prompt") ||
+              {/* CREATE / IMG2IMG -> PROMPT & DRAFT TAB (also shown in INPAINT) */}
+              {(((mode === "create" || mode === "img2img") &&
+                createTab === "prompt") ||
                 mode === "inpaint") && (
                 <>
                   <div className="space-y-2">
@@ -1401,7 +1597,7 @@ export default function App() {
                       <span className="text-[10px] text-zinc-500">Ctrl+Enter</span>
                     </div>
                     <textarea
-                      rows={5}
+                      rows={mode === "img2img" ? 3 : 5}
                       value={prompt}
                       onChange={(e) => setPrompt(e.target.value)}
                       placeholder={
@@ -1599,74 +1795,32 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Img2Img (Create mode only) */}
-                  {mode === "create" && (
-                    <div className="rounded-lg border border-white/8 bg-[#0c0d11]/70 p-2.5">
-                      <button
-                        onClick={() => setShowImg2Img((v) => !v)}
-                        className="flex w-full items-center justify-between text-xs font-medium text-zinc-200"
+                  {/* Dedicated Img2Img / ControlNet / Reference Controls */}
+                  {mode === "img2img" && (
+                    <div className="space-y-2.5">
+                      {/* 1. Img2Img Init Image Denoising Card */}
+                      <div
+                        className={`rounded-lg border p-2.5 transition ${
+                          useInitImage
+                            ? "border-sky-400/40 bg-sky-500/[0.06]"
+                            : "border-white/8 bg-[#0c0d11]/70"
+                        }`}
                       >
-                        <span className="flex items-center gap-1.5">
-                          <ImageIcon className="h-3.5 w-3.5 text-indigo-400" />
-                          {t.img2img}
-                          {initImageDataUrl && (
-                            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                              {t.active}
-                            </span>
-                          )}
-                        </span>
-                        {showImg2Img ? (
-                          <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
-                        )}
-                      </button>
-
-                      {showImg2Img && (
-                        <div className="mt-2.5 space-y-2.5 border-t border-white/8 pt-2.5">
+                        <label className="flex cursor-pointer items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-100">
+                            <ImageIcon className="h-3.5 w-3.5 text-sky-400" />
+                            {t.img2imgInitToggle}
+                          </span>
                           <input
-                            ref={fileInputRef}
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (!f) return;
-                              const reader = new FileReader();
-                              reader.onload = () => {
-                                if (typeof reader.result === "string") {
-                                  setInitImageDataUrl(reader.result);
-                                }
-                              };
-                              reader.readAsDataURL(f);
-                            }}
+                            type="checkbox"
+                            checked={useInitImage}
+                            onChange={(e) => setUseInitImage(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-sky-500"
                           />
-                          {initImageDataUrl ? (
-                            <div className="relative overflow-hidden rounded-lg border border-white/10">
-                              <img
-                                src={initImageDataUrl}
-                                alt="Init"
-                                className="max-h-32 w-full bg-black/40 object-contain"
-                              />
-                              <button
-                                onClick={() => setInitImageDataUrl(null)}
-                                className="absolute top-1.5 right-1.5 rounded-md bg-black/70 p-1 text-zinc-200 hover:bg-red-500/80"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => fileInputRef.current?.click()}
-                              className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-white/15 py-4 text-xs text-zinc-400 hover:border-indigo-400/50 hover:text-zinc-200"
-                            >
-                              <Upload className="h-4 w-4" />
-                              {t.chooseInitImage}
-                            </button>
-                          )}
-
-                          <div>
-                            <div className="mb-1 flex justify-between text-xs">
+                        </label>
+                        {useInitImage ? (
+                          <div className="mt-2.5 space-y-1.5 border-t border-white/8 pt-2">
+                            <div className="flex justify-between text-[11px]">
                               <span className="text-zinc-400">{t.strength}</span>
                               <span className="font-mono text-zinc-200">
                                 {strength.toFixed(2)}
@@ -1678,21 +1832,363 @@ export default function App() {
                               max={1}
                               step={0.05}
                               value={strength}
-                              onChange={(e) =>
-                                setStrength(Number(e.target.value))
-                              }
+                              onChange={(e) => setStrength(Number(e.target.value))}
                               className="h-1 w-full cursor-pointer"
                             />
                           </div>
+                        ) : (
+                          <p className="mt-1.5 text-[10px] text-zinc-500">
+                            {t.img2imgInitHint}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* 2. ControlNet Card */}
+                      <div
+                        className={`rounded-lg border p-2.5 transition ${
+                          controlEnabled
+                            ? "border-fuchsia-400/45 bg-fuchsia-500/[0.06]"
+                            : "border-white/8 bg-[#0c0d11]/70"
+                        }`}
+                      >
+                        <label className="flex cursor-pointer items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-100">
+                            <Network className="h-3.5 w-3.5 text-fuchsia-400" />
+                            {t.controlNetTitle}
+                            {selectedControlNet?.isUnion && controlEnabled && (
+                              <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.2 text-[9px] text-fuchsia-200">
+                                Union
+                              </span>
+                            )}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={controlEnabled}
+                            onChange={(e) => setControlEnabled(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-fuchsia-500"
+                          />
+                        </label>
+
+                        {controlEnabled && (
+                          <div className="mt-2.5 space-y-2.5 border-t border-white/8 pt-2.5">
+                            {currentModel && currentModel.family !== "sdxl" && (
+                              <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-200">
+                                <span>{t.controlNetSdxlOnly}</span>
+                                {groupedModels.sdxl.length > 0 && (
+                                  <button
+                                    onClick={() =>
+                                      selectModel(groupedModels.sdxl[0], true)
+                                    }
+                                    className="shrink-0 rounded bg-amber-500/25 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/40"
+                                  >
+                                    {t.switchToSdxl}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {parsedCatalog.controlNets.length === 0 ? (
+                              <div className="text-[11px] text-zinc-500">
+                                {t.noControlNetsFound}
+                              </div>
+                            ) : (
+                              <>
+                                <div>
+                                  <span className="mb-1 block text-[11px] text-zinc-400">
+                                    {t.controlNetModel}
+                                  </span>
+                                  <select
+                                    value={controlNetId}
+                                    onChange={(e) => {
+                                      const id = e.target.value;
+                                      setControlNetId(id);
+                                      const opt = parsedCatalog.controlNets.find(
+                                        (c) => c.id === id
+                                      );
+                                      if (opt && !opt.isUnion) {
+                                        setControlType(opt.defaultType);
+                                      }
+                                    }}
+                                    className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1.5 text-xs text-zinc-100 outline-none"
+                                  >
+                                    {parsedCatalog.controlNets.map((cn) => (
+                                      <option key={cn.id} value={cn.id}>
+                                        {cn.label}
+                                        {cn.isUnion ? " ★" : ""}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div>
+                                    <span className="mb-1 block text-[11px] text-zinc-400">
+                                      {t.controlNetType}
+                                    </span>
+                                    <select
+                                      value={controlType}
+                                      onChange={(e) => setControlType(e.target.value)}
+                                      className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none"
+                                    >
+                                      {CONTROL_TYPES.map((ct) => (
+                                        <option key={ct.id} value={ct.id}>
+                                          {ct.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <span className="mb-1 block text-[11px] text-zinc-400">
+                                      {t.controlNetPreprocessor}
+                                    </span>
+                                    <select
+                                      value={controlPreprocessor}
+                                      onChange={(e) =>
+                                        setControlPreprocessor(
+                                          e.target.value as ControlPreprocessor
+                                        )
+                                      }
+                                      className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none"
+                                    >
+                                      <option value="none">{t.prepNone}</option>
+                                      <option value="canny">{t.prepCanny}</option>
+                                      <option value="invert_lineart">
+                                        {t.prepInvertLineart}
+                                      </option>
+                                      <option value="scribble">{t.prepScribble}</option>
+                                    </select>
+                                  </div>
+                                </div>
+
+                                {controlPreprocessor === "canny" && (
+                                  <div className="grid grid-cols-2 gap-2 rounded-md border border-white/6 bg-black/25 p-2">
+                                    <div>
+                                      <div className="mb-0.5 flex justify-between text-[10px] text-zinc-400">
+                                        <span>{t.cannyLow}</span>
+                                        <span className="font-mono">{cannyLow}</span>
+                                      </div>
+                                      <input
+                                        type="range"
+                                        min={10}
+                                        max={200}
+                                        value={cannyLow}
+                                        onChange={(e) =>
+                                          setCannyLow(Number(e.target.value))
+                                        }
+                                        className="h-1 w-full cursor-pointer"
+                                      />
+                                    </div>
+                                    <div>
+                                      <div className="mb-0.5 flex justify-between text-[10px] text-zinc-400">
+                                        <span>{t.cannyHigh}</span>
+                                        <span className="font-mono">{cannyHigh}</span>
+                                      </div>
+                                      <input
+                                        type="range"
+                                        min={40}
+                                        max={300}
+                                        value={cannyHigh}
+                                        onChange={(e) =>
+                                          setCannyHigh(Number(e.target.value))
+                                        }
+                                        className="h-1 w-full cursor-pointer"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div>
+                                  <div className="mb-1 flex justify-between text-[11px]">
+                                    <span className="text-zinc-400">
+                                      {t.controlNetStrength}
+                                    </span>
+                                    <span className="font-mono text-zinc-200">
+                                      {controlStrength.toFixed(2)}
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={0.1}
+                                    max={1.5}
+                                    step={0.05}
+                                    value={controlStrength}
+                                    onChange={(e) =>
+                                      setControlStrength(Number(e.target.value))
+                                    }
+                                    className="h-1 w-full cursor-pointer"
+                                  />
+                                </div>
+
+                                {/* Control Source: Draft Canvas vs Separate Guide */}
+                                <div className="space-y-1.5">
+                                  <div className="grid grid-cols-2 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-[10px]">
+                                    <button
+                                      onClick={() => setControlUseSeparate(false)}
+                                      className={`rounded py-1 font-medium transition ${
+                                        !controlUseSeparate
+                                          ? "bg-white/12 text-white"
+                                          : "text-zinc-500 hover:text-zinc-300"
+                                      }`}
+                                    >
+                                      {t.controlNetSourceCanvas}
+                                    </button>
+                                    <button
+                                      onClick={() => setControlUseSeparate(true)}
+                                      className={`rounded py-1 font-medium transition ${
+                                        controlUseSeparate
+                                          ? "bg-white/12 text-white"
+                                          : "text-zinc-500 hover:text-zinc-300"
+                                      }`}
+                                    >
+                                      {t.controlNetSourceSeparate}
+                                    </button>
+                                  </div>
+
+                                  {controlUseSeparate && (
+                                    <div>
+                                      <input
+                                        ref={separateCtrlInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const f = e.target.files?.[0];
+                                          if (!f) return;
+                                          const reader = new FileReader();
+                                          reader.onload = () => {
+                                            if (typeof reader.result === "string") {
+                                              setSeparateControlUrl(reader.result);
+                                            }
+                                          };
+                                          reader.readAsDataURL(f);
+                                          e.target.value = "";
+                                        }}
+                                      />
+                                      {separateControlUrl ? (
+                                        <div className="relative overflow-hidden rounded-md border border-white/10">
+                                          <img
+                                            src={separateControlUrl}
+                                            alt="Control guide"
+                                            className="max-h-24 w-full bg-black/50 object-contain"
+                                          />
+                                          <button
+                                            onClick={() => setSeparateControlUrl(null)}
+                                            className="absolute top-1 right-1 rounded bg-black/75 p-0.5 text-zinc-200 hover:bg-red-500/80"
+                                          >
+                                            <X className="h-3 w-3" />
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          onClick={() =>
+                                            separateCtrlInputRef.current?.click()
+                                          }
+                                          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-white/15 py-2.5 text-[11px] text-zinc-400 hover:border-fuchsia-400/50 hover:text-zinc-200"
+                                        >
+                                          <Upload className="h-3.5 w-3.5" />
+                                          {t.controlNetUploadGuide}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 3. Multi-Image Reference Card (Anima Edit / Qwen Image Edit) */}
+                      <div className="rounded-lg border border-white/8 bg-[#0c0d11]/70 p-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                            <Images className="h-3.5 w-3.5 text-violet-400" />
+                            {t.refImagesTitle}
+                            {refImages.length > 0 && (
+                              <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-[10px] text-violet-200">
+                                {refImages.length}
+                              </span>
+                            )}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {refImages.length > 0 && (
+                              <button
+                                onClick={() => setRefImages([])}
+                                className="text-[10px] text-zinc-500 hover:text-zinc-300"
+                              >
+                                {t.clear}
+                              </button>
+                            )}
+                            <button
+                              onClick={() => refImageInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-zinc-200 hover:border-violet-400/40"
+                            >
+                              <Plus className="h-3 w-3" /> {t.addRefImage}
+                            </button>
+                          </div>
                         </div>
-                      )}
+                        <input
+                          ref={refImageInputRef}
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          className="hidden"
+                          onChange={(e) => {
+                            const files = Array.from(e.target.files ?? []);
+                            files.forEach((f) => {
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                if (typeof reader.result === "string") {
+                                  setRefImages((prev) =>
+                                    prev.length < 4
+                                      ? [...prev, reader.result as string]
+                                      : prev
+                                  );
+                                }
+                              };
+                              reader.readAsDataURL(f);
+                            });
+                            e.target.value = "";
+                          }}
+                        />
+                        {refImages.length > 0 ? (
+                          <div className="mt-2 grid grid-cols-4 gap-1.5">
+                            {refImages.map((src, idx) => (
+                              <div
+                                key={idx}
+                                className="relative aspect-square overflow-hidden rounded border border-white/10 bg-black/40"
+                              >
+                                <img
+                                  src={src}
+                                  alt={`Ref ${idx + 1}`}
+                                  className="h-full w-full object-cover"
+                                />
+                                <button
+                                  onClick={() =>
+                                    setRefImages((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    )
+                                  }
+                                  className="absolute top-0.5 right-0.5 rounded bg-black/75 p-0.5 text-zinc-200 hover:bg-red-500"
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="mt-1 text-[10px] text-zinc-500">
+                            {t.refImagesHint}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   )}
                 </>
               )}
 
-              {/* CREATE -> PARAMS TAB */}
-              {mode === "create" && createTab === "params" && (
+              {/* CREATE / IMG2IMG -> PARAMS TAB */}
+              {(mode === "create" || mode === "img2img") && createTab === "params" && (
                 <>
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -1910,8 +2406,8 @@ export default function App() {
                 </>
               )}
 
-              {/* CREATE -> ENHANCE TAB (Hires Fix, Face Fix, Hand Fix) */}
-              {mode === "create" && createTab === "enhance" && (
+              {/* CREATE / IMG2IMG -> ENHANCE TAB (Hires Fix, Face Fix, Hand Fix) */}
+              {(mode === "create" || mode === "img2img") && createTab === "enhance" && (
                 <div className="space-y-2.5">
                   {/* Hires Fix Card */}
                   <div
@@ -2305,17 +2801,35 @@ export default function App() {
             {/* Pinned Bottom Action Footer */}
             <div className="space-y-2 border-t border-white/8 bg-[#12141a] p-3">
               {/* Active Summary Badges (always visible across tabs) */}
-              {mode === "create" &&
+              {(mode === "create" || mode === "img2img") &&
                 (selectedLoras.length > 0 ||
                   hires.enabled ||
                   faceFix.enabled ||
                   handFix.enabled ||
-                  (showImg2Img && initImageDataUrl)) && (
+                  (mode === "img2img" &&
+                    ((useInitImage && draftCanvasDataUrl) ||
+                      controlEnabled ||
+                      refImages.length > 0))) && (
                   <div className="flex flex-wrap gap-1">
                     {selectedLoras.length > 0 && (
                       <span className="rounded bg-white/6 px-1.5 py-0.5 text-[10px] text-zinc-300">
                         {selectedLoras.length} LoRA
                         {selectedLoras.length > 1 ? "s" : ""}
+                      </span>
+                    )}
+                    {mode === "img2img" && useInitImage && draftCanvasDataUrl && (
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-200">
+                        {t.img2img} {strength.toFixed(2)}
+                      </span>
+                    )}
+                    {mode === "img2img" && controlEnabled && (
+                      <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[10px] text-fuchsia-200">
+                        CN: {controlType} {controlStrength.toFixed(2)}
+                      </span>
+                    )}
+                    {mode === "img2img" && refImages.length > 0 && (
+                      <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] text-violet-200">
+                        Ref×{refImages.length}
                       </span>
                     )}
                     {hires.enabled && (
@@ -2331,11 +2845,6 @@ export default function App() {
                     {handFix.enabled && (
                       <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
                         {t.handFix}
-                      </span>
-                    )}
-                    {showImg2Img && initImageDataUrl && (
-                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-200">
-                        {t.img2img}
                       </span>
                     )}
                   </div>
@@ -2390,6 +2899,10 @@ export default function App() {
                   {mode === "inpaint" ? (
                     <>
                       <Paintbrush className="h-3.5 w-3.5" /> {t.inpaintMasked}
+                    </>
+                  ) : mode === "img2img" ? (
+                    <>
+                      <ImagePlus className="h-3.5 w-3.5" /> {t.generateFromDraft}
                     </>
                   ) : (
                     <>
@@ -2523,9 +3036,16 @@ export default function App() {
                     </div>
                     <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition group-hover:opacity-100">
                       <button
+                        onClick={() => sendToImg2Img(item)}
+                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-sky-500"
+                        title={t.modeImg2Img}
+                      >
+                        <ImagePlus className="h-3 w-3" />
+                      </button>
+                      <button
                         onClick={() => openInInpaint(item)}
                         className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-indigo-500"
-                        title="Inpaint"
+                        title={t.modeInpaint}
                       >
                         <Paintbrush className="h-3 w-3" />
                       </button>
@@ -2551,6 +3071,58 @@ export default function App() {
                 ))}
               </div>
             </div>
+          ) : mode === "img2img" ? (
+            /* Dedicated Img2Img / Sketch / OpenPose / ControlNet Workspace */
+            <DraftStudioCanvas
+              t={t}
+              sourceMode={draftSourceMode}
+              onSourceModeChange={handleDraftSourceModeChange}
+              targetWidth={width}
+              targetHeight={height}
+              onMatchSize={(w, h) => {
+                setWidth(w);
+                setHeight(h);
+              }}
+              uploadedDataUrl={uploadedDraftUrl}
+              onUploadImage={(dataUrl) => {
+                setUploadedDraftUrl(dataUrl);
+                setDraftCanvasDataUrl(dataUrl);
+              }}
+              onClearUploaded={() => {
+                setUploadedDraftUrl(null);
+                setDraftCanvasDataUrl(null);
+              }}
+              onLoadFromActiveGallery={
+                activeItem ? () => sendToImg2Img(activeItem) : null
+              }
+              onDraftExport={setDraftCanvasDataUrl}
+              controlPreviewUrl={
+                controlEnabled && controlPreprocessor !== "none"
+                  ? processedControlUrl
+                  : null
+              }
+              showControlPreview={showControlPreview}
+              onToggleControlPreview={() => setShowControlPreview((v) => !v)}
+              resultImageSrc={
+                activeItem ? convertFileSrc(activeItem.filePath) : null
+              }
+              livePreviewB64={mcpActivity?.previewB64 || previewB64}
+              isBusy={isBusy}
+              mcpRunning={mcpRunning}
+              progressLabel={
+                mcpRunning
+                  ? `AI · ${mcpActivity?.stage || "generating"}`
+                  : postProcessStage || jobStage || t.working
+              }
+              progressStep={
+                mcpRunning ? mcpActivity?.step ?? 0 : jobProgress?.step ?? 0
+              }
+              progressTotal={
+                mcpRunning
+                  ? mcpActivity?.totalSteps ?? 0
+                  : jobProgress?.steps ?? 0
+              }
+            />
           ) : mode === "inpaint" ? (
             /* Inpaint Interactive Canvas */
             <InpaintCanvas
@@ -2739,6 +3311,11 @@ export default function App() {
                 {(activeItem.meta.handsFixed ?? 0) > 0 && (
                   <span className="rounded bg-amber-500/20 px-1.5 text-[10px] text-amber-200">
                     Hand×{activeItem.meta.handsFixed}
+                  </span>
+                )}
+                {activeItem.meta.controlType && (
+                  <span className="rounded bg-fuchsia-500/20 px-1.5 text-[10px] text-fuchsia-200">
+                    CN: {activeItem.meta.controlType}
                   </span>
                 )}
                 {activeItem.meta.upscaledWith && (

@@ -277,6 +277,7 @@ pub async fn submit_generation(
     }
 
     if let Some(job_id) = payload.get("id").and_then(|v| v.as_str()) {
+        let control_net_label = req.model_slots.get("control_net").cloned();
         let meta = GenerationMeta {
             prompt: req.prompt,
             negative_prompt: req.negative_prompt,
@@ -300,6 +301,9 @@ pub async fn submit_generation(
             faces_fixed: 0,
             hands_fixed: 0,
             upscaled_with: None,
+            control_net_label,
+            control_type: req.control_type.clone(),
+            control_strength: req.control_image.as_ref().and_then(|_| req.control_strength),
         };
         state
             .pending_meta
@@ -553,6 +557,9 @@ pub async fn refine_image(
         faces_fixed,
         hands_fixed,
         upscaled_with: upscaled_with.clone(),
+        control_net_label: None,
+        control_type: None,
+        control_strength: None,
     };
 
     let item = save_png_and_meta(

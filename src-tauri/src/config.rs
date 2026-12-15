@@ -204,9 +204,24 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
+        let base = Self::resolve_base_dir();
         let path = Self::config_path();
         if let Ok(content) = std::fs::read_to_string(&path) {
             if let Ok(mut cfg) = serde_json::from_str::<Self>(&content) {
+                let mut healed = false;
+                if !Path::new(&cfg.engine_dir).join("sd-server.exe").exists() {
+                    let fallback = base.join("engine");
+                    if fallback.join("sd-server.exe").exists() {
+                        cfg.engine_dir = fallback.to_string_lossy().to_string();
+                        healed = true;
+                    }
+                }
+                if !Path::new(&cfg.output_dir).exists()
+                    && !cfg.output_dir.starts_with(&base.to_string_lossy().to_string())
+                {
+                    cfg.output_dir = base.join("outputs").to_string_lossy().to_string();
+                    healed = true;
+                }
                 if cfg.upscaler_dir.is_empty()
                     && Path::new(r"E:\Projects\ComfyUI\models\upscale_models").exists()
                 {
@@ -214,6 +229,9 @@ impl AppConfig {
                 }
                 if cfg.presets.is_empty() {
                     cfg.presets = default_presets();
+                }
+                if healed {
+                    let _ = cfg.save();
                 }
                 return cfg;
             }
