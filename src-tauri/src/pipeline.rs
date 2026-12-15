@@ -81,6 +81,10 @@ pub struct GenerationMeta {
     pub control_type: Option<String>,
     #[serde(default)]
     pub control_strength: Option<f32>,
+    #[serde(default)]
+    pub vae_tiling: bool,
+    #[serde(default)]
+    pub circular_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +124,10 @@ pub struct GenerateRequest {
     pub face_fix: Option<DetailerOptions>,
     #[serde(default)]
     pub hand_fix: Option<DetailerOptions>,
+    #[serde(default)]
+    pub vae_tiling: bool,
+    #[serde(default)]
+    pub circular_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,6 +206,19 @@ pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
     if req.clip_skip > 0 {
         body["clip_skip"] = json!(req.clip_skip);
     }
+
+    if req.recipe.starts_with("flux") && req.cfg_scale <= 1.5 {
+        body["sample_params"]["guidance"]["distilled_guidance"] = json!(3.5);
+    }
+
+    body["vae_tiling_params"] = json!({
+        "enabled": req.vae_tiling,
+        "tile_size_w": 0,
+        "tile_size_h": 0,
+        "target_overlap": 0.5,
+        "rel_size_w": 0,
+        "rel_size_h": 0,
+    });
 
     if let Some(init_img) = &req.init_image {
         if !init_img.trim().is_empty() {
@@ -481,8 +502,15 @@ pub async fn fetch_resolved_models(
 
     let anima_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_06b", "qwen3_06b", "qwen3"]);
     let anima_vae = find_by_cat(&["vae"], &["qwen_image_vae", "wan_2.1_vae"]);
-    let qwen21_llm = find_by_cat(&["text_encoders", "clip"], &["qwen3.5", "qwen_image_2.1", "qwen3vl"]);
+    let qwen21_llm = find_by_cat(&["text_encoders", "clip"], &["qwen3.5", "qwen_image_2.1", "qwen3vl", "qwen2.5_vl", "qwen25"]);
     let qwen21_vae = find_by_cat(&["vae"], &["qwen_image_2.1_vae", "qwen_image_vae"]);
+    let clip_l = find_by_cat(&["text_encoders", "clip"], &["clip_l"]);
+    let clip_g = find_by_cat(&["text_encoders", "clip"], &["clip_g"]);
+    let t5xxl = find_by_cat(&["text_encoders", "clip"], &["t5xxl", "t5-v1_1", "umt5"]);
+    let flux_vae = find_by_cat(&["vae"], &["ae.safetensors", "flux_vae", "flux-vae", "ae.sft"]);
+    let flux2_llm = find_by_cat(&["text_encoders", "clip"], &["mistral", "qwen3"]);
+    let flux2_vae = find_by_cat(&["vae"], &["flux2", "ae.safetensors", "ae.sft"]);
+    let sd3_vae = find_by_cat(&["vae"], &["sd3", "sd35"]);
 
     let mut models = Vec::new();
     for f in &files {
@@ -497,8 +525,188 @@ pub async fn fetch_resolved_models(
         let lower = raw_name.to_lowercase();
 
         if cat == "diffusion_models" {
-            let is_qwen = lower.contains("qwen");
-            if !is_qwen {
+            if lower.contains("qwen") {
+                let mut slots = HashMap::new();
+                slots.insert("diffusion_model".into(), id.clone());
+                if let Some(ref llm) = qwen21_llm {
+                    slots.insert("llm".into(), llm.clone());
+                }
+                if let Some(ref vae) = qwen21_vae {
+                    slots.insert("vae".into(), vae.clone());
+                }
+                let recipe = if lower.contains("edit") {
+                    if lower.contains("2511") {
+                        "qwen-image-edit-2511"
+                    } else if lower.contains("2509") {
+                        "qwen-image-edit-2509"
+                    } else {
+                        "qwen-image-edit"
+                    }
+                } else if lower.contains("2.1") || lower.contains("2_1") {
+                    if lower.contains("turbo") {
+                        "qwen-image-21-turbo"
+                    } else {
+                        "qwen-image-21"
+                    }
+                } else {
+                    "qwen-image"
+                };
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "qwen".into(),
+                    recipe: recipe.into(),
+                    file_id: id,
+                    slots,
+                    default_steps: if lower.contains("turbo") { 8 } else { 20 },
+                    default_cfg: if lower.contains("2.1") || lower.contains("2_1") || lower.contains("turbo") {
+                        1.0
+                    } else {
+                        4.0
+                    },
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else if lower.contains("flux2") || lower.contains("flux-2") || lower.contains("flux_2") || lower.contains("flux.2") {
+                let mut slots = HashMap::new();
+                slots.insert("diffusion_model".into(), id.clone());
+                if let Some(ref llm) = flux2_llm {
+                    slots.insert("llm".into(), llm.clone());
+                }
+                if let Some(ref vae) = flux2_vae {
+                    slots.insert("vae".into(), vae.clone());
+                }
+                let recipe = if lower.contains("klein") && lower.contains("4b") {
+                    if lower.contains("base") { "flux2-klein-base-4b" } else { "flux2-klein-4b" }
+                } else if lower.contains("klein") && lower.contains("9b") {
+                    if lower.contains("base") { "flux2-klein-base-9b" } else { "flux2-klein-9b" }
+                } else {
+                    "flux2-dev"
+                };
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "flux".into(),
+                    recipe: recipe.into(),
+                    file_id: id,
+                    slots,
+                    default_steps: if lower.contains("klein") && !lower.contains("base") { 4 } else { 20 },
+                    default_cfg: 1.0,
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else if lower.contains("flux") {
+                let mut slots = HashMap::new();
+                slots.insert("diffusion_model".into(), id.clone());
+                if let Some(ref cl) = clip_l {
+                    slots.insert("clip_l".into(), cl.clone());
+                }
+                if let Some(ref t5) = t5xxl {
+                    slots.insert("t5xxl".into(), t5.clone());
+                }
+                if let Some(ref vae) = flux_vae {
+                    slots.insert("vae".into(), vae.clone());
+                }
+                let is_schnell = lower.contains("schnell");
+                let recipe = if is_schnell {
+                    "flux1-schnell"
+                } else if lower.contains("kontext") {
+                    "flux1-kontext"
+                } else if lower.contains("fill") {
+                    "flux1-fill"
+                } else if lower.contains("canny") {
+                    "flux1-canny"
+                } else if lower.contains("depth") {
+                    "flux1-depth"
+                } else {
+                    "flux1-dev"
+                };
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "flux".into(),
+                    recipe: recipe.into(),
+                    file_id: id,
+                    slots,
+                    default_steps: if is_schnell { 4 } else { 20 },
+                    default_cfg: 1.0,
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else if lower.contains("sd3.5") || lower.contains("sd35") || lower.contains("sd3_5") {
+                let mut slots = HashMap::new();
+                slots.insert("diffusion_model".into(), id.clone());
+                if let Some(ref cl) = clip_l {
+                    slots.insert("clip_l".into(), cl.clone());
+                }
+                if let Some(ref cg) = clip_g {
+                    slots.insert("clip_g".into(), cg.clone());
+                }
+                if let Some(ref t5) = t5xxl {
+                    slots.insert("t5xxl".into(), t5.clone());
+                }
+                if let Some(ref vae) = sd3_vae {
+                    slots.insert("vae".into(), vae.clone());
+                }
+                let recipe = if lower.contains("medium") { "sd35-medium" } else { "sd35-large" };
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "sd3".into(),
+                    recipe: recipe.into(),
+                    file_id: id,
+                    slots,
+                    default_steps: 24,
+                    default_cfg: 4.5,
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else if lower.contains("chroma") {
+                let mut slots = HashMap::new();
+                slots.insert("diffusion_model".into(), id.clone());
+                if let Some(ref t5) = t5xxl {
+                    slots.insert("t5xxl".into(), t5.clone());
+                }
+                if !lower.contains("radiance") {
+                    if let Some(ref vae) = flux_vae {
+                        slots.insert("vae".into(), vae.clone());
+                    }
+                }
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "chroma".into(),
+                    recipe: if lower.contains("radiance") { "chroma-radiance".into() } else { "chroma".into() },
+                    file_id: id,
+                    slots,
+                    default_steps: 24,
+                    default_cfg: 4.0,
+                    default_sampler: "euler".into(),
+                    default_scheduler: "beta".into(),
+                    default_clip_skip: -1,
+                });
+            } else if lower.contains("z-image") || lower.contains("z_image") || lower.contains("zimage") {
+                let mut slots = HashMap::new();
+                slots.insert("diffusion_model".into(), id.clone());
+                if let Some(ref llm) = anima_llm {
+                    slots.insert("llm".into(), llm.clone());
+                }
+                if let Some(ref vae) = flux_vae {
+                    slots.insert("vae".into(), vae.clone());
+                }
+                let is_turbo = lower.contains("turbo");
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "zimage".into(),
+                    recipe: if is_turbo { "z-image-turbo".into() } else { "z-image".into() },
+                    file_id: id,
+                    slots,
+                    default_steps: if is_turbo { 8 } else { 24 },
+                    default_cfg: if is_turbo { 1.0 } else { 4.0 },
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else {
                 let mut slots = HashMap::new();
                 slots.insert("diffusion_model".into(), id.clone());
                 if let Some(ref llm) = anima_llm {
@@ -519,47 +727,70 @@ pub async fn fetch_resolved_models(
                     default_scheduler: "discrete".into(),
                     default_clip_skip: -1,
                 });
-            } else {
-                let mut slots = HashMap::new();
-                slots.insert("diffusion_model".into(), id.clone());
-                if let Some(ref llm) = qwen21_llm {
-                    slots.insert("llm".into(), llm.clone());
-                }
-                if let Some(ref vae) = qwen21_vae {
-                    slots.insert("vae".into(), vae.clone());
-                }
-                models.push(ResolvedModelInfo {
-                    name: stem,
-                    family: "qwen".into(),
-                    recipe: if lower.contains("2.1") {
-                        "qwen-image-21".into()
-                    } else {
-                        "qwen-image".into()
-                    },
-                    file_id: id,
-                    slots,
-                    default_steps: 20,
-                    default_cfg: if lower.contains("2.1") { 1.0 } else { 4.0 },
-                    default_sampler: "euler".into(),
-                    default_scheduler: "discrete".into(),
-                    default_clip_skip: -1,
-                });
             }
         } else if cat == "checkpoints" {
             let mut slots = HashMap::new();
             slots.insert("model".into(), id.clone());
-            models.push(ResolvedModelInfo {
-                name: stem,
-                family: "sdxl".into(),
-                recipe: "sdxl-checkpoint".into(),
-                file_id: id,
-                slots,
-                default_steps: 24,
-                default_cfg: 5.5,
-                default_sampler: "euler_a".into(),
-                default_scheduler: "karras".into(),
-                default_clip_skip: 2,
-            });
+            let is_sd3 = lower.contains("sd3") && !lower.contains("sd3.5") && !lower.contains("sd35");
+            let is_sd1 = lower.contains("sd1.5")
+                || lower.contains("sd15")
+                || lower.contains("v1-5")
+                || lower.contains("v1_5")
+                || lower.contains("anythingv")
+                || lower.contains("counterfeit");
+            if is_sd3 {
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "sd3".into(),
+                    recipe: "sd3-medium".into(),
+                    file_id: id,
+                    slots,
+                    default_steps: 24,
+                    default_cfg: 4.5,
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else if is_sd1 {
+                let recipe = if lower.contains("inpaint") {
+                    "sd1-inpainting"
+                } else {
+                    "sd1-checkpoint"
+                };
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "sd1".into(),
+                    recipe: recipe.into(),
+                    file_id: id,
+                    slots,
+                    default_steps: 24,
+                    default_cfg: 7.0,
+                    default_sampler: "euler_a".into(),
+                    default_scheduler: "karras".into(),
+                    default_clip_skip: 2,
+                });
+            } else {
+                let is_turbo = lower.contains("turbo");
+                let recipe = if lower.contains("inpaint") {
+                    "sdxl-inpainting"
+                } else if is_turbo {
+                    "sdxl-turbo"
+                } else {
+                    "sdxl-checkpoint"
+                };
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "sdxl".into(),
+                    recipe: recipe.into(),
+                    file_id: id,
+                    slots,
+                    default_steps: if is_turbo { 6 } else { 24 },
+                    default_cfg: if is_turbo { 2.0 } else { 5.5 },
+                    default_sampler: "euler_a".into(),
+                    default_scheduler: "karras".into(),
+                    default_clip_skip: 2,
+                });
+            }
         }
     }
 
@@ -768,6 +999,11 @@ where
             control_net_label: req.model_slots.get("control_net").cloned(),
             control_type: req.control_type.clone(),
             control_strength: req.control_image.as_ref().and_then(|_| req.control_strength),
+            vae_tiling: req.vae_tiling,
+            circular_mode: {
+                let m = crate::engine::normalize_circular_mode(&req.circular_mode);
+                if m == "none" { None } else { Some(m.to_string()) }
+            },
         };
 
         let item = save_png_and_meta(

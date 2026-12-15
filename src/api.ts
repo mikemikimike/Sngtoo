@@ -21,6 +21,7 @@ export const api = {
   deletePreset: (id: string) => invoke<PromptPreset[]>("delete_preset", { id }),
   getServerStatus: () => invoke<ServerStatus>("get_server_status"),
   restartServer: () => invoke<ServerStatus>("restart_server"),
+  prepareForUpdate: () => invoke<void>("prepare_for_update"),
   getLogs: () => invoke<string[]>("get_logs"),
   getMcpInfo: () => invoke<McpInfo>("get_mcp_info"),
   getCatalog: () => invoke<CatalogResponse>("get_catalog"),

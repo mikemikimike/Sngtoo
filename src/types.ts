@@ -12,14 +12,22 @@ export interface PromptPreset {
   scheduler: string;
   clipSkip: number;
   hiresEnabled: boolean;
+  hiresUpscaler?: string;
+  hiresScale?: number;
+  hiresSteps?: number;
+  hiresDenoise?: number;
   faceFixEnabled: boolean;
   handFixEnabled: boolean;
+  modelName?: string;
+  loras?: LoraSelection[];
+  seed?: number;
 }
 
 export interface AppConfig {
   engineDir: string;
   modelDirs: string[];
   upscalerDir: string;
+  embdDir?: string;
   outputDir: string;
   filenameTemplate: string;
   language: "en" | "zh-TW" | "ja" | string;
@@ -31,8 +39,11 @@ export interface AppConfig {
   vaeOnCpu: boolean;
   clipOnCpu: boolean;
   flashAttn: boolean;
+  vaeTiling?: boolean;
   presets: PromptPreset[];
 }
+
+export type CircularMode = "none" | "both" | "x" | "y";
 
 export interface ServerStatus {
   state: "stopped" | "starting" | "ready" | "error";
@@ -40,6 +51,7 @@ export interface ServerStatus {
   baseUrl: string;
   error: string | null;
   enginePath: string;
+  circularMode?: CircularMode | string;
 }
 
 export interface ModelFileEntry {
@@ -165,6 +177,8 @@ export interface GenerationMeta {
   controlNetLabel?: string | null;
   controlType?: string | null;
   controlStrength?: number | null;
+  vaeTiling?: boolean;
+  circularMode?: CircularMode | string | null;
 }
 
 export interface GenerateRequest {
@@ -194,6 +208,8 @@ export interface GenerateRequest {
   hires: HiresOptions | null;
   faceFix: DetailerOptions | null;
   handFix: DetailerOptions | null;
+  vaeTiling: boolean;
+  circularMode: CircularMode;
 }
 
 export interface RefineRequest {
@@ -264,7 +280,18 @@ export interface PollJobResponse {
   savedItems: GalleryItem[];
 }
 
-export type ModelFamilyGroup = "anima" | "sdxl" | "qwen" | "other";
+export type ModelFamilyGroup =
+  | "anima"
+  | "sdxl"
+  | "flux"
+  | "sd3"
+  | "sd1"
+  | "qwen"
+  | "chroma"
+  | "zimage"
+  | "other";
+
+export type ComponentSlotId = "llm" | "clip_l" | "clip_g" | "t5xxl" | "vae";
 
 export interface SmartModelOption {
   key: string;
@@ -274,6 +301,7 @@ export interface SmartModelOption {
   primarySlot: "model" | "diffusion_model";
   fileId: string;
   defaultSlots: Record<string, string>;
+  componentSlotIds: ComponentSlotId[];
   defaults: {
     width: number;
     height: number;
@@ -353,26 +381,200 @@ export function buildSmartModels(catalog: CatalogResponse): {
 
   const animaLlm = findFile(textEncoders, [/qwen[_-]?3[_-]?0\.?6b/i, /qwen3/i]);
   const animaVae = findFile(vaes, [/qwen[_-]?image[_-]?vae/i, /wan[_-]?2\.?1[_-]?vae/i]);
-  const qwen21Llm = findFile(textEncoders, [/qwen3\.5|qwen[_-]?image[_-]?2\.1/i, /qwen3vl/i]);
+  const qwen21Llm = findFile(textEncoders, [/qwen3\.5|qwen[_-]?image[_-]?2\.1/i, /qwen3vl/i, /qwen2\.?5[_-]?vl/i]);
   const qwen21Vae = findFile(vaes, [/qwen[_-]?image[_-]?2\.1[_-]?vae/i, /qwen[_-]?image[_-]?vae/i]);
+  const clipL = findFile(textEncoders, [/clip[_-]?l/i]);
+  const clipG = findFile(textEncoders, [/clip[_-]?g/i]);
+  const t5xxl = findFile(textEncoders, [/t5xxl/i, /t5[-_]?v1/i, /umt5/i]);
+  const fluxVae = findFile(vaes, [/(^|[\\/])ae\.(safetensors|sft)$/i, /flux[_-]?vae/i, /\bae\b/i]);
+  const flux2Llm = findFile(textEncoders, [/mistral/i, /qwen3/i]);
+  const flux2Vae = findFile(vaes, [/flux2/i, /(^|[\\/])ae\.(safetensors|sft)$/i]);
+  const sd3Vae = findFile(vaes, [/sd3(\.?5)?/i]);
 
   const models: SmartModelOption[] = [];
 
   for (const f of diffModels) {
     const lower = f.name.toLowerCase();
-    const isQwen = lower.includes("qwen");
-    if (!isQwen) {
+    const label = f.name.replace(/\.(safetensors|gguf|ckpt)$/i, "");
+    if (lower.includes("qwen")) {
+      const slots: Record<string, string> = { diffusion_model: f.id };
+      if (qwen21Llm) slots.llm = qwen21Llm;
+      if (qwen21Vae) slots.vae = qwen21Vae;
+      let recipeId = "qwen-image";
+      if (lower.includes("edit")) {
+        if (lower.includes("2511")) recipeId = "qwen-image-edit-2511";
+        else if (lower.includes("2509")) recipeId = "qwen-image-edit-2509";
+        else recipeId = "qwen-image-edit";
+      } else if (lower.includes("2.1") || lower.includes("2_1")) {
+        recipeId = lower.includes("turbo") ? "qwen-image-21-turbo" : "qwen-image-21";
+      }
+      const isTurbo = lower.includes("turbo");
+      const is21 = lower.includes("2.1") || lower.includes("2_1");
+      models.push({
+        key: f.id,
+        label,
+        family: "qwen",
+        recipeId,
+        primarySlot: "diffusion_model",
+        fileId: f.id,
+        defaultSlots: slots,
+        componentSlotIds: ["llm", "vae"],
+        defaults: {
+          width: 1024,
+          height: 1024,
+          steps: isTurbo ? 8 : 20,
+          cfgScale: is21 || isTurbo ? 1.0 : 4.0,
+          samplingMethod: "euler",
+          scheduler: "discrete",
+          clipSkip: -1,
+        },
+      });
+    } else if (/flux[-_. ]?2/i.test(lower)) {
+      const slots: Record<string, string> = { diffusion_model: f.id };
+      if (flux2Llm) slots.llm = flux2Llm;
+      if (flux2Vae) slots.vae = flux2Vae;
+      let recipeId = "flux2-dev";
+      if (lower.includes("klein") && lower.includes("4b")) {
+        recipeId = lower.includes("base") ? "flux2-klein-base-4b" : "flux2-klein-4b";
+      } else if (lower.includes("klein") && lower.includes("9b")) {
+        recipeId = lower.includes("base") ? "flux2-klein-base-9b" : "flux2-klein-9b";
+      }
+      models.push({
+        key: f.id,
+        label,
+        family: "flux",
+        recipeId,
+        primarySlot: "diffusion_model",
+        fileId: f.id,
+        defaultSlots: slots,
+        componentSlotIds: ["llm", "vae"],
+        defaults: {
+          width: 1024,
+          height: 1024,
+          steps: lower.includes("klein") && !lower.includes("base") ? 4 : 20,
+          cfgScale: 1.0,
+          samplingMethod: "euler",
+          scheduler: "discrete",
+          clipSkip: -1,
+        },
+      });
+    } else if (lower.includes("flux")) {
+      const slots: Record<string, string> = { diffusion_model: f.id };
+      if (clipL) slots.clip_l = clipL;
+      if (t5xxl) slots.t5xxl = t5xxl;
+      if (fluxVae) slots.vae = fluxVae;
+      const isSchnell = lower.includes("schnell");
+      let recipeId = "flux1-dev";
+      if (isSchnell) recipeId = "flux1-schnell";
+      else if (lower.includes("kontext")) recipeId = "flux1-kontext";
+      else if (lower.includes("fill")) recipeId = "flux1-fill";
+      else if (lower.includes("canny")) recipeId = "flux1-canny";
+      else if (lower.includes("depth")) recipeId = "flux1-depth";
+      models.push({
+        key: f.id,
+        label,
+        family: "flux",
+        recipeId,
+        primarySlot: "diffusion_model",
+        fileId: f.id,
+        defaultSlots: slots,
+        componentSlotIds: ["clip_l", "t5xxl", "vae"],
+        defaults: {
+          width: 1024,
+          height: 1024,
+          steps: isSchnell ? 4 : 20,
+          cfgScale: 1.0,
+          samplingMethod: "euler",
+          scheduler: "discrete",
+          clipSkip: -1,
+        },
+      });
+    } else if (/sd3[._]?5|stable[-_ ]?diffusion[-_ ]?3[._]?5/i.test(lower)) {
+      const slots: Record<string, string> = { diffusion_model: f.id };
+      if (clipL) slots.clip_l = clipL;
+      if (clipG) slots.clip_g = clipG;
+      if (t5xxl) slots.t5xxl = t5xxl;
+      if (sd3Vae) slots.vae = sd3Vae;
+      models.push({
+        key: f.id,
+        label,
+        family: "sd3",
+        recipeId: lower.includes("medium") ? "sd35-medium" : "sd35-large",
+        primarySlot: "diffusion_model",
+        fileId: f.id,
+        defaultSlots: slots,
+        componentSlotIds: ["clip_l", "clip_g", "t5xxl", "vae"],
+        defaults: {
+          width: 1024,
+          height: 1024,
+          steps: 24,
+          cfgScale: 4.5,
+          samplingMethod: "euler",
+          scheduler: "discrete",
+          clipSkip: -1,
+        },
+      });
+    } else if (lower.includes("chroma")) {
+      const slots: Record<string, string> = { diffusion_model: f.id };
+      if (t5xxl) slots.t5xxl = t5xxl;
+      const isRadiance = lower.includes("radiance");
+      if (!isRadiance && fluxVae) slots.vae = fluxVae;
+      models.push({
+        key: f.id,
+        label,
+        family: "chroma",
+        recipeId: isRadiance ? "chroma-radiance" : "chroma",
+        primarySlot: "diffusion_model",
+        fileId: f.id,
+        defaultSlots: slots,
+        componentSlotIds: isRadiance ? ["t5xxl"] : ["t5xxl", "vae"],
+        defaults: {
+          width: 1024,
+          height: 1024,
+          steps: 24,
+          cfgScale: 4.0,
+          samplingMethod: "euler",
+          scheduler: "beta",
+          clipSkip: -1,
+        },
+      });
+    } else if (/z[-_]?image/i.test(lower)) {
+      const slots: Record<string, string> = { diffusion_model: f.id };
+      if (animaLlm) slots.llm = animaLlm;
+      if (fluxVae) slots.vae = fluxVae;
+      const isTurbo = lower.includes("turbo");
+      models.push({
+        key: f.id,
+        label,
+        family: "zimage",
+        recipeId: isTurbo ? "z-image-turbo" : "z-image",
+        primarySlot: "diffusion_model",
+        fileId: f.id,
+        defaultSlots: slots,
+        componentSlotIds: ["llm", "vae"],
+        defaults: {
+          width: 1024,
+          height: 1024,
+          steps: isTurbo ? 8 : 24,
+          cfgScale: isTurbo ? 1.0 : 4.0,
+          samplingMethod: "euler",
+          scheduler: "discrete",
+          clipSkip: -1,
+        },
+      });
+    } else {
       const slots: Record<string, string> = { diffusion_model: f.id };
       if (animaLlm) slots.llm = animaLlm;
       if (animaVae) slots.vae = animaVae;
       models.push({
         key: f.id,
-        label: f.name.replace(/\.(safetensors|gguf|ckpt)$/i, ""),
+        label,
         family: "anima",
         recipeId: "anima",
         primarySlot: "diffusion_model",
         fileId: f.id,
         defaultSlots: slots,
+        componentSlotIds: ["llm", "vae"],
         defaults: {
           width: 832,
           height: 1216,
@@ -383,50 +585,81 @@ export function buildSmartModels(catalog: CatalogResponse): {
           clipSkip: -1,
         },
       });
-    } else {
-      const slots: Record<string, string> = { diffusion_model: f.id };
-      if (qwen21Llm) slots.llm = qwen21Llm;
-      if (qwen21Vae) slots.vae = qwen21Vae;
+    }
+  }
+
+  for (const f of checkpoints) {
+    const lower = f.name.toLowerCase();
+    const label = f.name.replace(/\.(safetensors|gguf|ckpt)$/i, "");
+    const isSd3 = /\bsd3\b|sd3[_-]?medium/i.test(lower) && !/3[._]?5/.test(lower);
+    const isSd1 = /sd1[._]?5|v1[-_]?5|anythingv[345]|counterfeit|dreamshaper_?8/i.test(lower);
+    if (isSd3) {
       models.push({
         key: f.id,
-        label: f.name.replace(/\.(safetensors|gguf|ckpt)$/i, ""),
-        family: "qwen",
-        recipeId: lower.includes("2.1") ? "qwen-image-21" : "qwen-image",
-        primarySlot: "diffusion_model",
+        label,
+        family: "sd3",
+        recipeId: "sd3-medium",
+        primarySlot: "model",
         fileId: f.id,
-        defaultSlots: slots,
+        defaultSlots: { model: f.id },
+        componentSlotIds: ["vae"],
         defaults: {
           width: 1024,
           height: 1024,
-          steps: 20,
-          cfgScale: lower.includes("2.1") ? 1.0 : 4.0,
+          steps: 24,
+          cfgScale: 4.5,
           samplingMethod: "euler",
           scheduler: "discrete",
           clipSkip: -1,
         },
       });
+    } else if (isSd1) {
+      models.push({
+        key: f.id,
+        label,
+        family: "sd1",
+        recipeId: lower.includes("inpaint") ? "sd1-inpainting" : "sd1-checkpoint",
+        primarySlot: "model",
+        fileId: f.id,
+        defaultSlots: { model: f.id },
+        componentSlotIds: ["vae"],
+        defaults: {
+          width: 512,
+          height: 768,
+          steps: 24,
+          cfgScale: 7.0,
+          samplingMethod: "euler_a",
+          scheduler: "karras",
+          clipSkip: 2,
+        },
+      });
+    } else {
+      const isTurbo = lower.includes("turbo");
+      const recipeId = lower.includes("inpaint")
+        ? "sdxl-inpainting"
+        : isTurbo
+          ? "sdxl-turbo"
+          : "sdxl-checkpoint";
+      models.push({
+        key: f.id,
+        label,
+        family: "sdxl",
+        recipeId,
+        primarySlot: "model",
+        fileId: f.id,
+        defaultSlots: { model: f.id },
+        componentSlotIds: ["vae"],
+        defaults: {
+          width: 832,
+          height: 1216,
+          steps: isTurbo ? 6 : 24,
+          cfgScale: isTurbo ? 2.0 : 5.5,
+          samplingMethod: "euler_a",
+          scheduler: "karras",
+          clipSkip: 2,
+        },
+      });
     }
-  }
-
-  for (const f of checkpoints) {
-    models.push({
-      key: f.id,
-      label: f.name.replace(/\.(safetensors|gguf|ckpt)$/i, ""),
-      family: "sdxl",
-      recipeId: "sdxl-checkpoint",
-      primarySlot: "model",
-      fileId: f.id,
-      defaultSlots: { model: f.id },
-      defaults: {
-        width: 832,
-        height: 1216,
-        steps: 24,
-        cfgScale: 5.5,
-        samplingMethod: "euler_a",
-        scheduler: "karras",
-        clipSkip: 2,
-      },
-    });
   }
 
   return { models, vaes, textEncoders, controlNets, loras, upscalers };

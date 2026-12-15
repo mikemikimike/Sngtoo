@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   ArrowLeftRight,
   Bookmark,
@@ -8,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   Dices,
+  Download,
   FolderOpen,
   Globe,
   Grid2x2,
@@ -41,10 +45,18 @@ import {
   DraftStudioCanvas,
   type DraftSourceMode,
 } from "./components/DraftStudioCanvas";
-import { InpaintCanvas } from "./components/InpaintCanvas";
+import {
+  InpaintCanvas,
+  type InpaintExportPayload,
+  type OutpaintPadding,
+} from "./components/InpaintCanvas";
 import { LogsDrawer } from "./components/LogsDrawer";
 import { McpModal } from "./components/McpModal";
-import { SettingsModal } from "./components/SettingsModal";
+import {
+  SettingsModal,
+  type UpdateStatus,
+  type UpdateSummary,
+} from "./components/SettingsModal";
 import { getDict, LANGUAGES, normalizeLang, type LanguageCode } from "./i18n";
 import {
   preprocessControlImage,
@@ -54,6 +66,8 @@ import {
   buildSmartModels,
   type AppConfig,
   type CatalogResponse,
+  type CircularMode,
+  type ComponentSlotId,
   type DetailerOptions,
   type GalleryItem,
   type HiresOptions,
@@ -162,6 +176,8 @@ export default function App() {
   const [seed, setSeed] = useState(-1);
   const [batchCount, setBatchCount] = useState(1);
   const [previewMode, setPreviewMode] = useState("proj");
+  const [vaeTiling, setVaeTiling] = useState(false);
+  const [circularMode, setCircularMode] = useState<CircularMode>("none");
 
   // LoRAs
   const [selectedLoras, setSelectedLoras] = useState<LoraSelection[]>([]);
@@ -193,11 +209,24 @@ export default function App() {
   const separateCtrlInputRef = useRef<HTMLInputElement | null>(null);
   const refImageInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Inpaint state
+  // Inpaint & Outpaint state
   const [inpaintBaseSrc, setInpaintBaseSrc] = useState<string | null>(null);
   const [inpaintBaseDataUrl, setInpaintBaseDataUrl] = useState<string | null>(null);
   const [inpaintMaskDataUrl, setInpaintMaskDataUrl] = useState<string | null>(null);
   const [inpaintStrength, setInpaintStrength] = useState(0.75);
+  const [inpaintPadding, setInpaintPadding] = useState<OutpaintPadding>({
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+  });
+  const [inpaintInvertMask, setInpaintInvertMask] = useState(false);
+  const [inpaintMaskFeather, setInpaintMaskFeather] = useState(8);
+  const [inpaintHasExpansion, setInpaintHasExpansion] = useState(false);
+  const [inpaintExportDims, setInpaintExportDims] = useState<{
+    w: number;
+    h: number;
+  } | null>(null);
 
   // Optional Enhance passes (Create mode)
   const [hires, setHires] = useState<HiresOptions>({
@@ -275,6 +304,15 @@ export default function App() {
   const [showLogs, setShowLogs] = useState(false);
   const [showMcp, setShowMcp] = useState(false);
 
+  // Auto-updater state
+  const [appVersion, setAppVersion] = useState("0.2.0");
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>("idle");
+  const [updateInfo, setUpdateInfo] = useState<UpdateSummary | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const pendingUpdateRef = useRef<Update | null>(null);
+
   const lang: LanguageCode = normalizeLang(config?.language);
   const t = useMemo(() => getDict(lang), [lang]);
 
@@ -288,6 +326,65 @@ export default function App() {
       // keep local state even if disk write fails
     }
   };
+
+  const handleCheckUpdate = useCallback(async (silent = false) => {
+    if (!silent) {
+      setUpdateStatus("checking");
+      setUpdateError(null);
+    }
+    try {
+      const update = await check();
+      if (update) {
+        pendingUpdateRef.current = update;
+        setUpdateInfo({ version: update.version, body: update.body });
+        setUpdateStatus("available");
+      } else {
+        pendingUpdateRef.current = null;
+        setUpdateInfo(null);
+        if (!silent) setUpdateStatus("up_to_date");
+      }
+    } catch (e) {
+      if (!silent) {
+        setUpdateError(String(e));
+        setUpdateStatus("error");
+      }
+    }
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    const update = pendingUpdateRef.current;
+    if (!update) return;
+    setUpdateError(null);
+    setUpdateStatus("downloading");
+    setUpdateProgress(0);
+    try {
+      await api.prepareForUpdate().catch(() => {});
+      let downloaded = 0;
+      let contentLength = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          contentLength = event.data.contentLength ?? 0;
+          downloaded = 0;
+          setUpdateProgress(0);
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (contentLength > 0) {
+            setUpdateProgress(
+              Math.min(99, Math.round((downloaded / contentLength) * 100))
+            );
+          }
+        } else if (event.event === "Finished") {
+          setUpdateProgress(100);
+          setUpdateStatus("installing");
+        }
+      });
+      setUpdateStatus("installing");
+      await relaunch();
+    } catch (e) {
+      setUpdateError(String(e));
+      setUpdateStatus("error");
+    }
+  }, []);
 
   // Keep latest post-gen detailer choices in a ref so poll completion uses exact submission intent
   const pendingDetailerRef = useRef<{
@@ -451,7 +548,20 @@ export default function App() {
   // Boot
   useEffect(() => {
     let alive = true;
-    api.getConfig().then((c) => alive && setConfig(c)).catch(() => {});
+    getVersion()
+      .then((v) => alive && setAppVersion(v))
+      .catch(() => {});
+    const updateTimer = setTimeout(() => {
+      if (alive) handleCheckUpdate(true);
+    }, 3000);
+    api
+      .getConfig()
+      .then((c) => {
+        if (!alive) return;
+        setConfig(c);
+        setVaeTiling(Boolean(c.vaeTiling));
+      })
+      .catch(() => {});
     api
       .listGallery()
       .then((g) => {
@@ -488,9 +598,10 @@ export default function App() {
 
     return () => {
       alive = false;
+      clearTimeout(updateTimer);
       clearInterval(timer);
     };
-  }, [loadCatalogAndGallery]);
+  }, [loadCatalogAndGallery, handleCheckUpdate]);
 
   // Listen for live AI Agent MCP activity
   useEffect(() => {
@@ -804,19 +915,31 @@ export default function App() {
         };
 
     try {
+      const submitW =
+        isInpaint && inpaintExportDims && inpaintExportDims.w > 0
+          ? Math.max(256, Math.round(inpaintExportDims.w / 64) * 64)
+          : width;
+      const submitH =
+        isInpaint && inpaintExportDims && inpaintExportDims.h > 0
+          ? Math.max(256, Math.round(inpaintExportDims.h / 64) * 64)
+          : height;
+
       const res = await api.submitGeneration({
         prompt: prompt.trim(),
         negativePrompt: negativePrompt.trim(),
         recipe: submitRecipe,
         modelLabel: currentModel.label,
         modelSlots: submitSlots,
-        width,
-        height,
+        width: submitW,
+        height: submitH,
         steps,
         cfgScale,
         samplingMethod,
         scheduler,
-        clipSkip: currentModel.family === "sdxl" ? clipSkip : -1,
+        clipSkip:
+          currentModel.family === "sdxl" || currentModel.family === "sd1"
+            ? clipSkip
+            : -1,
         seed,
         batchCount: isInpaint ? 1 : batchCount,
         loras: selectedLoras,
@@ -831,6 +954,8 @@ export default function App() {
         hires: !isInpaint && hires.enabled ? hires : null,
         faceFix: null,
         handFix: null,
+        vaeTiling,
+        circularMode: isInpaint ? "none" : circularMode,
       });
       setActiveJobId(res.id);
     } catch (e) {
@@ -850,6 +975,9 @@ export default function App() {
     inpaintBaseDataUrl,
     inpaintMaskDataUrl,
     inpaintStrength,
+    inpaintExportDims,
+    vaeTiling,
+    circularMode,
     effectiveSlots,
     width,
     height,
@@ -966,6 +1094,9 @@ export default function App() {
           setInpaintBaseSrc(url);
           setInpaintBaseDataUrl(reader.result);
           setInpaintMaskDataUrl(null);
+          setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+          setInpaintHasExpansion(false);
+          setInpaintExportDims(null);
           if (item.meta) {
             setWidth(item.meta.width);
             setHeight(item.meta.height);
@@ -1015,6 +1146,12 @@ export default function App() {
     setClipSkip(m.clipSkip);
     setSeed(m.seed);
     setSelectedLoras(m.loras ?? []);
+    if (typeof m.vaeTiling === "boolean") setVaeTiling(m.vaeTiling);
+    if (m.circularMode && ["none", "both", "x", "y"].includes(m.circularMode)) {
+      setCircularMode(m.circularMode as CircularMode);
+    } else {
+      setCircularMode("none");
+    }
     const primaryId = m.modelSlots.diffusion_model ?? m.modelSlots.model;
     const found = parsedCatalog.models.find((x) => x.fileId === primaryId);
     if (found) {
@@ -1034,9 +1171,45 @@ export default function App() {
     setSamplingMethod(p.samplingMethod);
     setScheduler(p.scheduler);
     setClipSkip(p.clipSkip);
-    setHires((prev) => ({ ...prev, enabled: p.hiresEnabled }));
+    setHires((prev) => ({
+      ...prev,
+      enabled: p.hiresEnabled,
+      upscaler: p.hiresUpscaler || prev.upscaler,
+      scale: p.hiresScale ?? prev.scale,
+      steps: p.hiresSteps ?? prev.steps,
+      denoisingStrength: p.hiresDenoise ?? prev.denoisingStrength,
+    }));
     setFaceFix((prev) => ({ ...prev, enabled: p.faceFixEnabled }));
     setHandFix((prev) => ({ ...prev, enabled: p.handFixEnabled }));
+    if (typeof p.seed === "number") setSeed(p.seed);
+    if (p.modelName) {
+      const hint = p.modelName.toLowerCase();
+      const found = parsedCatalog.models.find((m) =>
+        `${m.label} ${m.fileId} ${m.key}`.toLowerCase().includes(hint)
+      );
+      if (found) {
+        setSelectedModelKey(found.key);
+        setSlotOverrides({});
+      }
+    }
+    if (p.loras) {
+      setSelectedLoras(
+        p.loras.map((l) => {
+          const norm = l.path.replace(/\\/g, "/").toLowerCase();
+          const hit = parsedCatalog.loras.find((c) => {
+            const pth = (c.path || "").replace(/\\/g, "/").toLowerCase();
+            const disp = (c.display_path || "").replace(/\\/g, "/").toLowerCase();
+            return (
+              pth === norm ||
+              disp === norm ||
+              pth.endsWith(norm) ||
+              disp.endsWith(norm)
+            );
+          });
+          return { path: hit?.path ?? l.path, multiplier: l.multiplier };
+        })
+      );
+    }
     setShowPresets(false);
   };
 
@@ -1058,8 +1231,15 @@ export default function App() {
       scheduler,
       clipSkip,
       hiresEnabled: hires.enabled,
+      hiresUpscaler: hires.upscaler,
+      hiresScale: hires.scale,
+      hiresSteps: hires.steps,
+      hiresDenoise: hires.denoisingStrength,
       faceFixEnabled: faceFix.enabled,
       handFixEnabled: handFix.enabled,
+      modelName: currentModel?.label ?? "",
+      loras: selectedLoras,
+      seed,
     };
     const next = await api.savePreset(preset);
     setConfig({ ...config, presets: next });
@@ -1143,10 +1323,15 @@ export default function App() {
   const groupedModels = useMemo(() => {
     const anima = parsedCatalog.models.filter((m) => m.family === "anima");
     const sdxl = parsedCatalog.models.filter((m) => m.family === "sdxl");
+    const flux = parsedCatalog.models.filter((m) => m.family === "flux");
+    const sd3 = parsedCatalog.models.filter((m) => m.family === "sd3");
+    const qwen = parsedCatalog.models.filter((m) => m.family === "qwen");
+    const sd1 = parsedCatalog.models.filter((m) => m.family === "sd1");
     const other = parsedCatalog.models.filter(
-      (m) => m.family !== "anima" && m.family !== "sdxl"
+      (m) =>
+        !["anima", "sdxl", "flux", "sd3", "qwen", "sd1"].includes(m.family)
     );
-    return { anima, sdxl, other };
+    return { anima, sdxl, flux, sd3, qwen, sd1, other };
   }, [parsedCatalog.models]);
 
   const activeEnhanceCount =
@@ -1175,6 +1360,9 @@ export default function App() {
             />
             <span className="text-sm font-semibold tracking-tight text-white">
               Sngtoo
+            </span>
+            <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+              v{appVersion}
             </span>
           </div>
 
@@ -1214,8 +1402,44 @@ export default function App() {
                   ))}
                 </optgroup>
               )}
+              {groupedModels.flux.length > 0 && (
+                <optgroup label="FLUX">
+                  {groupedModels.flux.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedModels.sd3.length > 0 && (
+                <optgroup label="SD 3 / 3.5">
+                  {groupedModels.sd3.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedModels.qwen.length > 0 && (
+                <optgroup label="Qwen-Image">
+                  {groupedModels.qwen.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedModels.sd1.length > 0 && (
+                <optgroup label="SD 1.5">
+                  {groupedModels.sd1.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               {groupedModels.other.length > 0 && (
-                <optgroup label="Other">
+                <optgroup label="Chroma / Z-Image / Other">
                   {groupedModels.other.map((m) => (
                     <option key={m.key} value={m.key}>
                       {m.label}
@@ -1351,52 +1575,47 @@ export default function App() {
                   </button>
                 </div>
                 <div className="space-y-2.5">
-                  {currentModel.family !== "sdxl" && (
-                    <div>
-                      <label className="mb-1 block text-[11px] text-zinc-400">
-                        {t.llmTextEncoder}
-                      </label>
-                      <select
-                        value={effectiveSlots.llm ?? ""}
-                        onChange={(e) =>
-                          setSlotOverrides((prev) => ({
-                            ...prev,
-                            llm: e.target.value,
-                          }))
-                        }
-                        className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
-                      >
-                        <option value="">{t.none}</option>
-                        {parsedCatalog.textEncoders.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.name}
+                  {currentModel.componentSlotIds.map((slotId: ComponentSlotId) => {
+                    const isVae = slotId === "vae";
+                    const options = isVae
+                      ? parsedCatalog.vaes
+                      : parsedCatalog.textEncoders;
+                    const slotLabels: Record<ComponentSlotId, string> = {
+                      llm: t.llmTextEncoder,
+                      clip_l: t.clipLSlot,
+                      clip_g: t.clipGSlot,
+                      t5xxl: t.t5xxlSlot,
+                      vae: `${t.vae} ${
+                        currentModel.primarySlot === "model" ? t.optional : ""
+                      }`,
+                    };
+                    return (
+                      <div key={slotId}>
+                        <label className="mb-1 block text-[11px] text-zinc-400">
+                          {slotLabels[slotId]}
+                        </label>
+                        <select
+                          value={effectiveSlots[slotId] ?? ""}
+                          onChange={(e) =>
+                            setSlotOverrides((prev) => ({
+                              ...prev,
+                              [slotId]: e.target.value,
+                            }))
+                          }
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
+                        >
+                          <option value="">
+                            {isVae ? t.builtInAuto : t.none}
                           </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  <div>
-                    <label className="mb-1 block text-[11px] text-zinc-400">
-                      {t.vae} {currentModel.family === "sdxl" ? t.optional : ""}
-                    </label>
-                    <select
-                      value={effectiveSlots.vae ?? ""}
-                      onChange={(e) =>
-                        setSlotOverrides((prev) => ({
-                          ...prev,
-                          vae: e.target.value,
-                        }))
-                      }
-                      className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
-                    >
-                      <option value="">{t.builtInAuto}</option>
-                      {parsedCatalog.vaes.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                          {options.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1405,6 +1624,16 @@ export default function App() {
 
         {/* Right Actions */}
         <div className="flex items-center gap-1.5">
+          {updateStatus === "available" && updateInfo && (
+            <button
+              onClick={() => setShowUpdateModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/30"
+              title={`${t.updateAvailable}: v${updateInfo.version}`}
+            >
+              <Download className="h-3 w-3" />
+              v{updateInfo.version}
+            </button>
+          )}
           {/* Quick Language Selector */}
           <div className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-[11px] text-zinc-300">
             <Globe className="h-3 w-3 text-zinc-500" />
@@ -1637,27 +1866,79 @@ export default function App() {
                   </div>
 
                   {mode === "inpaint" && (
-                    <div className="rounded-lg border border-white/8 bg-[#0c0d11]/80 p-3">
-                      <div className="mb-1 flex justify-between text-xs">
-                        <span className="text-zinc-400">{t.inpaintStrength}</span>
-                        <span className="font-mono text-zinc-200">
-                          {inpaintStrength.toFixed(2)}
-                        </span>
+                    <div className="space-y-2.5 rounded-lg border border-white/8 bg-[#0c0d11]/80 p-3">
+                      <div>
+                        <div className="mb-1 flex justify-between text-xs">
+                          <span className="text-zinc-400">{t.inpaintStrength}</span>
+                          <span className="font-mono text-zinc-200">
+                            {inpaintStrength.toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={1}
+                          step={0.05}
+                          value={inpaintStrength}
+                          onChange={(e) =>
+                            setInpaintStrength(Number(e.target.value))
+                          }
+                          className="h-1 w-full cursor-pointer"
+                        />
+                        <p className="mt-1 text-[10px] text-zinc-500">
+                          {t.inpaintStrengthHint}
+                        </p>
                       </div>
-                      <input
-                        type="range"
-                        min={0.2}
-                        max={1}
-                        step={0.05}
-                        value={inpaintStrength}
-                        onChange={(e) =>
-                          setInpaintStrength(Number(e.target.value))
-                        }
-                        className="h-1 w-full cursor-pointer"
-                      />
-                      <p className="mt-1.5 text-[11px] text-zinc-500">
-                        {t.inpaintStrengthHint}
-                      </p>
+
+                      <div className="border-t border-white/8 pt-2.5">
+                        <div className="mb-1 flex justify-between text-xs">
+                          <span className="text-zinc-400">{t.maskFeather}</span>
+                          <span className="font-mono text-zinc-200">
+                            {inpaintMaskFeather}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={48}
+                          step={2}
+                          value={inpaintMaskFeather}
+                          onChange={(e) =>
+                            setInpaintMaskFeather(Number(e.target.value))
+                          }
+                          className="h-1 w-full cursor-pointer"
+                        />
+                        <p className="mt-1 text-[10px] text-zinc-500">
+                          {t.maskFeatherHint}
+                        </p>
+                      </div>
+
+                      <label className="flex cursor-pointer items-center justify-between border-t border-white/8 pt-2.5 text-xs text-zinc-300">
+                        <span>{t.invertMask}</span>
+                        <input
+                          type="checkbox"
+                          checked={inpaintInvertMask}
+                          onChange={(e) =>
+                            setInpaintInvertMask(e.target.checked)
+                          }
+                          className="h-3.5 w-3.5 accent-amber-500"
+                        />
+                      </label>
+                      {inpaintInvertMask && (
+                        <p className="text-[10px] text-amber-300/80">
+                          {t.invertMaskHint}
+                        </p>
+                      )}
+
+                      <label className="flex cursor-pointer items-center justify-between border-t border-white/8 pt-2.5 text-xs text-zinc-300">
+                        <span>{t.vaeTilingLabel}</span>
+                        <input
+                          type="checkbox"
+                          checked={vaeTiling}
+                          onChange={(e) => setVaeTiling(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-indigo-500"
+                        />
+                      </label>
                     </div>
                   )}
 
@@ -2386,7 +2667,8 @@ export default function App() {
                           <option value="vae">{t.previewVae}</option>
                         </select>
                       </div>
-                      {currentModel?.family === "sdxl" && (
+                      {(currentModel?.family === "sdxl" ||
+                        currentModel?.family === "sd1") && (
                         <div>
                           <span className="mb-1 block text-[11px] text-zinc-500">
                             {t.clipSkip}
@@ -2401,6 +2683,58 @@ export default function App() {
                           />
                         </div>
                       )}
+                    </div>
+
+                    {/* Seamless Texture (Circular Padding) & VAE Tiling */}
+                    <div className="space-y-2.5 border-t border-white/8 pt-3">
+                      <div>
+                        <span className="mb-1.5 block text-[11px] text-zinc-400">
+                          {t.seamlessTiling}
+                        </span>
+                        <div className="grid grid-cols-4 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-[10px]">
+                          {(
+                            [
+                              ["none", t.seamlessOff],
+                              ["both", t.seamlessBoth],
+                              ["x", t.seamlessX],
+                              ["y", t.seamlessY],
+                            ] as [CircularMode, string][]
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setCircularMode(id)}
+                              className={`rounded py-1 font-medium transition ${
+                                circularMode === id
+                                  ? id === "none"
+                                    ? "bg-white/12 text-white"
+                                    : "bg-teal-500/25 text-teal-200 ring-1 ring-teal-400/40"
+                                  : "text-zinc-500 hover:text-zinc-300"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-1 text-[10px] text-zinc-500">
+                          {t.seamlessHint}
+                        </p>
+                      </div>
+
+                      <div className="rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-2">
+                        <label className="flex cursor-pointer items-center justify-between text-xs text-zinc-200">
+                          <span>{t.vaeTilingLabel}</span>
+                          <input
+                            type="checkbox"
+                            checked={vaeTiling}
+                            onChange={(e) => setVaeTiling(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-indigo-500"
+                          />
+                        </label>
+                        <p className="mt-1 text-[10px] text-zinc-500">
+                          {t.vaeTilingHint}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </>
@@ -2806,6 +3140,8 @@ export default function App() {
                   hires.enabled ||
                   faceFix.enabled ||
                   handFix.enabled ||
+                  vaeTiling ||
+                  circularMode !== "none" ||
                   (mode === "img2img" &&
                     ((useInitImage && draftCanvasDataUrl) ||
                       controlEnabled ||
@@ -2845,6 +3181,16 @@ export default function App() {
                     {handFix.enabled && (
                       <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
                         {t.handFix}
+                      </span>
+                    )}
+                    {circularMode !== "none" && (
+                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] text-teal-200">
+                        Tile:{circularMode.toUpperCase()}
+                      </span>
+                    )}
+                    {vaeTiling && (
+                      <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] text-cyan-200">
+                        VAE Tile
                       </span>
                     )}
                   </div>
@@ -2898,7 +3244,8 @@ export default function App() {
                 >
                   {mode === "inpaint" ? (
                     <>
-                      <Paintbrush className="h-3.5 w-3.5" /> {t.inpaintMasked}
+                      <Paintbrush className="h-3.5 w-3.5" />{" "}
+                      {inpaintHasExpansion ? t.outpaintAction : t.inpaintMasked}
                     </>
                   ) : mode === "img2img" ? (
                     <>
@@ -3124,17 +3471,33 @@ export default function App() {
               }
             />
           ) : mode === "inpaint" ? (
-            /* Inpaint Interactive Canvas */
+            /* Inpaint & Outpaint Interactive Canvas */
             <InpaintCanvas
               t={t}
               imageSrc={inpaintBaseSrc}
+              padding={inpaintPadding}
+              invertMask={inpaintInvertMask}
+              maskFeather={inpaintMaskFeather}
+              onPaddingChange={setInpaintPadding}
+              onInvertMaskChange={setInpaintInvertMask}
+              onMaskFeatherChange={setInpaintMaskFeather}
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
                 setInpaintBaseDataUrl(dataUrl);
+                setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+                setInpaintHasExpansion(false);
+                setInpaintExportDims({ w, h });
                 setWidth(Math.round(w / 64) * 64 || 1024);
                 setHeight(Math.round(h / 64) * 64 || 1024);
               }}
-              onMaskChange={setInpaintMaskDataUrl}
+              onExportChange={(payload: InpaintExportPayload) => {
+                setInpaintBaseDataUrl(payload.imageDataUrl);
+                setInpaintMaskDataUrl(payload.maskDataUrl);
+                setInpaintHasExpansion(payload.hasExpansion);
+                if (payload.width > 0 && payload.height > 0) {
+                  setInpaintExportDims({ w: payload.width, h: payload.height });
+                }
+              }}
             />
           ) : (
             /* Create & Refine Image Viewport */
@@ -3373,16 +3736,142 @@ export default function App() {
         <SettingsModal
           config={config}
           t={t}
+          appVersion={appVersion}
+          updateStatus={updateStatus}
+          updateInfo={updateInfo}
+          updateProgress={updateProgress}
+          updateError={updateError}
+          onCheckUpdate={() => handleCheckUpdate(false)}
+          onInstallUpdate={handleInstallUpdate}
           onClose={() => setShowSettings(false)}
           onSave={async (nextCfg, restart) => {
             const st = await api.saveConfig(nextCfg, restart);
             setConfig(nextCfg);
+            setVaeTiling(Boolean(nextCfg.vaeTiling));
             setServerStatus(st);
             if (restart && st.state === "ready") {
               await loadCatalogAndGallery();
             }
           }}
         />
+      )}
+
+      {showUpdateModal && updateInfo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+          onClick={() =>
+            updateStatus !== "downloading" &&
+            updateStatus !== "installing" &&
+            setShowUpdateModal(false)
+          }
+        >
+          <div
+            className="w-[460px] max-w-[92vw] rounded-xl border border-white/10 bg-[#15171d] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/8 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Download className="h-4 w-4 text-emerald-400" />
+                <h2 className="text-sm font-semibold text-white">
+                  {t.updateAvailable}: v{updateInfo.version}
+                </h2>
+              </div>
+              <button
+                disabled={
+                  updateStatus === "downloading" ||
+                  updateStatus === "installing"
+                }
+                onClick={() => setShowUpdateModal(false)}
+                className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-white disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 px-5 py-4 text-xs">
+              <div className="text-zinc-400">
+                v{appVersion} →{" "}
+                <span className="font-mono font-semibold text-emerald-300">
+                  v{updateInfo.version}
+                </span>
+              </div>
+
+              {updateInfo.body && (
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-zinc-400">
+                    {t.releaseNotes}
+                  </div>
+                  <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/8 bg-[#0e0f12] p-3 text-[11px] text-zinc-300">
+                    {updateInfo.body}
+                  </div>
+                </div>
+              )}
+
+              {(updateStatus === "downloading" ||
+                updateStatus === "installing") && (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[11px] text-indigo-300">
+                    <span>
+                      {updateStatus === "installing"
+                        ? t.installingUpdate
+                        : t.downloadingUpdate}
+                    </span>
+                    {updateProgress !== null && (
+                      <span className="font-mono">{updateProgress}%</span>
+                    )}
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full bg-indigo-400 transition-all"
+                      style={{
+                        width: `${
+                          updateStatus === "installing"
+                            ? 100
+                            : updateProgress ?? 20
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {updateStatus === "error" && updateError && (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-300">
+                  {updateError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-white/8 px-5 py-3">
+              <button
+                disabled={
+                  updateStatus === "downloading" ||
+                  updateStatus === "installing"
+                }
+                onClick={() => setShowUpdateModal(false)}
+                className="rounded-lg px-3 py-1.5 text-xs text-zinc-400 hover:bg-white/5 hover:text-white disabled:opacity-40"
+              >
+                {t.updateLater}
+              </button>
+              <button
+                disabled={
+                  updateStatus === "downloading" ||
+                  updateStatus === "installing"
+                }
+                onClick={handleInstallUpdate}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-400 disabled:opacity-50"
+              >
+                {updateStatus === "downloading" ||
+                updateStatus === "installing" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {t.installAndRestart}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showLogs && <LogsDrawer t={t} onClose={() => setShowLogs(false)} />}

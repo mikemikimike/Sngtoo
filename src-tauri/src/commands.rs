@@ -1,6 +1,9 @@
 use crate::config::{AppConfig, PromptPreset};
 use crate::detailer::{run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions};
-use crate::engine::{start_engine, EngineState, ServerStatus};
+use crate::engine::{
+    ensure_engine_circular_mode, normalize_circular_mode, start_engine, stop_engine, EngineState,
+    ServerStatus,
+};
 use crate::pipeline::{
     build_img_gen_payload, build_lora_json, resolve_seed, save_png_and_meta, GalleryItem,
     GenerateRequest, GenerationMeta, LoraSelection,
@@ -155,6 +158,12 @@ pub async fn restart_server(state: State<'_, AppState>) -> Result<ServerStatus, 
 }
 
 #[tauri::command]
+pub async fn prepare_for_update(state: State<'_, AppState>) -> Result<(), String> {
+    stop_engine(&state.engine).await;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn get_logs(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let eng = state.engine.lock().await;
     Ok(eng.logs.iter().cloned().collect())
@@ -246,6 +255,8 @@ pub async fn submit_generation(
     state: State<'_, AppState>,
     req: GenerateRequest,
 ) -> Result<Value, String> {
+    let cfg = state.config.lock().await.clone();
+    ensure_engine_circular_mode(&state.engine, &cfg, &state.client, &req.circular_mode).await?;
     let base = engine_base_url(&state).await?;
     let actual_seed = resolve_seed(req.seed);
     let body = build_img_gen_payload(&req, actual_seed);
@@ -304,6 +315,15 @@ pub async fn submit_generation(
             control_net_label,
             control_type: req.control_type.clone(),
             control_strength: req.control_image.as_ref().and_then(|_| req.control_strength),
+            vae_tiling: req.vae_tiling,
+            circular_mode: {
+                let m = normalize_circular_mode(&req.circular_mode);
+                if m == "none" {
+                    None
+                } else {
+                    Some(m.to_string())
+                }
+            },
         };
         state
             .pending_meta
@@ -560,6 +580,8 @@ pub async fn refine_image(
         control_net_label: None,
         control_type: None,
         control_strength: None,
+        vae_tiling: false,
+        circular_mode: None,
     };
 
     let item = save_png_and_meta(

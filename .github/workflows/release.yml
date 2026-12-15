@@ -49,13 +49,18 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build Sngtoo (Tauri v2 Windows bundles)
+      - name: Build Sngtoo (Tauri v2 Windows bundles + updater signatures)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build
 
       - name: Package release assets
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
+          $version = $tag -replace '^v', ''
+          $repo = "${{ github.repository }}"
           New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
 
           # Portable zip (sngtoo.exe + docs + license)
@@ -66,16 +71,39 @@ jobs:
           if (Test-Path "README.md") { Copy-Item "README.md" "$stage/README.md" }
           Compress-Archive -Path "$stage/*" -DestinationPath "release-assets/Sngtoo-$tag-windows-x64-portable.zip" -Force
 
-          # Windows installers (NSIS .exe and MSI .msi)
-          Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+          # Windows installers (NSIS .exe and MSI .msi) + updater .sig files
+          Get-ChildItem "src-tauri/target/release/bundle/nsis/*" -Include "*.exe","*.sig" -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item $_.FullName "release-assets/"
           }
-          Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | ForEach-Object {
+          Get-ChildItem "src-tauri/target/release/bundle/msi/*" -Include "*.msi","*.sig" -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item $_.FullName "release-assets/"
           }
 
+          # Generate Tauri v2 updater manifest (latest.json) using signed NSIS installer
+          $nsisExe = Get-ChildItem "release-assets/*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $nsisSig = if ($nsisExe) { Get-Item "$($nsisExe.FullName).sig" -ErrorAction SilentlyContinue } else { $null }
+          if ($nsisExe -and $nsisSig) {
+            $sigContent = (Get-Content -Raw -Path $nsisSig.FullName).Trim()
+            $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            $manifest = [ordered]@{
+              version   = $version
+              notes     = "Sngtoo $version release. See GitHub Releases for full changelog."
+              pub_date  = $pubDate
+              platforms = [ordered]@{
+                "windows-x86_64" = [ordered]@{
+                  signature = $sigContent
+                  url       = "https://github.com/$repo/releases/download/$tag/$($nsisExe.Name)"
+                }
+              }
+            }
+            $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path "release-assets/latest.json" -Encoding UTF8
+            Write-Host "Generated release-assets/latest.json for $($nsisExe.Name)"
+          } else {
+            Write-Warning "Signed NSIS updater artifact (.exe.sig) not found. Ensure TAURI_SIGNING_PRIVATE_KEY secret is set."
+          }
+
           # SHA256 checksums
-          $hashes = Get-ChildItem "release-assets/*" | ForEach-Object {
+          $hashes = Get-ChildItem "release-assets/*" | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
           }

@@ -6,7 +6,7 @@ use crate::config::AppConfig;
 use crate::detailer::{
     run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions,
 };
-use crate::engine::{is_server_alive, EngineState};
+use crate::engine::{ensure_engine_circular_mode, is_server_alive, EngineState};
 use crate::pipeline::{
     build_lora_json, fetch_resolved_models, resolve_seed, run_full_generation_sync,
     save_png_and_meta, GenerateRequest, GenerationMeta, HiresOptions, LoraSelection,
@@ -107,7 +107,9 @@ pub fn tool_definitions() -> Value {
                     "hires_upscaler": { "type": "string", "description": "Hires upscaler (e.g. '4x-AnimeSharp', 'RealESRGAN_x2', 'Latent')." },
                     "hires_denoise": { "type": "number", "description": "Hires Fix denoising strength (default 0.45)." },
                     "face_fix": { "type": "boolean", "description": "Auto-detect and refine faces after generation (default false)." },
-                    "hand_fix": { "type": "boolean", "description": "Auto-detect and refine hands after generation (default false)." }
+                    "hand_fix": { "type": "boolean", "description": "Auto-detect and refine hands after generation (default false)." },
+                    "vae_tiling": { "type": "boolean", "description": "Enable spatial VAE tiling to save VRAM on high-resolution outputs (default false)." },
+                    "circular_mode": { "type": "string", "enum": ["none", "both", "x", "y"], "description": "Seamless tileable texture generation via circular padding: 'none' (default), 'both' (XY seamless), 'x' (horizontal), or 'y' (vertical)." }
                 },
                 "required": ["prompt"]
             }
@@ -497,6 +499,18 @@ async fn handle_tool_call(
                 }
             }
 
+            let vae_tiling = args
+                .get("vae_tiling")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(cfg.vae_tiling);
+            let circular_mode = args
+                .get("circular_mode")
+                .and_then(|v| v.as_str())
+                .unwrap_or("none")
+                .to_string();
+
+            ensure_engine_circular_mode(&ctx.engine, &cfg, &ctx.client, &circular_mode).await?;
+
             let req = GenerateRequest {
                 prompt,
                 negative_prompt,
@@ -524,6 +538,8 @@ async fn handle_tool_call(
                 hires,
                 face_fix,
                 hand_fix,
+                vae_tiling,
+                circular_mode,
             };
 
             ctx.emit_activity(json!({
@@ -812,6 +828,8 @@ async fn handle_tool_call(
                 control_net_label: None,
                 control_type: None,
                 control_strength: None,
+                vae_tiling: false,
+                circular_mode: None,
             };
 
             let item = save_png_and_meta(

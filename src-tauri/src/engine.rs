@@ -21,6 +21,7 @@ pub struct ServerStatus {
     pub base_url: String,
     pub error: Option<String>,
     pub engine_path: String,
+    pub circular_mode: String, // "none" | "both" | "x" | "y"
 }
 
 pub struct EngineState {
@@ -29,7 +30,17 @@ pub struct EngineState {
     pub port: u16,
     pub error: Option<String>,
     pub engine_path: String,
+    pub circular_mode: String,
     pub logs: VecDeque<String>,
+}
+
+pub fn normalize_circular_mode(raw: &str) -> &'static str {
+    match raw.trim().to_lowercase().as_str() {
+        "both" | "xy" | "all" | "circular" => "both",
+        "x" | "horizontal" | "circularx" => "x",
+        "y" | "vertical" | "circulary" => "y",
+        _ => "none",
+    }
 }
 
 impl EngineState {
@@ -44,6 +55,7 @@ impl EngineState {
             port: cfg.port,
             error: None,
             engine_path,
+            circular_mode: "none".to_string(),
             logs: VecDeque::with_capacity(MAX_LOG_LINES),
         }
     }
@@ -62,6 +74,7 @@ impl EngineState {
             base_url: format!("http://127.0.0.1:{}", self.port),
             error: self.error.clone(),
             engine_path: self.engine_path.clone(),
+            circular_mode: self.circular_mode.clone(),
         }
     }
 }
@@ -92,6 +105,34 @@ pub async fn start_engine(
     cfg: &AppConfig,
     client: &reqwest::Client,
 ) -> Result<ServerStatus, String> {
+    let cur_mode = engine.lock().await.circular_mode.clone();
+    start_engine_with_circular(engine, cfg, client, &cur_mode).await
+}
+
+pub async fn ensure_engine_circular_mode(
+    engine: &Arc<Mutex<EngineState>>,
+    cfg: &AppConfig,
+    client: &reqwest::Client,
+    requested_mode: &str,
+) -> Result<(), String> {
+    let target = normalize_circular_mode(requested_mode);
+    let needs_restart = {
+        let g = engine.lock().await;
+        g.state != "ready" || g.circular_mode != target
+    };
+    if needs_restart {
+        start_engine_with_circular(engine, cfg, client, target).await?;
+    }
+    Ok(())
+}
+
+pub async fn start_engine_with_circular(
+    engine: &Arc<Mutex<EngineState>>,
+    cfg: &AppConfig,
+    client: &reqwest::Client,
+    circular_mode: &str,
+) -> Result<ServerStatus, String> {
+    let norm_circular = normalize_circular_mode(circular_mode).to_string();
     stop_engine(engine).await;
 
     let exe_path = PathBuf::from(&cfg.engine_dir).join("sd-server.exe");
@@ -130,6 +171,11 @@ pub async fn start_engine(
         args.push(cfg.upscaler_dir.trim().to_string());
     }
 
+    if !cfg.embd_dir.trim().is_empty() && PathBuf::from(cfg.embd_dir.trim()).exists() {
+        args.push("--embd-dir".into());
+        args.push(cfg.embd_dir.trim().to_string());
+    }
+
     if cfg.offload_to_cpu {
         args.push("--offload-to-cpu".into());
     }
@@ -141,6 +187,15 @@ pub async fn start_engine(
     }
     if cfg.flash_attn {
         args.push("--diffusion-fa".into());
+    }
+    if cfg.vae_tiling {
+        args.push("--vae-tiling".into());
+    }
+    match norm_circular.as_str() {
+        "both" => args.push("--circular".into()),
+        "x" => args.push("--circularx".into()),
+        "y" => args.push("--circulary".into()),
+        _ => {}
     }
     for extra in &cfg.extra_args {
         let t = extra.trim();
@@ -175,6 +230,7 @@ pub async fn start_engine(
         guard.port = cfg.port;
         guard.error = None;
         guard.engine_path = exe_path.to_string_lossy().to_string();
+        guard.circular_mode = norm_circular.clone();
         guard.push_log(format!(
             "[sngtoo] launching {} {}",
             exe_path.display(),

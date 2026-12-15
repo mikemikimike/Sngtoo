@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, RotateCw, Save, Trash2, X } from "lucide-react";
+import { Download, Loader2, Plus, RefreshCw, RotateCw, Save, Trash2, X } from "lucide-react";
 import {
   LANGUAGES,
   previewFilenameTemplate,
@@ -8,9 +8,30 @@ import {
 } from "../i18n";
 import type { AppConfig } from "../types";
 
+export interface UpdateSummary {
+  version: string;
+  body?: string | null;
+}
+
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "installing"
+  | "error";
+
 interface Props {
   config: AppConfig;
   t: TranslationDict;
+  appVersion: string;
+  updateStatus: UpdateStatus;
+  updateInfo: UpdateSummary | null;
+  updateProgress: number | null;
+  updateError: string | null;
+  onCheckUpdate: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
   onClose: () => void;
   onSave: (config: AppConfig, restart: boolean) => Promise<void>;
 }
@@ -26,7 +47,19 @@ const TEMPLATE_TOKENS = [
   "{day}",
 ];
 
-export function SettingsModal({ config, t, onClose, onSave }: Props) {
+export function SettingsModal({
+  config,
+  t,
+  appVersion,
+  updateStatus,
+  updateInfo,
+  updateProgress,
+  updateError,
+  onCheckUpdate,
+  onInstallUpdate,
+  onClose,
+  onSave,
+}: Props) {
   const [draft, setDraft] = useState<AppConfig>({
     ...config,
     modelDirs: [...config.modelDirs],
@@ -220,6 +253,20 @@ export function SettingsModal({ config, t, onClose, onSave }: Props) {
             />
           </div>
 
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-400">
+              {t.embdDirLabel}
+            </label>
+            <input
+              value={draft.embdDir ?? ""}
+              onChange={(e) =>
+                setDraft({ ...draft, embdDir: e.target.value })
+              }
+              placeholder="E:\Projects\ComfyUI\models\embeddings"
+              className="w-full rounded-lg border border-white/10 bg-[#0e0f12] px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-zinc-400">
@@ -348,7 +395,112 @@ export function SettingsModal({ config, t, onClose, onSave }: Props) {
                 />
                 {t.clipCpu}
               </label>
+              <label className="col-span-2 flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.vaeTiling)}
+                  onChange={(e) =>
+                    setDraft({ ...draft, vaeTiling: e.target.checked })
+                  }
+                />
+                {t.vaeTilingSetting}
+              </label>
             </div>
+          </div>
+
+          {/* App Updates */}
+          <div className="rounded-lg border border-white/8 bg-[#0e0f12] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-zinc-200">
+                  {t.appUpdatesTitle}
+                </div>
+                <div className="text-[11px] text-zinc-500">
+                  {t.currentVersion}:{" "}
+                  <span className="font-mono text-zinc-300">
+                    v{appVersion || "0.2.0"}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {updateStatus === "available" && updateInfo && (
+                  <button
+                    type="button"
+                    onClick={onInstallUpdate}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-400"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {t.installAndRestart}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    updateStatus === "checking" ||
+                    updateStatus === "downloading" ||
+                    updateStatus === "installing"
+                  }
+                  onClick={onCheckUpdate}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10 disabled:opacity-50"
+                >
+                  {updateStatus === "checking" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  {updateStatus === "checking"
+                    ? t.checkingUpdates
+                    : t.checkForUpdates}
+                </button>
+              </div>
+            </div>
+
+            {updateStatus === "up_to_date" && (
+              <div className="text-[11px] text-emerald-300">{t.upToDate}</div>
+            )}
+            {updateStatus === "available" && updateInfo && (
+              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-2 text-[11px] text-emerald-200">
+                <div className="font-medium">
+                  {t.updateAvailable}: v{updateInfo.version}
+                </div>
+                {updateInfo.body && (
+                  <div className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap text-[10px] text-zinc-300">
+                    {updateInfo.body}
+                  </div>
+                )}
+              </div>
+            )}
+            {(updateStatus === "downloading" || updateStatus === "installing") && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-indigo-300">
+                  <span>
+                    {updateStatus === "installing"
+                      ? t.installingUpdate
+                      : t.downloadingUpdate}
+                  </span>
+                  {updateProgress !== null && (
+                    <span className="font-mono">{updateProgress}%</span>
+                  )}
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full bg-indigo-400 transition-all"
+                    style={{
+                      width: `${
+                        updateStatus === "installing"
+                          ? 100
+                          : updateProgress ?? 20
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            {updateStatus === "error" && updateError && (
+              <div className="rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300">
+                {t.updateCheckFailed}: {updateError}
+              </div>
+            )}
           </div>
         </div>
 

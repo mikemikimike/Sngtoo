@@ -30,6 +30,8 @@ pub fn run() {
     };
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(move |app| {
             let eng = Arc::clone(&engine);
@@ -56,6 +58,7 @@ pub fn run() {
             commands::delete_preset,
             commands::get_server_status,
             commands::restart_server,
+            commands::prepare_for_update,
             commands::get_logs,
             commands::get_mcp_info,
             commands::get_catalog,

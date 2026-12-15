@@ -127,6 +127,36 @@ export interface TranslationDict {
   brush: string;
   clearMask: string;
   replace: string;
+  invertMask: string;
+  invertMaskHint: string;
+  outpaintExpand: string;
+  outpaintTitle: string;
+  expandTop: string;
+  expandBottom: string;
+  expandLeft: string;
+  expandRight: string;
+  expandAll: string;
+  expandWide: string;
+  expandTall: string;
+  resetExpand: string;
+  maskFeather: string;
+  maskFeatherHint: string;
+  outpaintAction: string;
+
+  // Seamless Tiling, VAE Tiling, Extra Model Slots
+  seamlessTiling: string;
+  seamlessOff: string;
+  seamlessBoth: string;
+  seamlessX: string;
+  seamlessY: string;
+  seamlessHint: string;
+  vaeTilingLabel: string;
+  vaeTilingHint: string;
+  vaeTilingSetting: string;
+  embdDirLabel: string;
+  clipLSlot: string;
+  clipGSlot: string;
+  t5xxlSlot: string;
 
   // Draft / Img2Img / ControlNet / OpenPose
   draftSourceImage: string;
@@ -217,6 +247,20 @@ export interface TranslationDict {
   lines: string;
   copy: string;
   noLogs: string;
+
+  // Auto Updater
+  appUpdatesTitle: string;
+  currentVersion: string;
+  checkForUpdates: string;
+  checkingUpdates: string;
+  upToDate: string;
+  updateAvailable: string;
+  installAndRestart: string;
+  downloadingUpdate: string;
+  installingUpdate: string;
+  updateCheckFailed: string;
+  updateLater: string;
+  releaseNotes: string;
 }
 
 const en: TranslationDict = {
@@ -322,13 +366,42 @@ const en: TranslationDict = {
   openFolder: "Open Folder",
   noMetadata: "No metadata",
 
-  loadInpaintTitle: "Load an image to Inpaint",
-  loadInpaintDesc: "Click to choose a file, or click \"Inpaint\" on any image in your gallery.",
+  loadInpaintTitle: "Load an image to Inpaint / Outpaint",
+  loadInpaintDesc: "Drag & drop, press Ctrl+V, click to browse, or click \"Inpaint\" on any image in your gallery.",
   paintMask: "Paint Mask",
   erase: "Erase",
   brush: "Brush",
   clearMask: "Clear Mask",
   replace: "Replace",
+  invertMask: "Invert",
+  invertMaskHint: "Keep painted area and regenerate everything else (great for background swaps).",
+  outpaintExpand: "Expand",
+  outpaintTitle: "Outpaint Canvas",
+  expandTop: "Top",
+  expandBottom: "Bottom",
+  expandLeft: "Left",
+  expandRight: "Right",
+  expandAll: "All",
+  expandWide: "+Wide",
+  expandTall: "+Tall",
+  resetExpand: "Reset",
+  maskFeather: "Feather",
+  maskFeatherHint: "Softens mask edges for seamless blending.",
+  outpaintAction: "Outpaint / Inpaint Canvas",
+
+  seamlessTiling: "Seamless Texture",
+  seamlessOff: "Off",
+  seamlessBoth: "XY Tile",
+  seamlessX: "X Only",
+  seamlessY: "Y Only",
+  seamlessHint: "Enables circular padding (--circular) for tileable game textures & patterns.",
+  vaeTilingLabel: "VAE Tiling",
+  vaeTilingHint: "Decode/encode VAE in spatial tiles to prevent OOM on large or outpainted images.",
+  vaeTilingSetting: "Default VAE Tiling (--vae-tiling)",
+  embdDirLabel: "Textual Inversion Embeddings Folder (--embd-dir, SD1.5 / SDXL)",
+  clipLSlot: "CLIP-L",
+  clipGSlot: "CLIP-G",
+  t5xxlSlot: "T5-XXL",
 
   draftSourceImage: "Image",
   draftSourceSketch: "Sketch Pad",
@@ -415,6 +488,19 @@ const en: TranslationDict = {
   lines: "lines",
   copy: "Copy",
   noLogs: "No log output yet.",
+
+  appUpdatesTitle: "App Updates",
+  currentVersion: "Current version",
+  checkForUpdates: "Check for Updates",
+  checkingUpdates: "Checking...",
+  upToDate: "You are on the latest version.",
+  updateAvailable: "Update available",
+  installAndRestart: "Download & Restart",
+  downloadingUpdate: "Downloading update...",
+  installingUpdate: "Installing & restarting...",
+  updateCheckFailed: "Update check failed",
+  updateLater: "Later",
+  releaseNotes: "Release Notes",
 };
 
 const zhTW: TranslationDict = {
@@ -520,13 +606,42 @@ const zhTW: TranslationDict = {
   openFolder: "開啟資料夾",
   noMetadata: "無中繼資料",
 
-  loadInpaintTitle: "載入要局部重繪的圖片",
-  loadInpaintDesc: "點擊選擇圖片檔案，或直接從下方圖庫點選「重繪」。",
+  loadInpaintTitle: "載入要局部重繪／擴圖的圖片",
+  loadInpaintDesc: "可拖放檔案、按 Ctrl+V 貼上、點擊選取，或從下方圖庫點選「重繪」。",
   paintMask: "塗抹遮罩",
   erase: "橡皮擦",
   brush: "筆刷",
   clearMask: "清除遮罩",
   replace: "更換圖片",
+  invertMask: "反轉遮罩",
+  invertMaskHint: "保留塗抹區域、重繪其餘背景（適合保留主體換背景）。",
+  outpaintExpand: "擴展畫布",
+  outpaintTitle: "外繪擴圖（Outpaint）",
+  expandTop: "上",
+  expandBottom: "下",
+  expandLeft: "左",
+  expandRight: "右",
+  expandAll: "四邊",
+  expandWide: "橫向加寬",
+  expandTall: "縱向加高",
+  resetExpand: "重設",
+  maskFeather: "遮罩羽化",
+  maskFeatherHint: "柔化遮罩邊緣，讓接縫過渡更自然。",
+  outpaintAction: "執行擴圖／重繪",
+
+  seamlessTiling: "無縫貼圖（Seamless）",
+  seamlessOff: "關閉",
+  seamlessBoth: "四方連續",
+  seamlessX: "左右連續",
+  seamlessY: "上下連續",
+  seamlessHint: "啟用循環邊界填充（--circular），可直接生成無縫材質貼圖（切換模式會快速重載引擎）。",
+  vaeTilingLabel: "VAE 分塊解碼（省顯存）",
+  vaeTilingHint: "高解析度算圖、Hires Fix 或大幅擴圖時可防止爆 VRAM。",
+  vaeTilingSetting: "預設啟用 VAE 分塊（--vae-tiling）",
+  embdDirLabel: "Textual Inversion 嵌入詞資料夾（--embd-dir，適用 SD1.5 / SDXL）",
+  clipLSlot: "CLIP-L",
+  clipGSlot: "CLIP-G",
+  t5xxlSlot: "T5-XXL",
 
   draftSourceImage: "圖片草稿",
   draftSourceSketch: "塗鴉板",
@@ -613,6 +728,19 @@ const zhTW: TranslationDict = {
   lines: "行",
   copy: "複製",
   noLogs: "目前尚無日誌輸出。",
+
+  appUpdatesTitle: "軟體更新",
+  currentVersion: "目前版本",
+  checkForUpdates: "檢查更新",
+  checkingUpdates: "檢查中...",
+  upToDate: "目前已是最新版本。",
+  updateAvailable: "發現新版本",
+  installAndRestart: "下載並重啟更新",
+  downloadingUpdate: "正在下載更新...",
+  installingUpdate: "正在安裝並重新啟動...",
+  updateCheckFailed: "檢查更新失敗",
+  updateLater: "稍後再說",
+  releaseNotes: "更新內容",
 };
 
 const ja: TranslationDict = {
@@ -718,13 +846,42 @@ const ja: TranslationDict = {
   openFolder: "フォルダを開く",
   noMetadata: "メタデータなし",
 
-  loadInpaintTitle: "修正する画像を読み込み",
-  loadInpaintDesc: "ファイルを選択するか、下のギャラリーから「部分修正」をクリックしてください。",
+  loadInpaintTitle: "修正・拡張する画像を読み込み",
+  loadInpaintDesc: "ドラッグ＆ドロップ、Ctrl+V 貼付、ファイル選択、またはギャラリーから「部分修正」を選択。",
   paintMask: "マスク描画",
   erase: "消しゴム",
   brush: "ブラシ",
   clearMask: "マスク消去",
   replace: "画像を変更",
+  invertMask: "マスク反転",
+  invertMaskHint: "塗った領域を残して周囲を再生成します（背景差し替えに最適）。",
+  outpaintExpand: "キャンバス拡張",
+  outpaintTitle: "アウトペイント拡張",
+  expandTop: "上",
+  expandBottom: "下",
+  expandLeft: "左",
+  expandRight: "右",
+  expandAll: "全方向",
+  expandWide: "横拡張",
+  expandTall: "縦拡張",
+  resetExpand: "リセット",
+  maskFeather: "ぼかし",
+  maskFeatherHint: "マスク境界をぼかして自然になじませます。",
+  outpaintAction: "拡張・部分修正を実行",
+
+  seamlessTiling: "シームレステクスチャ",
+  seamlessOff: "オフ",
+  seamlessBoth: "XY 連続",
+  seamlessX: "X 軸のみ",
+  seamlessY: "Y 軸のみ",
+  seamlessHint: "循環パディング (--circular) を有効化し、継ぎ目のないテクスチャを生成します。",
+  vaeTilingLabel: "VAE タイリング (省 VRAM)",
+  vaeTilingHint: "高解像度やアウトペイント時の VRAM 不足を防ぎます。",
+  vaeTilingSetting: "VAE タイリングを既定で有効 (--vae-tiling)",
+  embdDirLabel: "Textual Inversion フォルダ (--embd-dir, SD1.5 / SDXL)",
+  clipLSlot: "CLIP-L",
+  clipGSlot: "CLIP-G",
+  t5xxlSlot: "T5-XXL",
 
   draftSourceImage: "画像下書き",
   draftSourceSketch: "スケッチ",
@@ -811,6 +968,19 @@ const ja: TranslationDict = {
   lines: "行",
   copy: "コピー",
   noLogs: "ログはまだありません。",
+
+  appUpdatesTitle: "アップデート",
+  currentVersion: "現在のバージョン",
+  checkForUpdates: "更新を確認",
+  checkingUpdates: "確認中...",
+  upToDate: "最新バージョンです。",
+  updateAvailable: "新しいバージョンがあります",
+  installAndRestart: "ダウンロードして再起動",
+  downloadingUpdate: "アップデートをダウンロード中...",
+  installingUpdate: "インストールして再起動中...",
+  updateCheckFailed: "更新の確認に失敗しました",
+  updateLater: "後で",
+  releaseNotes: "リリースノート",
 };
 
 const DICTS: Record<LanguageCode, TranslationDict> = {
