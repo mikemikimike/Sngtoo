@@ -21,6 +21,7 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Images,
+  Info,
   Layers,
   ListOrdered,
   Loader2,
@@ -369,6 +370,8 @@ export default function App() {
   const [showMcp, setShowMcp] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showApplyMenu, setShowApplyMenu] = useState(false);
+  const [showPromptHelp, setShowPromptHelp] = useState(false);
+  const promptHelpRef = useRef<HTMLDivElement | null>(null);
   const [genQueue, setGenQueue] = useState<QueuedGeneration[]>([]);
   const [showQueueList, setShowQueueList] = useState(false);
   const submittingRef = useRef(false);
@@ -1324,6 +1327,7 @@ export default function App() {
         setShowSettings(false);
         setShowMcp(false);
         setShowApplyMenu(false);
+        setShowPromptHelp(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1343,6 +1347,20 @@ export default function App() {
     window.addEventListener("mousedown", onPointerDown);
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, [showApplyMenu]);
+
+  useEffect(() => {
+    if (!showPromptHelp) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        promptHelpRef.current &&
+        !promptHelpRef.current.contains(e.target as Node)
+      ) {
+        setShowPromptHelp(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [showPromptHelp]);
 
   useEffect(() => {
     setShowApplyMenu(false);
@@ -2093,16 +2111,91 @@ export default function App() {
                 <>
                   <div className="space-y-2">
                     <div className="relative flex items-center justify-between">
-                      <label className="text-xs font-medium tracking-wide text-zinc-400">
-                        {mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
-                      </label>
+                      <div
+                        ref={promptHelpRef}
+                        className="relative flex items-center gap-1.5"
+                      >
+                        <label className="text-xs font-medium tracking-wide text-zinc-400">
+                          {mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPromptHelp((v) => !v);
+                            setShowPresets(false);
+                          }}
+                          aria-label={t.promptHelpTitle}
+                          aria-expanded={showPromptHelp}
+                          title={t.promptHelpTitle}
+                          className={`inline-flex items-center justify-center rounded-full p-0.5 transition ${
+                            showPromptHelp
+                              ? "text-indigo-300"
+                              : "text-zinc-500 hover:text-zinc-300"
+                          }`}
+                        >
+                          <Info className="h-3.5 w-3.5" />
+                        </button>
+
+                        {showPromptHelp && (
+                          <div className="absolute top-full left-0 z-40 mt-1.5 w-80 max-w-[calc(100vw-110px)] rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
+                            <div className="mb-2.5 flex items-center justify-between">
+                              <span className="text-xs font-semibold text-white">
+                                {t.promptHelpTitle}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setShowPromptHelp(false)}
+                                className="text-zinc-400 hover:text-white"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <ul className="space-y-2 text-xs">
+                              <li className="flex flex-col gap-0.5">
+                                <div className="flex items-center gap-1 font-mono text-2xs text-indigo-300">
+                                  <span className="rounded bg-white/6 px-1.5 py-0.5">//</span>
+                                  <span className="rounded bg-white/6 px-1.5 py-0.5">#</span>
+                                  <span className="rounded bg-white/6 px-1.5 py-0.5">/* */</span>
+                                </div>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpComments}
+                                </span>
+                              </li>
+                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                  Ctrl + /
+                                </span>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpToggleComment}
+                                </span>
+                              </li>
+                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                  Ctrl + Enter
+                                </span>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpGenerate}
+                                </span>
+                              </li>
+                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                  (tag:1.2)
+                                </span>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpWeight}
+                                </span>
+                              </li>
+                            </ul>
+                          </div>
+                        )}
+                      </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-xs text-zinc-600">Ctrl+Enter</span>
                         <button
                           type="button"
                           onClick={() => {
                             setShowPresets((v) => !v);
                             setShowComponents(false);
+                            setShowPromptHelp(false);
                           }}
                           className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium transition ${
                             showPresets

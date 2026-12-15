@@ -42,6 +42,11 @@ export interface TranslationDict {
   // Prompt tab
   promptLabel: string;
   inpaintPromptLabel: string;
+  promptHelpTitle: string;
+  promptHelpComments: string;
+  promptHelpToggleComment: string;
+  promptHelpGenerate: string;
+  promptHelpWeight: string;
   promptPlaceholderAnima: string;
   promptPlaceholderSdxl: string;
   promptPlaceholderInpaint: string;
@@ -326,6 +331,11 @@ const en: TranslationDict = {
 
   promptLabel: "Prompt",
   inpaintPromptLabel: "Inpaint Prompt",
+  promptHelpTitle: "Prompt tips",
+  promptHelpComments: "Line & block comments (stripped before generation and never saved in PNG)",
+  promptHelpToggleComment: "Toggle // comment on current or selected lines",
+  promptHelpGenerate: "Generate now, or add to queue while busy",
+  promptHelpWeight: "Adjust tag emphasis, e.g. (eyes:1.2) or (blur:0.8)",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "Describe what should replace the painted area...",
@@ -597,6 +607,11 @@ const zhTW: TranslationDict = {
 
   promptLabel: "正向提示詞",
   inpaintPromptLabel: "局部重繪提示詞",
+  promptHelpTitle: "提示詞輸入說明",
+  promptHelpComments: "支援行註解與區塊註解（算圖前會自動移除，不會存進 PNG）",
+  promptHelpToggleComment: "快速註解／取消註解目前行或選取行",
+  promptHelpGenerate: "立即算圖（算圖中會自動加入佇列）",
+  promptHelpWeight: "括號權重調整，例：(eyes:1.2)、(blur:0.8)",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "描述要替換塗抹區域的內容...",
@@ -868,6 +883,11 @@ const ja: TranslationDict = {
 
   promptLabel: "プロンプト",
   inpaintPromptLabel: "インペイントプロンプト",
+  promptHelpTitle: "プロンプト入力のヒント",
+  promptHelpComments: "行・ブロックコメント対応（生成前に自動除去され PNG に残りません）",
+  promptHelpToggleComment: "現在行または選択行の // コメントを切り替え",
+  promptHelpGenerate: "すぐに生成（生成中はキューに追加）",
+  promptHelpWeight: "重み付け構文：例 (eyes:1.2) / (blur:0.8)",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "マスク領域に描く内容を入力...",
