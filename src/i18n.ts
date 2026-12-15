@@ -218,6 +218,14 @@ export interface TranslationDict {
 
   // Settings Modal
   settingsTitle: string;
+  settingsTabGeneral: string;
+  settingsTabPaths: string;
+  settingsTabEngine: string;
+  settingsTabSystem: string;
+  settingsAppearance: string;
+  settingsOutput: string;
+  settingsAdvancedEngine: string;
+  settingsRestartNote: string;
   languageLabel: string;
   uiScaleLabel: string;
   modelDirsLabel: string;
@@ -471,7 +479,15 @@ const en: TranslationDict = {
   generateFromDraft: "Generate from Draft",
   img2imgNeedInput: "Add a draft image, draw a sketch/pose, enable ControlNet, or add a reference image first.",
 
-  settingsTitle: "Settings & Paths",
+  settingsTitle: "Settings",
+  settingsTabGeneral: "General",
+  settingsTabPaths: "Models & Paths",
+  settingsTabEngine: "Engine",
+  settingsTabSystem: "MCP & Updates",
+  settingsAppearance: "Appearance",
+  settingsOutput: "Output & Naming",
+  settingsAdvancedEngine: "Port & CLI Flags",
+  settingsRestartNote: "Path, port, and engine flag changes require restarting the engine.",
   languageLabel: "Language / 語言 / 言語",
   uiScaleLabel: "Text size",
   modelDirsLabel: "Model Directories (read-only ComfyUI layout supported)",
@@ -722,7 +738,15 @@ const zhTW: TranslationDict = {
   generateFromDraft: "依草稿開始算圖",
   img2imgNeedInput: "請先載入草稿圖片、繪製塗鴉／骨架、啟用 ControlNet，或加入參考圖。",
 
-  settingsTitle: "設定與路徑",
+  settingsTitle: "設定",
+  settingsTabGeneral: "一般設定",
+  settingsTabPaths: "模型與路徑",
+  settingsTabEngine: "引擎與效能",
+  settingsTabSystem: "MCP 與更新",
+  settingsAppearance: "外觀",
+  settingsOutput: "輸出與命名",
+  settingsAdvancedEngine: "連接埠與進階參數",
+  settingsRestartNote: "變更模型路徑、連接埠或引擎參數後，請使用「儲存並重啟引擎」。",
   languageLabel: "介面語言",
   uiScaleLabel: "文字大小",
   modelDirsLabel: "模型資料夾（唯讀相容 ComfyUI 目錄結構）",
@@ -973,7 +997,15 @@ const ja: TranslationDict = {
   generateFromDraft: "下書きから生成",
   img2imgNeedInput: "下書き画像、スケッチ／ポーズ、ControlNet、または参照画像を用意してください。",
 
-  settingsTitle: "設定・パス",
+  settingsTitle: "設定",
+  settingsTabGeneral: "一般",
+  settingsTabPaths: "モデル・パス",
+  settingsTabEngine: "エンジン",
+  settingsTabSystem: "MCP・更新",
+  settingsAppearance: "外観",
+  settingsOutput: "出力・ファイル名",
+  settingsAdvancedEngine: "ポート・起動引数",
+  settingsRestartNote: "パス・ポート・エンジン引数の変更はエンジン再起動後に反映されます。",
   languageLabel: "表示言語",
   uiScaleLabel: "文字サイズ",
   modelDirsLabel: "モデルフォルダ（ComfyUI 構成を読み取り専用で参照）",
