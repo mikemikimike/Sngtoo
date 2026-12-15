@@ -52,7 +52,7 @@ export function LogsDrawer({ t, onClose }: Props) {
             <span className="text-xs font-semibold text-zinc-200">
               {t.logsTitle}
             </span>
-            <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+            <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-xs text-zinc-400">
               {logs.length} {t.lines}
             </span>
           </div>
@@ -82,7 +82,7 @@ export function LogsDrawer({ t, onClose }: Props) {
             </button>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+        <div className="flex-1 overflow-y-auto p-3 font-mono text-sm leading-relaxed text-zinc-300">
           {logs.length === 0 ? (
             <div className="text-zinc-500">{t.noLogs}</div>
           ) : (

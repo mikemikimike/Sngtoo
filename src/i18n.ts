@@ -110,6 +110,13 @@ export interface TranslationDict {
   // Image hover actions
   reuseSeed: string;
   reuseAll: string;
+  applySettings: string;
+  applyAllWithSeed: string;
+  applyAllRandomSeed: string;
+  applyPromptOnly: string;
+  applySeedOnly: string;
+  settingsApplied: string;
+  applyModelMissing: string;
   showInExplorer: string;
   delete: string;
 
@@ -212,6 +219,7 @@ export interface TranslationDict {
   // Settings Modal
   settingsTitle: string;
   languageLabel: string;
+  uiScaleLabel: string;
   modelDirsLabel: string;
   add: string;
   upscalerDirLabel: string;
@@ -237,6 +245,9 @@ export interface TranslationDict {
   mcpModalDesc: string;
   listening: string;
   disabled: string;
+  mcpServer: string;
+  mcpStopped: string;
+  mcpToggleHint: string;
   mcpConfigSnippet: string;
   copyJson: string;
   copied: string;
@@ -358,6 +369,13 @@ const en: TranslationDict = {
 
   reuseSeed: "Seed",
   reuseAll: "Reuse",
+  applySettings: "Apply settings",
+  applyAllWithSeed: "All settings (same seed)",
+  applyAllRandomSeed: "All settings (random seed)",
+  applyPromptOnly: "Prompts only",
+  applySeedOnly: "Seed only",
+  settingsApplied: "Applied generation settings from this image",
+  applyModelMissing: "Original model not found ({model}); other settings applied",
   showInExplorer: "Show in Explorer",
   delete: "Delete",
 
@@ -455,6 +473,7 @@ const en: TranslationDict = {
 
   settingsTitle: "Settings & Paths",
   languageLabel: "Language / 語言 / 言語",
+  uiScaleLabel: "Text size",
   modelDirsLabel: "Model Directories (read-only ComfyUI layout supported)",
   add: "Add",
   upscalerDirLabel: "Upscaler Models Folder (4x-AnimeSharp.pth, RealESRGAN_x2.pth, ...)",
@@ -479,6 +498,9 @@ const en: TranslationDict = {
   mcpModalDesc: "Sngtoo hosts a built-in Streamable HTTP MCP server directly inside the app. It is only available while Sngtoo is open, and shuts down automatically when you close the window.",
   listening: "Listening",
   disabled: "Disabled",
+  mcpServer: "MCP server",
+  mcpStopped: "Stopped",
+  mcpToggleHint: "Turn the built-in MCP server on or off (takes effect immediately)",
   mcpConfigSnippet: "MCP Config Snippet",
   copyJson: "Copy JSON",
   copied: "Copied",
@@ -598,6 +620,13 @@ const zhTW: TranslationDict = {
 
   reuseSeed: "種子碼",
   reuseAll: "套用參數",
+  applySettings: "套用設定",
+  applyAllWithSeed: "全部設定（相同種子碼）",
+  applyAllRandomSeed: "全部設定（隨機種子碼）",
+  applyPromptOnly: "僅提示詞",
+  applySeedOnly: "僅種子碼",
+  settingsApplied: "已套用這張圖的生成設定",
+  applyModelMissing: "找不到原本的模型（{model}），其餘設定已套用",
   showInExplorer: "在檔案總管中顯示",
   delete: "刪除",
 
@@ -695,6 +724,7 @@ const zhTW: TranslationDict = {
 
   settingsTitle: "設定與路徑",
   languageLabel: "介面語言",
+  uiScaleLabel: "文字大小",
   modelDirsLabel: "模型資料夾（唯讀相容 ComfyUI 目錄結構）",
   add: "新增",
   upscalerDirLabel: "放大模型資料夾（4x-AnimeSharp.pth、RealESRGAN_x2.pth 等）",
@@ -719,6 +749,9 @@ const zhTW: TranslationDict = {
   mcpModalDesc: "Sngtoo 內建 Streamable HTTP MCP 伺服器，僅在開啟 Sngtoo 桌面程式時啟用，關閉視窗即自動停止。",
   listening: "監聽中",
   disabled: "已停用",
+  mcpServer: "MCP 伺服器",
+  mcpStopped: "已停止",
+  mcpToggleHint: "開啟或關閉內建 MCP 伺服器（立即生效）",
   mcpConfigSnippet: "MCP 設定檔範例",
   copyJson: "複製 JSON",
   copied: "已複製",
@@ -838,6 +871,13 @@ const ja: TranslationDict = {
 
   reuseSeed: "シード",
   reuseAll: "設定を再利用",
+  applySettings: "設定を適用",
+  applyAllWithSeed: "すべての設定（同じシード）",
+  applyAllRandomSeed: "すべての設定（ランダムシード）",
+  applyPromptOnly: "プロンプトのみ",
+  applySeedOnly: "シードのみ",
+  settingsApplied: "この画像の生成設定を適用しました",
+  applyModelMissing: "元のモデル（{model}）が見つかりません。その他の設定は適用しました",
   showInExplorer: "エクスプローラーで表示",
   delete: "削除",
 
@@ -935,6 +975,7 @@ const ja: TranslationDict = {
 
   settingsTitle: "設定・パス",
   languageLabel: "表示言語",
+  uiScaleLabel: "文字サイズ",
   modelDirsLabel: "モデルフォルダ（ComfyUI 構成を読み取り専用で参照）",
   add: "追加",
   upscalerDirLabel: "アップスケーラーフォルダ（4x-AnimeSharp.pth など）",
@@ -959,6 +1000,9 @@ const ja: TranslationDict = {
   mcpModalDesc: "Sngtoo アプリ本体に Streamable HTTP MCP サーバーを内蔵しています。アプリ起動中のみ有効で、終了と同時に停止します。",
   listening: "待機中",
   disabled: "無効",
+  mcpServer: "MCP サーバー",
+  mcpStopped: "停止中",
+  mcpToggleHint: "内蔵 MCP サーバーのオン/オフ（即時反映）",
   mcpConfigSnippet: "MCP 設定スニペット",
   copyJson: "JSON をコピー",
   copied: "コピー済",

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, Loader2, Plus, RefreshCw, RotateCw, Save, Trash2, X } from "lucide-react";
 import {
   LANGUAGES,
@@ -7,6 +7,7 @@ import {
   type TranslationDict,
 } from "../i18n";
 import type { AppConfig } from "../types";
+import { applyUiScale, normalizeUiScale, UI_SCALE_OPTIONS } from "../utils/uiScale";
 
 export interface UpdateSummary {
   version: string;
@@ -66,11 +67,18 @@ export function SettingsModal({
     extraArgs: [...config.extraArgs],
     filenameTemplate: config.filenameTemplate || "{date}/{seq:5d}_{seed}",
     language: config.language || "en",
+    uiScale: normalizeUiScale(config.uiScale),
   });
   const [newDir, setNewDir] = useState("");
   const [extraText, setExtraText] = useState(config.extraArgs.join(" "));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Live-preview the text size while the modal is open; App re-applies the
+  // saved value when the modal closes.
+  useEffect(() => {
+    applyUiScale(draft.uiScale);
+  }, [draft.uiScale]);
 
   const addDir = () => {
     const trimmed = newDir.trim();
@@ -120,7 +128,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="w-[600px] max-w-[92vw] rounded-xl border border-white/10 bg-[#15171d] shadow-2xl"
+        className="w-[640px] max-w-[92vw] rounded-xl border border-white/10 bg-[#15171d] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-white/8 px-5 py-3.5">
@@ -168,6 +176,33 @@ export function SettingsModal({
             </div>
           </div>
 
+          {/* UI text size */}
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+              {t.uiScaleLabel}
+            </label>
+            <div className="grid grid-cols-4 gap-2">
+              {UI_SCALE_OPTIONS.map((scale) => {
+                const active = Math.abs((draft.uiScale ?? 1) - scale) < 0.001;
+                return (
+                  <button
+                    key={scale}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, uiScale: scale })}
+                    className={`rounded-lg border px-3 py-1.5 font-medium transition ${
+                      active
+                        ? "border-indigo-400/60 bg-indigo-500/20 text-white"
+                        : "border-white/10 bg-[#0e0f12] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
+                    }`}
+                    style={{ fontSize: `${Math.round(12 * scale)}px` }}
+                  >
+                    {Math.round(scale * 100)}%
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Save Path & Filename Template */}
           <div className="rounded-lg border border-white/8 bg-[#0e0f12] p-3 space-y-2">
             <label className="block text-xs font-medium text-zinc-300">
@@ -187,13 +222,13 @@ export function SettingsModal({
                   key={tok}
                   type="button"
                   onClick={() => appendToken(tok)}
-                  className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-indigo-400/40 hover:text-indigo-200"
+                  className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-xs text-zinc-300 hover:border-indigo-400/40 hover:text-indigo-200"
                 >
                   {tok}
                 </button>
               ))}
             </div>
-            <div className="text-[11px] text-zinc-400">
+            <div className="text-sm text-zinc-400">
               {t.filenamePreview}:{" "}
               <span className="font-mono text-indigo-300">
                 {previewFilenameTemplate(draft.filenameTemplate)}
@@ -415,7 +450,7 @@ export function SettingsModal({
                 <div className="text-xs font-medium text-zinc-200">
                   {t.appUpdatesTitle}
                 </div>
-                <div className="text-[11px] text-zinc-500">
+                <div className="text-sm text-zinc-500">
                   {t.currentVersion}:{" "}
                   <span className="font-mono text-zinc-300">
                     v{appVersion || "0.2.0"}
@@ -456,15 +491,15 @@ export function SettingsModal({
             </div>
 
             {updateStatus === "up_to_date" && (
-              <div className="text-[11px] text-emerald-300">{t.upToDate}</div>
+              <div className="text-sm text-emerald-300">{t.upToDate}</div>
             )}
             {updateStatus === "available" && updateInfo && (
-              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-2 text-[11px] text-emerald-200">
+              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-2 text-sm text-emerald-200">
                 <div className="font-medium">
                   {t.updateAvailable}: v{updateInfo.version}
                 </div>
                 {updateInfo.body && (
-                  <div className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap text-[10px] text-zinc-300">
+                  <div className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap text-xs text-zinc-300">
                     {updateInfo.body}
                   </div>
                 )}
@@ -472,7 +507,7 @@ export function SettingsModal({
             )}
             {(updateStatus === "downloading" || updateStatus === "installing") && (
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-indigo-300">
+                <div className="flex justify-between text-sm text-indigo-300">
                   <span>
                     {updateStatus === "installing"
                       ? t.installingUpdate
@@ -497,7 +532,7 @@ export function SettingsModal({
               </div>
             )}
             {updateStatus === "error" && updateError && (
-              <div className="rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300">
+              <div className="rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-sm text-red-300">
                 {t.updateCheckFailed}: {updateError}
               </div>
             )}

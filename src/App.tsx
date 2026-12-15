@@ -41,6 +41,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { applyUiScale } from "./utils/uiScale";
 import {
   DraftStudioCanvas,
   type DraftSourceMode,
@@ -315,6 +316,12 @@ export default function App() {
 
   const lang: LanguageCode = normalizeLang(config?.language);
   const t = useMemo(() => getDict(lang), [lang]);
+
+  // Apply the saved UI text size (re-applied when Settings closes so a
+  // cancelled live preview is reverted).
+  useEffect(() => {
+    applyUiScale(config?.uiScale);
+  }, [config?.uiScale, showSettings]);
 
   const switchLanguage = async (nextLang: LanguageCode) => {
     if (!config) return;
@@ -1361,7 +1368,7 @@ export default function App() {
             <span className="text-sm font-semibold tracking-tight text-white">
               Sngtoo
             </span>
-            <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+            <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-xs text-zinc-400">
               v{appVersion}
             </span>
           </div>
@@ -1455,7 +1462,7 @@ export default function App() {
                   setShowComponents((v) => !v);
                   setShowPresets(false);
                 }}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-sm font-medium transition ${
                   showComponents
                     ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
                     : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
@@ -1474,7 +1481,7 @@ export default function App() {
                   setShowPresets((v) => !v);
                   setShowComponents(false);
                 }}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-sm font-medium transition ${
                   showPresets
                     ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
                     : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
@@ -1509,7 +1516,7 @@ export default function App() {
                           <div className="text-xs font-medium text-zinc-200">
                             {p.name}
                           </div>
-                          <div className="text-[10px] text-zinc-500">
+                          <div className="text-xs text-zinc-500">
                             {p.width}×{p.height} · {p.steps}st · CFG {p.cfgScale}
                             {p.hiresEnabled ? " · Hires" : ""}
                             {p.faceFixEnabled ? " · Face" : ""}
@@ -1591,7 +1598,7 @@ export default function App() {
                     };
                     return (
                       <div key={slotId}>
-                        <label className="mb-1 block text-[11px] text-zinc-400">
+                        <label className="mb-1 block text-sm text-zinc-400">
                           {slotLabels[slotId]}
                         </label>
                         <select
@@ -1627,7 +1634,7 @@ export default function App() {
           {updateStatus === "available" && updateInfo && (
             <button
               onClick={() => setShowUpdateModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/30"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-sm font-medium text-emerald-200 transition hover:bg-emerald-500/30"
               title={`${t.updateAvailable}: v${updateInfo.version}`}
             >
               <Download className="h-3 w-3" />
@@ -1635,13 +1642,13 @@ export default function App() {
             </button>
           )}
           {/* Quick Language Selector */}
-          <div className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-[11px] text-zinc-300">
+          <div className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-sm text-zinc-300">
             <Globe className="h-3 w-3 text-zinc-500" />
             <select
               value={lang}
               onChange={(e) => switchLanguage(e.target.value as LanguageCode)}
               aria-label={t.languageLabel}
-              className="cursor-pointer bg-transparent text-[11px] text-zinc-200 outline-none"
+              className="cursor-pointer bg-transparent text-sm text-zinc-200 outline-none"
             >
               {LANGUAGES.map((l) => (
                 <option
@@ -1657,7 +1664,7 @@ export default function App() {
 
           <button
             onClick={() => setShowMcp(true)}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium transition ${
               mcpRunning
                 ? "border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-sm shadow-violet-500/20"
                 : "border-white/10 bg-white/5 text-zinc-200 hover:border-indigo-400/40 hover:bg-indigo-500/10"
@@ -1678,7 +1685,7 @@ export default function App() {
           </button>
 
           <div
-            className="flex items-center gap-1.5 rounded-full border border-white/8 bg-[#0c0d11] px-2.5 py-1 text-[11px]"
+            className="flex items-center gap-1.5 rounded-full border border-white/8 bg-[#0c0d11] px-2.5 py-1 text-sm"
             title={serverStatus.enginePath}
           >
             <span
@@ -1726,7 +1733,7 @@ export default function App() {
       {/* Body: Mode Rail + Context Sidebar + Workspace */}
       <div className="flex min-h-0 flex-1">
         {/* Left Slim Mode Rail */}
-        <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1.5 border-r border-white/8 bg-[#101218] py-3">
+        <nav className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 border-r border-white/8 bg-[#101218] py-3">
           {(
             [
               { id: "create", icon: Sparkles, label: t.modeCreate },
@@ -1743,7 +1750,7 @@ export default function App() {
                 key={nav.id}
                 onClick={() => setMode(nav.id)}
                 title={nav.label}
-                className={`flex w-[52px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-[10px] leading-tight font-medium transition ${
+                className={`flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium transition ${
                   active
                     ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40"
                     : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
@@ -1758,7 +1765,7 @@ export default function App() {
 
         {/* Left Controls Sidebar (Hidden in Gallery mode) */}
         {mode !== "gallery" && (
-          <aside className="flex w-[348px] shrink-0 flex-col border-r border-white/8 bg-[#12141a]">
+          <aside className="flex w-[380px] shrink-0 flex-col border-r border-white/8 bg-[#12141a]">
             {/* Sub-tabs for Create & Img2Img modes */}
             {(mode === "create" || mode === "img2img") && (
               <div className="grid grid-cols-3 gap-1 border-b border-white/8 p-2">
@@ -1789,7 +1796,7 @@ export default function App() {
                     >
                       {tab.label}
                       {"badge" in tab && tab.badge > 0 && (
-                        <span className="rounded-full bg-indigo-500/30 px-1.5 text-[10px] text-indigo-200">
+                        <span className="rounded-full bg-indigo-500/30 px-1.5 text-xs text-indigo-200">
                           {tab.badge}
                         </span>
                       )}
@@ -1820,10 +1827,10 @@ export default function App() {
                 <>
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
+                      <label className="text-sm font-medium tracking-wide text-zinc-400 uppercase">
                         {mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
                       </label>
-                      <span className="text-[10px] text-zinc-500">Ctrl+Enter</span>
+                      <span className="text-xs text-zinc-500">Ctrl+Enter</span>
                     </div>
                     <textarea
                       rows={mode === "img2img" ? 3 : 5}
@@ -1849,7 +1856,7 @@ export default function App() {
                           <button
                             key={tag}
                             onClick={() => appendTag(tag)}
-                            className="rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-zinc-400 hover:border-indigo-400/40 hover:text-indigo-200"
+                            className="rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-xs text-zinc-400 hover:border-indigo-400/40 hover:text-indigo-200"
                           >
                             + {tag.split(",")[0]}
                           </button>
@@ -1885,7 +1892,7 @@ export default function App() {
                           }
                           className="h-1 w-full cursor-pointer"
                         />
-                        <p className="mt-1 text-[10px] text-zinc-500">
+                        <p className="mt-1 text-xs text-zinc-500">
                           {t.inpaintStrengthHint}
                         </p>
                       </div>
@@ -1908,7 +1915,7 @@ export default function App() {
                           }
                           className="h-1 w-full cursor-pointer"
                         />
-                        <p className="mt-1 text-[10px] text-zinc-500">
+                        <p className="mt-1 text-xs text-zinc-500">
                           {t.maskFeatherHint}
                         </p>
                       </div>
@@ -1925,7 +1932,7 @@ export default function App() {
                         />
                       </label>
                       {inpaintInvertMask && (
-                        <p className="text-[10px] text-amber-300/80">
+                        <p className="text-xs text-amber-300/80">
                           {t.invertMaskHint}
                         </p>
                       )}
@@ -1952,7 +1959,7 @@ export default function App() {
                         <Layers className="h-3.5 w-3.5 text-indigo-400" />
                         {t.loras}
                         {selectedLoras.length > 0 && (
-                          <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                          <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-xs text-indigo-300">
                             {selectedLoras.length}
                           </span>
                         )}
@@ -1965,7 +1972,7 @@ export default function App() {
                       {selectedLoras.length > 0 && (
                         <button
                           onClick={() => setSelectedLoras([])}
-                          className="text-[11px] text-zinc-500 hover:text-zinc-300"
+                          className="text-sm text-zinc-500 hover:text-zinc-300"
                         >
                           {t.clear}
                         </button>
@@ -1986,13 +1993,13 @@ export default function App() {
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span
-                                  className="truncate text-[11px] text-zinc-200"
+                                  className="truncate text-sm text-zinc-200"
                                   title={l.path}
                                 >
                                   {shortName}
                                 </span>
                                 <div className="flex items-center gap-1.5">
-                                  <span className="w-8 text-right font-mono text-[11px] text-indigo-300">
+                                  <span className="w-8 text-right font-mono text-sm text-indigo-300">
                                     {l.multiplier.toFixed(2)}
                                   </span>
                                   <button
@@ -2040,7 +2047,7 @@ export default function App() {
                           </div>
                           <button
                             onClick={() => setLoraMatchOnly((v) => !v)}
-                            className={`rounded-md border px-2 py-1 text-[10px] font-medium ${
+                            className={`rounded-md border px-2 py-1 text-xs font-medium ${
                               loraMatchOnly
                                 ? "border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
                                 : "border-white/10 bg-white/5 text-zinc-400"
@@ -2058,14 +2065,14 @@ export default function App() {
                               <button
                                 key={l.path}
                                 onClick={() => toggleLora(l.path)}
-                                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] transition ${
+                                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-sm transition ${
                                   active
                                     ? "bg-indigo-500/20 text-indigo-200"
                                     : "text-zinc-300 hover:bg-white/5"
                                 }`}
                               >
                                 <span className="truncate">{l.name}</span>
-                                <span className="ml-2 shrink-0 text-[10px] text-zinc-500">
+                                <span className="ml-2 shrink-0 text-xs text-zinc-500">
                                   {l.path.split(/[\\/]/).slice(0, -1).join("/")}
                                 </span>
                               </button>
@@ -2101,7 +2108,7 @@ export default function App() {
                         </label>
                         {useInitImage ? (
                           <div className="mt-2.5 space-y-1.5 border-t border-white/8 pt-2">
-                            <div className="flex justify-between text-[11px]">
+                            <div className="flex justify-between text-sm">
                               <span className="text-zinc-400">{t.strength}</span>
                               <span className="font-mono text-zinc-200">
                                 {strength.toFixed(2)}
@@ -2118,7 +2125,7 @@ export default function App() {
                             />
                           </div>
                         ) : (
-                          <p className="mt-1.5 text-[10px] text-zinc-500">
+                          <p className="mt-1.5 text-xs text-zinc-500">
                             {t.img2imgInitHint}
                           </p>
                         )}
@@ -2137,7 +2144,7 @@ export default function App() {
                             <Network className="h-3.5 w-3.5 text-fuchsia-400" />
                             {t.controlNetTitle}
                             {selectedControlNet?.isUnion && controlEnabled && (
-                              <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.2 text-[9px] text-fuchsia-200">
+                              <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.2 text-2xs text-fuchsia-200">
                                 Union
                               </span>
                             )}
@@ -2153,14 +2160,14 @@ export default function App() {
                         {controlEnabled && (
                           <div className="mt-2.5 space-y-2.5 border-t border-white/8 pt-2.5">
                             {currentModel && currentModel.family !== "sdxl" && (
-                              <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-200">
+                              <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-sm text-amber-200">
                                 <span>{t.controlNetSdxlOnly}</span>
                                 {groupedModels.sdxl.length > 0 && (
                                   <button
                                     onClick={() =>
                                       selectModel(groupedModels.sdxl[0], true)
                                     }
-                                    className="shrink-0 rounded bg-amber-500/25 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/40"
+                                    className="shrink-0 rounded bg-amber-500/25 px-2 py-0.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/40"
                                   >
                                     {t.switchToSdxl}
                                   </button>
@@ -2169,13 +2176,13 @@ export default function App() {
                             )}
 
                             {parsedCatalog.controlNets.length === 0 ? (
-                              <div className="text-[11px] text-zinc-500">
+                              <div className="text-sm text-zinc-500">
                                 {t.noControlNetsFound}
                               </div>
                             ) : (
                               <>
                                 <div>
-                                  <span className="mb-1 block text-[11px] text-zinc-400">
+                                  <span className="mb-1 block text-sm text-zinc-400">
                                     {t.controlNetModel}
                                   </span>
                                   <select
@@ -2203,7 +2210,7 @@ export default function App() {
 
                                 <div className="grid grid-cols-2 gap-2">
                                   <div>
-                                    <span className="mb-1 block text-[11px] text-zinc-400">
+                                    <span className="mb-1 block text-sm text-zinc-400">
                                       {t.controlNetType}
                                     </span>
                                     <select
@@ -2219,7 +2226,7 @@ export default function App() {
                                     </select>
                                   </div>
                                   <div>
-                                    <span className="mb-1 block text-[11px] text-zinc-400">
+                                    <span className="mb-1 block text-sm text-zinc-400">
                                       {t.controlNetPreprocessor}
                                     </span>
                                     <select
@@ -2244,7 +2251,7 @@ export default function App() {
                                 {controlPreprocessor === "canny" && (
                                   <div className="grid grid-cols-2 gap-2 rounded-md border border-white/6 bg-black/25 p-2">
                                     <div>
-                                      <div className="mb-0.5 flex justify-between text-[10px] text-zinc-400">
+                                      <div className="mb-0.5 flex justify-between text-xs text-zinc-400">
                                         <span>{t.cannyLow}</span>
                                         <span className="font-mono">{cannyLow}</span>
                                       </div>
@@ -2260,7 +2267,7 @@ export default function App() {
                                       />
                                     </div>
                                     <div>
-                                      <div className="mb-0.5 flex justify-between text-[10px] text-zinc-400">
+                                      <div className="mb-0.5 flex justify-between text-xs text-zinc-400">
                                         <span>{t.cannyHigh}</span>
                                         <span className="font-mono">{cannyHigh}</span>
                                       </div>
@@ -2279,7 +2286,7 @@ export default function App() {
                                 )}
 
                                 <div>
-                                  <div className="mb-1 flex justify-between text-[11px]">
+                                  <div className="mb-1 flex justify-between text-sm">
                                     <span className="text-zinc-400">
                                       {t.controlNetStrength}
                                     </span>
@@ -2302,7 +2309,7 @@ export default function App() {
 
                                 {/* Control Source: Draft Canvas vs Separate Guide */}
                                 <div className="space-y-1.5">
-                                  <div className="grid grid-cols-2 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-[10px]">
+                                  <div className="grid grid-cols-2 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-xs">
                                     <button
                                       onClick={() => setControlUseSeparate(false)}
                                       className={`rounded py-1 font-medium transition ${
@@ -2364,7 +2371,7 @@ export default function App() {
                                           onClick={() =>
                                             separateCtrlInputRef.current?.click()
                                           }
-                                          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-white/15 py-2.5 text-[11px] text-zinc-400 hover:border-fuchsia-400/50 hover:text-zinc-200"
+                                          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-white/15 py-2.5 text-sm text-zinc-400 hover:border-fuchsia-400/50 hover:text-zinc-200"
                                         >
                                           <Upload className="h-3.5 w-3.5" />
                                           {t.controlNetUploadGuide}
@@ -2386,7 +2393,7 @@ export default function App() {
                             <Images className="h-3.5 w-3.5 text-violet-400" />
                             {t.refImagesTitle}
                             {refImages.length > 0 && (
-                              <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-[10px] text-violet-200">
+                              <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 text-xs text-violet-200">
                                 {refImages.length}
                               </span>
                             )}
@@ -2395,14 +2402,14 @@ export default function App() {
                             {refImages.length > 0 && (
                               <button
                                 onClick={() => setRefImages([])}
-                                className="text-[10px] text-zinc-500 hover:text-zinc-300"
+                                className="text-xs text-zinc-500 hover:text-zinc-300"
                               >
                                 {t.clear}
                               </button>
                             )}
                             <button
                               onClick={() => refImageInputRef.current?.click()}
-                              className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-zinc-200 hover:border-violet-400/40"
+                              className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-0.5 text-xs text-zinc-200 hover:border-violet-400/40"
                             >
                               <Plus className="h-3 w-3" /> {t.addRefImage}
                             </button>
@@ -2458,7 +2465,7 @@ export default function App() {
                             ))}
                           </div>
                         ) : (
-                          <p className="mt-1 text-[10px] text-zinc-500">
+                          <p className="mt-1 text-xs text-zinc-500">
                             {t.refImagesHint}
                           </p>
                         )}
@@ -2473,7 +2480,7 @@ export default function App() {
                 <>
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
+                      <label className="text-sm font-medium tracking-wide text-zinc-400 uppercase">
                         {t.aspectAndSize}
                       </label>
                       <button
@@ -2481,7 +2488,7 @@ export default function App() {
                           setWidth(height);
                           setHeight(width);
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                        className="inline-flex items-center gap-1 text-sm text-zinc-400 hover:text-zinc-200"
                       >
                         <ArrowLeftRight className="h-3 w-3" /> {t.swap}
                       </button>
@@ -2503,7 +2510,7 @@ export default function App() {
                                 : "border-white/8 bg-[#0c0d11] text-zinc-400 hover:border-white/15 hover:text-zinc-200"
                             }`}
                           >
-                            <div className="text-[11px] font-semibold">
+                            <div className="text-sm font-semibold">
                               {p.label}
                             </div>
                           </button>
@@ -2512,7 +2519,7 @@ export default function App() {
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="flex items-center gap-2 rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-1.5">
-                        <span className="text-[11px] text-zinc-500">W</span>
+                        <span className="text-sm text-zinc-500">W</span>
                         <input
                           type="number"
                           step={64}
@@ -2526,7 +2533,7 @@ export default function App() {
                         />
                       </div>
                       <div className="flex items-center gap-2 rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-1.5">
-                        <span className="text-[11px] text-zinc-500">H</span>
+                        <span className="text-sm text-zinc-500">H</span>
                         <input
                           type="number"
                           step={64}
@@ -2579,7 +2586,7 @@ export default function App() {
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.sampler}
                         </span>
                         <select
@@ -2595,7 +2602,7 @@ export default function App() {
                         </select>
                       </div>
                       <div>
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.scheduler}
                         </span>
                         <select
@@ -2614,7 +2621,7 @@ export default function App() {
 
                     <div className="grid grid-cols-3 gap-2">
                       <div className="col-span-2">
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.seedLabel}
                         </span>
                         <div className="flex gap-1">
@@ -2634,7 +2641,7 @@ export default function App() {
                         </div>
                       </div>
                       <div>
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.batch}
                         </span>
                         <input
@@ -2654,7 +2661,7 @@ export default function App() {
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <span className="mb-1 block text-[11px] text-zinc-500">
+                        <span className="mb-1 block text-sm text-zinc-500">
                           {t.livePreview}
                         </span>
                         <select
@@ -2670,7 +2677,7 @@ export default function App() {
                       {(currentModel?.family === "sdxl" ||
                         currentModel?.family === "sd1") && (
                         <div>
-                          <span className="mb-1 block text-[11px] text-zinc-500">
+                          <span className="mb-1 block text-sm text-zinc-500">
                             {t.clipSkip}
                           </span>
                           <input
@@ -2688,10 +2695,10 @@ export default function App() {
                     {/* Seamless Texture (Circular Padding) & VAE Tiling */}
                     <div className="space-y-2.5 border-t border-white/8 pt-3">
                       <div>
-                        <span className="mb-1.5 block text-[11px] text-zinc-400">
+                        <span className="mb-1.5 block text-sm text-zinc-400">
                           {t.seamlessTiling}
                         </span>
-                        <div className="grid grid-cols-4 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-[10px]">
+                        <div className="grid grid-cols-4 gap-1 rounded-md border border-white/8 bg-[#0c0d11] p-0.5 text-xs">
                           {(
                             [
                               ["none", t.seamlessOff],
@@ -2716,7 +2723,7 @@ export default function App() {
                             </button>
                           ))}
                         </div>
-                        <p className="mt-1 text-[10px] text-zinc-500">
+                        <p className="mt-1 text-xs text-zinc-500">
                           {t.seamlessHint}
                         </p>
                       </div>
@@ -2731,7 +2738,7 @@ export default function App() {
                             className="h-3.5 w-3.5 accent-indigo-500"
                           />
                         </label>
-                        <p className="mt-1 text-[10px] text-zinc-500">
+                        <p className="mt-1 text-xs text-zinc-500">
                           {t.vaeTilingHint}
                         </p>
                       </div>
@@ -2768,7 +2775,7 @@ export default function App() {
                     {hires.enabled && (
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div>
-                          <span className="mb-1 block text-[11px] text-zinc-400">
+                          <span className="mb-1 block text-sm text-zinc-400">
                             {t.upscaler}
                           </span>
                           <select
@@ -2787,7 +2794,7 @@ export default function App() {
                         </div>
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.scale}</span>
                               <span className="font-mono text-zinc-200">
                                 {hires.scale.toFixed(2)}×
@@ -2809,7 +2816,7 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {hires.denoisingStrength.toFixed(2)}
@@ -2832,7 +2839,7 @@ export default function App() {
                           </div>
                         </div>
                         <div>
-                          <div className="mb-1 flex justify-between text-[11px]">
+                          <div className="mb-1 flex justify-between text-sm">
                             <span className="text-zinc-400">{t.secondPassSteps}</span>
                             <span className="font-mono text-zinc-200">
                               {hires.steps}
@@ -2852,7 +2859,7 @@ export default function App() {
                             className="h-1 w-full cursor-pointer"
                           />
                         </div>
-                        <div className="text-[10px] text-zinc-500">
+                        <div className="text-xs text-zinc-500">
                           {t.outputApprox} {Math.round((width * hires.scale) / 64) * 64}×
                           {Math.round((height * hires.scale) / 64) * 64}
                         </div>
@@ -2873,7 +2880,7 @@ export default function App() {
                         <ScanFace className="h-3.5 w-3.5 text-emerald-400" />
                         {t.faceFix}
                         {catalog?.detectorsReady?.face && (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-2xs text-emerald-300">
                             YOLOv8
                           </span>
                         )}
@@ -2891,7 +2898,7 @@ export default function App() {
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {faceFix.denoisingStrength.toFixed(2)}
@@ -2913,7 +2920,7 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.steps}</span>
                               <span className="font-mono text-zinc-200">
                                 {faceFix.steps}
@@ -2943,7 +2950,7 @@ export default function App() {
                             })
                           }
                           placeholder={t.optionalFacePrompt}
-                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none"
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-sm text-zinc-200 placeholder-zinc-600 outline-none"
                         />
                       </div>
                     )}
@@ -2962,7 +2969,7 @@ export default function App() {
                         <Hand className="h-3.5 w-3.5 text-amber-400" />
                         {t.handFix}
                         {catalog?.detectorsReady?.hand && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300">
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs text-amber-300">
                             YOLOv8
                           </span>
                         )}
@@ -2980,7 +2987,7 @@ export default function App() {
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.denoise}</span>
                               <span className="font-mono text-zinc-200">
                                 {handFix.denoisingStrength.toFixed(2)}
@@ -3002,7 +3009,7 @@ export default function App() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 flex justify-between text-[11px]">
+                            <div className="mb-1 flex justify-between text-sm">
                               <span className="text-zinc-400">{t.steps}</span>
                               <span className="font-mono text-zinc-200">
                                 {handFix.steps}
@@ -3032,7 +3039,7 @@ export default function App() {
                             })
                           }
                           placeholder={t.optionalHandPrompt}
-                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none"
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-sm text-zinc-200 placeholder-zinc-600 outline-none"
                         />
                       </div>
                     )}
@@ -3047,7 +3054,7 @@ export default function App() {
                     <div className="text-xs font-semibold text-white">
                       {t.refineTitle}
                     </div>
-                    <p className="mt-1 text-[11px] text-zinc-400">
+                    <p className="mt-1 text-sm text-zinc-400">
                       {t.refineDesc}
                     </p>
                   </div>
@@ -3148,48 +3155,48 @@ export default function App() {
                       refImages.length > 0))) && (
                   <div className="flex flex-wrap gap-1">
                     {selectedLoras.length > 0 && (
-                      <span className="rounded bg-white/6 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                      <span className="rounded bg-white/6 px-1.5 py-0.5 text-xs text-zinc-300">
                         {selectedLoras.length} LoRA
                         {selectedLoras.length > 1 ? "s" : ""}
                       </span>
                     )}
                     {mode === "img2img" && useInitImage && draftCanvasDataUrl && (
-                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-200">
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-xs text-sky-200">
                         {t.img2img} {strength.toFixed(2)}
                       </span>
                     )}
                     {mode === "img2img" && controlEnabled && (
-                      <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[10px] text-fuchsia-200">
+                      <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-xs text-fuchsia-200">
                         CN: {controlType} {controlStrength.toFixed(2)}
                       </span>
                     )}
                     {mode === "img2img" && refImages.length > 0 && (
-                      <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] text-violet-200">
+                      <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-xs text-violet-200">
                         Ref×{refImages.length}
                       </span>
                     )}
                     {hires.enabled && (
-                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-xs text-indigo-200">
                         {t.hiresFix} {hires.scale.toFixed(2)}×
                       </span>
                     )}
                     {faceFix.enabled && (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-xs text-emerald-200">
                         {t.faceFix}
                       </span>
                     )}
                     {handFix.enabled && (
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs text-amber-200">
                         {t.handFix}
                       </span>
                     )}
                     {circularMode !== "none" && (
-                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] text-teal-200">
+                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-xs text-teal-200">
                         Tile:{circularMode.toUpperCase()}
                       </span>
                     )}
                     {vaeTiling && (
-                      <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] text-cyan-200">
+                      <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-xs text-cyan-200">
                         VAE Tile
                       </span>
                     )}
@@ -3273,39 +3280,39 @@ export default function App() {
             <div className="shrink-0 border-b border-violet-500/30 bg-gradient-to-r from-violet-950/60 via-[#151324] to-[#12141a] px-4 py-2.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/40">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/25 px-2.5 py-0.5 text-sm font-semibold text-violet-200 ring-1 ring-violet-400/40">
                     <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
                     {t.aiControlling}
                   </span>
                   {mcpActivity.model && (
-                    <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                    <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-sm text-zinc-200">
                       {mcpActivity.model}
                     </span>
                   )}
                   {mcpActivity.width && mcpActivity.height && (
-                    <span className="font-mono text-[11px] text-zinc-400">
+                    <span className="font-mono text-sm text-zinc-400">
                       {mcpActivity.width}×{mcpActivity.height}
                     </span>
                   )}
                   {mcpActivity.hires && (
-                    <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                    <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-xs text-indigo-200">
                       Hires
                     </span>
                   )}
                   {mcpActivity.faceFix && (
-                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-xs text-emerald-200">
                       Face Fix
                     </span>
                   )}
                   {mcpActivity.handFix && (
-                    <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] text-amber-200">
+                    <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-xs text-amber-200">
                       Hand Fix
                     </span>
                   )}
                   {(mcpActivity.loras ?? []).map((ln) => (
                     <span
                       key={ln}
-                      className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-zinc-300"
+                      className="rounded bg-white/8 px-1.5 py-0.5 text-xs text-zinc-300"
                     >
                       LoRA: {ln}
                     </span>
@@ -3314,14 +3321,14 @@ export default function App() {
                 {mcpActivity.prompt && (
                   <button
                     onClick={() => setPrompt(mcpActivity.prompt ?? "")}
-                    className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/25"
+                    className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-sm text-violet-200 hover:bg-violet-500/25"
                   >
                     {t.copyAiPrompt}
                   </button>
                 )}
               </div>
               {mcpActivity.prompt && (
-                <div className="mt-1.5 line-clamp-2 rounded-md border border-white/8 bg-black/30 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200">
+                <div className="mt-1.5 line-clamp-2 rounded-md border border-white/8 bg-black/30 px-2.5 py-1.5 font-mono text-sm text-zinc-200">
                   {mcpActivity.prompt}
                 </div>
               )}
@@ -3374,10 +3381,10 @@ export default function App() {
                       />
                     </button>
                     <div className="space-y-1 p-2">
-                      <div className="truncate text-[11px] font-medium text-zinc-200">
+                      <div className="truncate text-sm font-medium text-zinc-200">
                         {item.meta?.modelLabel ?? item.fileName}
                       </div>
-                      <div className="truncate text-[10px] text-zinc-500">
+                      <div className="truncate text-xs text-zinc-500">
                         {item.meta?.prompt || t.noMetadata}
                       </div>
                     </div>
@@ -3529,19 +3536,19 @@ export default function App() {
                   <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100">
                     <button
                       onClick={() => openInInpaint(activeItem)}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                     >
                       <Paintbrush className="h-3.5 w-3.5" /> {t.modeInpaint}
                     </button>
                     <button
                       onClick={() => setMode("refine")}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                     >
                       <Wand2 className="h-3.5 w-3.5" /> {t.modeRefine}
                     </button>
                     <button
                       onClick={() => sendToImg2Img(activeItem)}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                     >
                       <ImageIcon className="h-3.5 w-3.5" /> {t.img2img}
                     </button>
@@ -3549,13 +3556,13 @@ export default function App() {
                       <>
                         <button
                           onClick={() => setSeed(activeItem.meta!.seed)}
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                         >
                           <Dices className="h-3.5 w-3.5" /> {t.reuseSeed}
                         </button>
                         <button
                           onClick={() => reuseParams(activeItem)}
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
                         >
                           <RotateCcw className="h-3.5 w-3.5" /> {t.reuseAll}
                         </button>
@@ -3632,7 +3639,7 @@ export default function App() {
                             }}
                           />
                         </div>
-                        <span className="font-mono text-[11px] text-zinc-400">
+                        <span className="font-mono text-sm text-zinc-400">
                           {step}/{total}
                         </span>
                       </>
@@ -3645,7 +3652,7 @@ export default function App() {
 
           {/* Compact Metadata Bar */}
           {mode !== "gallery" && activeItem?.meta && !isBusy && (
-            <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 py-1.5 text-[11px] text-zinc-400">
+            <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 py-1.5 text-sm text-zinc-400">
               <div className="flex items-center gap-2 truncate">
                 <span className="font-medium text-zinc-200">
                   {activeItem.meta.modelLabel}
@@ -3662,32 +3669,32 @@ export default function App() {
                 <span className="text-zinc-600">·</span>
                 <span className="font-mono">seed {activeItem.meta.seed}</span>
                 {activeItem.meta.hiresEnabled && (
-                  <span className="rounded bg-indigo-500/20 px-1.5 text-[10px] text-indigo-200">
+                  <span className="rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
                     Hires
                   </span>
                 )}
                 {(activeItem.meta.facesFixed ?? 0) > 0 && (
-                  <span className="rounded bg-emerald-500/20 px-1.5 text-[10px] text-emerald-200">
+                  <span className="rounded bg-emerald-500/20 px-1.5 text-xs text-emerald-200">
                     Face×{activeItem.meta.facesFixed}
                   </span>
                 )}
                 {(activeItem.meta.handsFixed ?? 0) > 0 && (
-                  <span className="rounded bg-amber-500/20 px-1.5 text-[10px] text-amber-200">
+                  <span className="rounded bg-amber-500/20 px-1.5 text-xs text-amber-200">
                     Hand×{activeItem.meta.handsFixed}
                   </span>
                 )}
                 {activeItem.meta.controlType && (
-                  <span className="rounded bg-fuchsia-500/20 px-1.5 text-[10px] text-fuchsia-200">
+                  <span className="rounded bg-fuchsia-500/20 px-1.5 text-xs text-fuchsia-200">
                     CN: {activeItem.meta.controlType}
                   </span>
                 )}
                 {activeItem.meta.upscaledWith && (
-                  <span className="rounded bg-sky-500/20 px-1.5 text-[10px] text-sky-200">
+                  <span className="rounded bg-sky-500/20 px-1.5 text-xs text-sky-200">
                     {activeItem.meta.upscaledWith}
                   </span>
                 )}
               </div>
-              <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+              <span className="shrink-0 font-mono text-xs text-zinc-500">
                 {activeItem.meta.elapsedMs
                   ? `${(activeItem.meta.elapsedMs / 1000).toFixed(1)}s`
                   : activeItem.fileName}
@@ -3720,7 +3727,7 @@ export default function App() {
                       className="h-full w-full object-cover"
                     />
                     {mcpItemIds.has(item.id) && (
-                      <span className="absolute top-1 left-1 rounded bg-violet-600/90 px-1 py-0.2 text-[9px] font-semibold text-white">
+                      <span className="absolute top-1 left-1 rounded bg-violet-600/90 px-1 py-0.2 text-2xs font-semibold text-white">
                         AI
                       </span>
                     )}
@@ -3798,10 +3805,10 @@ export default function App() {
 
               {updateInfo.body && (
                 <div className="space-y-1">
-                  <div className="text-[11px] font-medium text-zinc-400">
+                  <div className="text-sm font-medium text-zinc-400">
                     {t.releaseNotes}
                   </div>
-                  <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/8 bg-[#0e0f12] p-3 text-[11px] text-zinc-300">
+                  <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/8 bg-[#0e0f12] p-3 text-sm text-zinc-300">
                     {updateInfo.body}
                   </div>
                 </div>
@@ -3810,7 +3817,7 @@ export default function App() {
               {(updateStatus === "downloading" ||
                 updateStatus === "installing") && (
                 <div className="space-y-1.5">
-                  <div className="flex justify-between text-[11px] text-indigo-300">
+                  <div className="flex justify-between text-sm text-indigo-300">
                     <span>
                       {updateStatus === "installing"
                         ? t.installingUpdate
@@ -3836,7 +3843,7 @@ export default function App() {
               )}
 
               {updateStatus === "error" && updateError && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-300">
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
                   {updateError}
                 </div>
               )}

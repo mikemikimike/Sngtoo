@@ -31,6 +31,8 @@ export interface AppConfig {
   outputDir: string;
   filenameTemplate: string;
   language: "en" | "zh-TW" | "ja" | string;
+  /** UI font-size multiplier (1 = default). */
+  uiScale?: number;
   port: number;
   mcpEnabled: boolean;
   mcpPort: number;

@@ -60,7 +60,7 @@ export function McpModal({ t, onClose }: Props) {
                   {info.url}
                 </span>
                 <span
-                  className={`ml-2 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  className={`ml-2 shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
                     info.enabled
                       ? "bg-emerald-500/15 text-emerald-300"
                       : "bg-zinc-500/20 text-zinc-400"
@@ -72,12 +72,12 @@ export function McpModal({ t, onClose }: Props) {
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-[11px] font-medium text-zinc-400">
+                  <span className="text-sm font-medium text-zinc-400">
                     {t.mcpConfigSnippet}
                   </span>
                   <button
                     onClick={copyConfig}
-                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-indigo-300 hover:bg-white/5"
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-sm text-indigo-300 hover:bg-white/5"
                   >
                     {copied ? (
                       <Check className="h-3 w-3 text-emerald-400" />
@@ -87,20 +87,20 @@ export function McpModal({ t, onClose }: Props) {
                     {copied ? t.copied : t.copyJson}
                   </button>
                 </div>
-                <pre className="overflow-x-auto rounded-lg border border-white/8 bg-[#0b0c0f] p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
+                <pre className="overflow-x-auto rounded-lg border border-white/8 bg-[#0b0c0f] p-3 font-mono text-sm leading-relaxed text-zinc-200">
                   {info.snippet}
                 </pre>
               </div>
 
               <div>
-                <div className="mb-1.5 text-[11px] font-medium text-zinc-400">
+                <div className="mb-1.5 text-sm font-medium text-zinc-400">
                   {t.exposedTools}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {info.tools.map((tool) => (
                     <span
                       key={tool}
-                      className="rounded-md border border-white/8 bg-white/5 px-2 py-0.5 font-mono text-[11px] text-zinc-200"
+                      className="rounded-md border border-white/8 bg-white/5 px-2 py-0.5 font-mono text-sm text-zinc-200"
                     >
                       {tool}
                     </span>

@@ -703,7 +703,7 @@ export function DraftStudioCanvas({
           {controlPreviewUrl && (
             <button
               onClick={onToggleControlPreview}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-sm font-medium transition ${
                 showControlPreview
                   ? "border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-200"
                   : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
@@ -726,7 +726,7 @@ export function DraftStudioCanvas({
               <button
                 key={vm.id}
                 onClick={() => setViewMode(vm.id)}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-medium transition ${
                   viewMode === vm.id
                     ? "bg-white/12 text-white"
                     : "text-zinc-500 hover:text-zinc-200"
@@ -746,7 +746,7 @@ export function DraftStudioCanvas({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setSketchTool("brush")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-sm font-medium ${
                 sketchTool === "brush"
                   ? "bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-400/40"
                   : "text-zinc-400 hover:bg-white/5"
@@ -756,7 +756,7 @@ export function DraftStudioCanvas({
             </button>
             <button
               onClick={() => setSketchTool("eraser")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-sm font-medium ${
                 sketchTool === "eraser"
                   ? "bg-white/15 text-white ring-1 ring-white/25"
                   : "text-zinc-400 hover:bg-white/5"
@@ -775,7 +775,7 @@ export function DraftStudioCanvas({
               onChange={(e) => setSketchSize(Number(e.target.value))}
               className="h-1 w-20 cursor-pointer"
             />
-            <span className="w-7 font-mono text-[10px] text-zinc-400">
+            <span className="w-7 font-mono text-xs text-zinc-400">
               {sketchSize}px
             </span>
 
@@ -813,7 +813,7 @@ export function DraftStudioCanvas({
           <div className="flex items-center gap-1.5">
             <button
               onClick={toggleSketchBackground}
-              className="rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-zinc-300 hover:bg-white/10"
+              className="rounded border border-white/10 bg-white/5 px-2 py-1 text-sm text-zinc-300 hover:bg-white/10"
             >
               {sketchBg === "dark" ? t.bgBlack : t.bgWhite}
             </button>
@@ -830,14 +830,14 @@ export function DraftStudioCanvas({
             />
             <button
               onClick={() => sketchUnderlayRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-[11px] text-zinc-300 hover:bg-white/5"
+              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-sm text-zinc-300 hover:bg-white/5"
             >
               <Upload className="h-3 w-3" /> {t.importUnderlay}
             </button>
             <button
               onClick={undoSketch}
               disabled={!canUndo}
-              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-[11px] text-zinc-300 hover:bg-white/5 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-sm text-zinc-300 hover:bg-white/5 disabled:opacity-40"
             >
               <Undo2 className="h-3 w-3" /> {t.undo}
             </button>
@@ -846,7 +846,7 @@ export function DraftStudioCanvas({
                 pushSketchUndo();
                 initSketchCanvas(sketchBg, false);
               }}
-              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-[11px] text-zinc-300 hover:bg-red-500/15 hover:text-red-300"
+              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-sm text-zinc-300 hover:bg-red-500/15 hover:text-red-300"
             >
               <RotateCcw className="h-3 w-3" /> {t.clear}
             </button>
@@ -869,7 +869,7 @@ export function DraftStudioCanvas({
               <button
                 key={pr.id}
                 onClick={() => setPeople([clonePose(POSE_PRESETS[pr.id])])}
-                className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 hover:border-indigo-400/40 hover:bg-indigo-500/15 hover:text-indigo-200"
+                className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-sm text-zinc-300 hover:border-indigo-400/40 hover:bg-indigo-500/15 hover:text-indigo-200"
               >
                 {pr.label}
               </button>
@@ -877,7 +877,7 @@ export function DraftStudioCanvas({
           </div>
 
           <div className="flex items-center gap-1">
-            <span className="mr-1 hidden text-[10px] text-zinc-500 xl:inline">
+            <span className="mr-1 hidden text-xs text-zinc-500 xl:inline">
               {t.openPoseDragHint}
             </span>
             <button
@@ -910,7 +910,7 @@ export function DraftStudioCanvas({
                 )
               }
               disabled={people.length >= 3}
-              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 text-sm text-zinc-300 hover:bg-white/10 disabled:opacity-40"
               title={t.addPerson}
             >
               <Plus className="h-3 w-3" /> {t.addPerson}
@@ -930,7 +930,7 @@ export function DraftStudioCanvas({
 
       {sourceMode === "image" && uploadedDataUrl && (
         <div className="flex items-center justify-between gap-2 border-b border-white/6 bg-[#0e1015] px-3 py-1.5">
-          <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+          <div className="flex items-center gap-2 text-sm text-zinc-400">
             {imgMeta && (
               <span className="font-mono text-zinc-300">
                 {imgMeta.w}×{imgMeta.h}
@@ -945,7 +945,7 @@ export function DraftStudioCanvas({
                   const w = Math.max(512, Math.min(1536, Math.round((h * ratio) / 64) * 64));
                   onMatchSize(w, h);
                 }}
-                className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-indigo-400/40 hover:text-indigo-200"
+                className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-0.5 text-sm text-zinc-300 hover:border-indigo-400/40 hover:text-indigo-200"
               >
                 <Maximize className="h-3 w-3" /> {t.matchSize}
               </button>
@@ -954,7 +954,7 @@ export function DraftStudioCanvas({
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => uploadInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/5"
+              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 text-sm text-zinc-300 hover:bg-white/5"
             >
               <Upload className="h-3 w-3" /> {t.replace}
             </button>
@@ -963,7 +963,7 @@ export function DraftStudioCanvas({
                 setImgMeta(null);
                 onClearUploaded();
               }}
-              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 text-[11px] text-zinc-400 hover:bg-red-500/15 hover:text-red-300"
+              className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 text-sm text-zinc-400 hover:bg-red-500/15 hover:text-red-300"
             >
               <Trash2 className="h-3 w-3" /> {t.clear}
             </button>
@@ -1010,7 +1010,7 @@ export function DraftStudioCanvas({
             }`}
           >
             {/* Pane corner label */}
-            <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-[10px] font-medium text-zinc-300 backdrop-blur-xs">
+            <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-xs font-medium text-zinc-300 backdrop-blur-xs">
               {showControlPreview && controlPreviewUrl
                 ? t.controlMapLabel
                 : sourceMode === "sketch"
@@ -1049,7 +1049,7 @@ export function DraftStudioCanvas({
                       {t.dropDraftDesc}
                     </div>
                   </button>
-                  <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-zinc-500">
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-zinc-500">
                     <span className="inline-flex items-center gap-1 rounded-md border border-white/8 bg-white/[0.03] px-2 py-1">
                       <ClipboardPaste className="h-3 w-3" /> Ctrl+V
                     </span>
@@ -1107,7 +1107,7 @@ export function DraftStudioCanvas({
         {/* RIGHT PANE: Generated Result / Live Preview */}
         {showResultPane && (
           <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/8 bg-[#0e1015]/80 p-3">
-            <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-[10px] font-medium text-zinc-300 backdrop-blur-xs">
+            <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-xs font-medium text-zinc-300 backdrop-blur-xs">
               {isBusy ? t.livePreview : t.viewResult}
             </div>
 
@@ -1132,7 +1132,7 @@ export function DraftStudioCanvas({
                 <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-400" />
                 <span className="capitalize">{progressLabel}</span>
                 {progressTotal > 0 && (
-                  <span className="font-mono text-[11px] text-zinc-400">
+                  <span className="font-mono text-sm text-zinc-400">
                     {progressStep}/{progressTotal}
                   </span>
                 )}

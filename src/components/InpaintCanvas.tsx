@@ -702,7 +702,7 @@ export function InpaintCanvas({
 
           <div className="mx-1 h-4 w-px bg-white/10" />
 
-          <span className="text-[11px] text-zinc-400">{t.brush}</span>
+          <span className="text-sm text-zinc-400">{t.brush}</span>
           <input
             type="range"
             min={8}
@@ -711,7 +711,7 @@ export function InpaintCanvas({
             onChange={(e) => setBrushSize(Number(e.target.value))}
             className="h-1 w-24 cursor-pointer"
           />
-          <span className="w-9 font-mono text-[11px] text-zinc-300">
+          <span className="w-9 font-mono text-sm text-zinc-300">
             {brushSize}px
           </span>
 
@@ -740,7 +740,7 @@ export function InpaintCanvas({
           >
             <Expand className="h-3.5 w-3.5" /> {t.outpaintExpand}
             {hasExpansion && (
-              <span className="rounded bg-violet-400/25 px-1 font-mono text-[10px]">
+              <span className="rounded bg-violet-400/25 px-1 font-mono text-xs">
                 +
               </span>
             )}
@@ -749,7 +749,7 @@ export function InpaintCanvas({
 
         <div className="flex items-center gap-1.5">
           {naturalSize.w > 0 && (
-            <span className="font-mono text-[11px] text-zinc-400">
+            <span className="font-mono text-sm text-zinc-400">
               {hasExpansion ? (
                 <>
                   <span className="text-zinc-500">
@@ -800,7 +800,7 @@ export function InpaintCanvas({
 
       {/* Collapsible Outpainting Expansion + Mask Feather Bar */}
       {(showExpandBar || hasExpansion) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/8 bg-[#0f1117] px-4 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/8 bg-[#0f1117] px-4 py-2 text-sm">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-violet-300">{t.outpaintTitle}</span>
             {(["left", "right", "top", "bottom"] as const).map((side) => {
@@ -825,7 +825,7 @@ export function InpaintCanvas({
                     onChange={(e) => setPadSide(side, Number(e.target.value) || 0)}
                     className="w-12 bg-transparent text-right font-mono text-zinc-100 outline-none"
                   />
-                  <span className="text-[10px] text-zinc-500">px</span>
+                  <span className="text-xs text-zinc-500">px</span>
                 </label>
               );
             })}
@@ -834,7 +834,7 @@ export function InpaintCanvas({
                 onClick={() =>
                   onPaddingChange({ top: 128, bottom: 128, left: 128, right: 128 })
                 }
-                className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-violet-400/40 hover:text-white"
+                className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-xs text-zinc-300 hover:border-violet-400/40 hover:text-white"
               >
                 +128 {t.expandAll}
               </button>
@@ -842,7 +842,7 @@ export function InpaintCanvas({
                 onClick={() =>
                   onPaddingChange({ top: 0, bottom: 0, left: 192, right: 192 })
                 }
-                className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-violet-400/40 hover:text-white"
+                className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-xs text-zinc-300 hover:border-violet-400/40 hover:text-white"
               >
                 {t.expandWide}
               </button>
@@ -850,7 +850,7 @@ export function InpaintCanvas({
                 onClick={() =>
                   onPaddingChange({ top: 192, bottom: 192, left: 0, right: 0 })
                 }
-                className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-violet-400/40 hover:text-white"
+                className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-xs text-zinc-300 hover:border-violet-400/40 hover:text-white"
               >
                 {t.expandTall}
               </button>
@@ -859,7 +859,7 @@ export function InpaintCanvas({
                   onClick={() =>
                     onPaddingChange({ top: 0, bottom: 0, left: 0, right: 0 })
                   }
-                  className="rounded border border-white/10 px-2 py-0.5 text-[10px] text-zinc-400 hover:bg-white/5 hover:text-white"
+                  className="rounded border border-white/10 px-2 py-0.5 text-xs text-zinc-400 hover:bg-white/5 hover:text-white"
                 >
                   {t.resetExpand}
                 </button>

@@ -77,6 +77,9 @@ pub struct AppConfig {
     pub filename_template: String,
     #[serde(default = "default_language")]
     pub language: String,
+    /// UI font-size multiplier (1.0 = default).
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
     pub port: u16,
     #[serde(default = "default_true")]
     pub mcp_enabled: bool,
@@ -100,6 +103,10 @@ pub struct AppConfig {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_ui_scale() -> f32 {
+    1.0
 }
 
 fn default_mcp_port() -> u16 {
@@ -263,6 +270,7 @@ impl AppConfig {
             output_dir,
             filename_template: default_filename_template(),
             language: default_language(),
+            ui_scale: default_ui_scale(),
             port: 17860,
             mcp_enabled: true,
             mcp_port: 17861,
