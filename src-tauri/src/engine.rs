@@ -1,0 +1,238 @@
+use crate::config::AppConfig;
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
+
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+const MAX_LOG_LINES: usize = 500;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerStatus {
+    pub state: String, // "stopped" | "starting" | "ready" | "error"
+    pub port: u16,
+    pub base_url: String,
+    pub error: Option<String>,
+    pub engine_path: String,
+}
+
+pub struct EngineState {
+    pub child: Option<Child>,
+    pub state: String,
+    pub port: u16,
+    pub error: Option<String>,
+    pub engine_path: String,
+    pub logs: VecDeque<String>,
+}
+
+impl EngineState {
+    pub fn new(cfg: &AppConfig) -> Self {
+        let engine_path = PathBuf::from(&cfg.engine_dir)
+            .join("sd-server.exe")
+            .to_string_lossy()
+            .to_string();
+        Self {
+            child: None,
+            state: "stopped".to_string(),
+            port: cfg.port,
+            error: None,
+            engine_path,
+            logs: VecDeque::with_capacity(MAX_LOG_LINES),
+        }
+    }
+
+    pub fn push_log(&mut self, line: String) {
+        if self.logs.len() >= MAX_LOG_LINES {
+            self.logs.pop_front();
+        }
+        self.logs.push_back(line);
+    }
+
+    pub fn snapshot(&self) -> ServerStatus {
+        ServerStatus {
+            state: self.state.clone(),
+            port: self.port,
+            base_url: format!("http://127.0.0.1:{}", self.port),
+            error: self.error.clone(),
+            engine_path: self.engine_path.clone(),
+        }
+    }
+}
+
+pub async fn is_server_alive(port: u16, client: &reqwest::Client) -> bool {
+    let url = format!("http://127.0.0.1:{port}/sdcpp/v1/capabilities");
+    matches!(
+        client
+            .get(&url)
+            .timeout(std::time::Duration::from_millis(800))
+            .send()
+            .await,
+        Ok(r) if r.status().is_success()
+    )
+}
+
+pub async fn stop_engine(engine: &Arc<Mutex<EngineState>>) {
+    let mut guard = engine.lock().await;
+    if let Some(mut child) = guard.child.take() {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+    }
+    guard.state = "stopped".to_string();
+}
+
+pub async fn start_engine(
+    engine: &Arc<Mutex<EngineState>>,
+    cfg: &AppConfig,
+    client: &reqwest::Client,
+) -> Result<ServerStatus, String> {
+    stop_engine(engine).await;
+
+    let exe_path = PathBuf::from(&cfg.engine_dir).join("sd-server.exe");
+    if !exe_path.exists() {
+        let msg = format!("sd-server.exe not found at {}", exe_path.display());
+        let mut guard = engine.lock().await;
+        guard.state = "error".to_string();
+        guard.error = Some(msg.clone());
+        guard.engine_path = exe_path.to_string_lossy().to_string();
+        return Err(msg);
+    }
+
+    let _ = std::fs::create_dir_all(&cfg.output_dir);
+
+    let mut args: Vec<String> = vec![
+        "--listen-ip".into(),
+        "127.0.0.1".into(),
+        "--listen-port".into(),
+        cfg.port.to_string(),
+        "--output-dir".into(),
+        cfg.output_dir.clone(),
+        "--completed-ttl-seconds".into(),
+        "1800".into(),
+    ];
+
+    for dir in &cfg.model_dirs {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() && PathBuf::from(trimmed).exists() {
+            args.push("--model-dir".into());
+            args.push(trimmed.to_string());
+        }
+    }
+
+    if !cfg.upscaler_dir.trim().is_empty() && PathBuf::from(cfg.upscaler_dir.trim()).exists() {
+        args.push("--hires-upscalers-dir".into());
+        args.push(cfg.upscaler_dir.trim().to_string());
+    }
+
+    if cfg.offload_to_cpu {
+        args.push("--offload-to-cpu".into());
+    }
+    if cfg.vae_on_cpu {
+        args.push("--vae-on-cpu".into());
+    }
+    if cfg.clip_on_cpu {
+        args.push("--clip-on-cpu".into());
+    }
+    if cfg.flash_attn {
+        args.push("--diffusion-fa".into());
+    }
+    for extra in &cfg.extra_args {
+        let t = extra.trim();
+        if !t.is_empty() {
+            args.push(t.to_string());
+        }
+    }
+
+    let mut cmd = Command::new(&exe_path);
+    cmd.args(&args)
+        .current_dir(&cfg.engine_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn sd-server.exe: {e}"))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    {
+        let mut guard = engine.lock().await;
+        guard.child = Some(child);
+        guard.state = "starting".to_string();
+        guard.port = cfg.port;
+        guard.error = None;
+        guard.engine_path = exe_path.to_string_lossy().to_string();
+        guard.push_log(format!(
+            "[sngtoo] launching {} {}",
+            exe_path.display(),
+            args.join(" ")
+        ));
+    }
+
+    if let Some(out) = stdout {
+        let eng = Arc::clone(engine);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let mut g = eng.lock().await;
+                g.push_log(line);
+            }
+        });
+    }
+    if let Some(err) = stderr {
+        let eng = Arc::clone(engine);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let mut g = eng.lock().await;
+                g.push_log(line);
+            }
+        });
+    }
+
+    for _ in 0..60 {
+        {
+            let mut guard = engine.lock().await;
+            if let Some(ch) = guard.child.as_mut() {
+                if let Ok(Some(exit)) = ch.try_wait() {
+                    let tail: Vec<String> = guard.logs.iter().rev().take(8).cloned().collect();
+                    let msg = format!(
+                        "sd-server exited early ({exit}). Recent logs:\n{}",
+                        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+                    );
+                    guard.state = "error".to_string();
+                    guard.error = Some(msg.clone());
+                    guard.child = None;
+                    return Err(msg);
+                }
+            }
+        }
+
+        if is_server_alive(cfg.port, client).await {
+            let mut guard = engine.lock().await;
+            guard.state = "ready".to_string();
+            guard.error = None;
+            return Ok(guard.snapshot());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+
+    let msg = "Timed out waiting for sd-server to become ready.".to_string();
+    let mut guard = engine.lock().await;
+    guard.state = "error".to_string();
+    guard.error = Some(msg.clone());
+    Err(msg)
+}

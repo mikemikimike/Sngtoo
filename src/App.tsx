@@ -1,0 +1,2571 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import {
+  ArrowLeftRight,
+  Bookmark,
+  ChevronDown,
+  ChevronRight,
+  Dices,
+  FolderOpen,
+  Grid2x2,
+  Hand,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Maximize2,
+  Paintbrush,
+  Plug,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ScanFace,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Terminal,
+  Trash2,
+  Upload,
+  Wand2,
+  X,
+} from "lucide-react";
+import { api } from "./api";
+import { InpaintCanvas } from "./components/InpaintCanvas";
+import { LogsDrawer } from "./components/LogsDrawer";
+import { McpModal } from "./components/McpModal";
+import { SettingsModal } from "./components/SettingsModal";
+import {
+  buildSmartModels,
+  type AppConfig,
+  type CatalogResponse,
+  type DetailerOptions,
+  type GalleryItem,
+  type HiresOptions,
+  type LoraSelection,
+  type PromptPreset,
+  type ServerStatus,
+  type SmartModelOption,
+} from "./types";
+
+type WorkspaceMode = "create" | "inpaint" | "refine" | "gallery";
+type CreateTab = "prompt" | "params" | "enhance";
+
+const SIZE_PRESETS = [
+  { label: "2:3", sub: "832×1216", w: 832, h: 1216 },
+  { label: "3:4", sub: "896×1152", w: 896, h: 1152 },
+  { label: "1:1", sub: "1024×1024", w: 1024, h: 1024 },
+  { label: "4:3", sub: "1152×896", w: 1152, h: 896 },
+  { label: "3:2", sub: "1216×832", w: 1216, h: 832 },
+];
+
+const QUICK_TAGS: Record<string, string[]> = {
+  anima: [
+    "masterpiece, best quality",
+    "anime illustration",
+    "soft cinematic lighting",
+    "detailed eyes",
+    "crisp lineart",
+  ],
+  sdxl: [
+    "masterpiece, best quality, newest, absurdres",
+    "highres, detailed background",
+    "dynamic lighting",
+    "expressive eyes",
+  ],
+};
+
+const DEFAULT_SAMPLERS = [
+  "euler",
+  "euler_a",
+  "dpm++2m",
+  "dpm++2m_sde",
+  "dpm++2s_a",
+  "er_sde",
+  "res_multistep",
+  "lcm",
+];
+
+const DEFAULT_SCHEDULERS = [
+  "discrete",
+  "karras",
+  "normal",
+  "exponential",
+  "sgm_uniform",
+  "simple",
+  "beta",
+  "ays",
+];
+
+export default function App() {
+  const [mode, setMode] = useState<WorkspaceMode>("create");
+  const [createTab, setCreateTab] = useState<CreateTab>("prompt");
+
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const [serverStatus, setServerStatus] = useState<ServerStatus>({
+    state: "starting",
+    port: 17860,
+    baseUrl: "http://127.0.0.1:17860",
+    error: null,
+    enginePath: "",
+  });
+  const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
+  const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  const [gallerySearch, setGallerySearch] = useState("");
+  const [activeItem, setActiveItem] = useState<GalleryItem | null>(null);
+
+  // Model & Components
+  const [selectedModelKey, setSelectedModelKey] = useState<string>("");
+  const [slotOverrides, setSlotOverrides] = useState<Record<string, string>>({});
+  const [showComponents, setShowComponents] = useState(false);
+  const [showPresets, setShowPresets] = useState(false);
+  const [newPresetName, setNewPresetName] = useState("");
+
+  // Core Generation Params
+  const [prompt, setPrompt] = useState("");
+  const [negativePrompt, setNegativePrompt] = useState(
+    "lowres, bad anatomy, bad hands, worst quality, low quality, blurry"
+  );
+  const [width, setWidth] = useState(832);
+  const [height, setHeight] = useState(1216);
+  const [steps, setSteps] = useState(24);
+  const [cfgScale, setCfgScale] = useState(4.5);
+  const [samplingMethod, setSamplingMethod] = useState("euler");
+  const [scheduler, setScheduler] = useState("discrete");
+  const [clipSkip, setClipSkip] = useState(-1);
+  const [seed, setSeed] = useState(-1);
+  const [batchCount, setBatchCount] = useState(1);
+  const [previewMode, setPreviewMode] = useState("proj");
+
+  // LoRAs
+  const [selectedLoras, setSelectedLoras] = useState<LoraSelection[]>([]);
+  const [showLoraPicker, setShowLoraPicker] = useState(false);
+  const [loraQuery, setLoraQuery] = useState("");
+  const [loraMatchOnly, setLoraMatchOnly] = useState(true);
+
+  // Img2Img / Reference
+  const [showImg2Img, setShowImg2Img] = useState(false);
+  const [initImageDataUrl, setInitImageDataUrl] = useState<string | null>(null);
+  const [strength, setStrength] = useState(0.65);
+
+  // Inpaint state
+  const [inpaintBaseSrc, setInpaintBaseSrc] = useState<string | null>(null);
+  const [inpaintBaseDataUrl, setInpaintBaseDataUrl] = useState<string | null>(null);
+  const [inpaintMaskDataUrl, setInpaintMaskDataUrl] = useState<string | null>(null);
+  const [inpaintStrength, setInpaintStrength] = useState(0.75);
+
+  // Optional Enhance passes (Create mode)
+  const [hires, setHires] = useState<HiresOptions>({
+    enabled: false,
+    upscaler: "Latent",
+    scale: 1.5,
+    steps: 14,
+    denoisingStrength: 0.45,
+    upscaleTileSize: 128,
+  });
+
+  const [faceFix, setFaceFix] = useState<DetailerOptions>({
+    enabled: false,
+    confidence: 0.35,
+    denoisingStrength: 0.38,
+    steps: 16,
+    padding: 1.55,
+    cropSize: 768,
+    maxDetections: 3,
+    promptOverride: "",
+  });
+
+  const [handFix, setHandFix] = useState<DetailerOptions>({
+    enabled: false,
+    confidence: 0.3,
+    denoisingStrength: 0.42,
+    steps: 18,
+    padding: 1.75,
+    cropSize: 768,
+    maxDetections: 4,
+    promptOverride: "",
+  });
+
+  // Refine Workbench state
+  const [refineFace, setRefineFace] = useState(true);
+  const [refineHand, setRefineHand] = useState(false);
+  const [refineUpscaler, setRefineUpscaler] = useState("None");
+  const [refineBusy, setRefineBusy] = useState(false);
+  const [refineNote, setRefineNote] = useState<string | null>(null);
+
+  // Active Job state
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [postProcessStage, setPostProcessStage] = useState<string | null>(null);
+  const [jobStage, setJobStage] = useState<string>("");
+  const [jobProgress, setJobProgress] = useState<{
+    step: number;
+    steps: number;
+    percent: number;
+  } | null>(null);
+  const [previewB64, setPreviewB64] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Modals
+  const [showSettings, setShowSettings] = useState(false);
+  const [showLogs, setShowLogs] = useState(false);
+  const [showMcp, setShowMcp] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Keep latest post-gen detailer choices in a ref so poll completion uses exact submission intent
+  const pendingDetailerRef = useRef<{
+    faceFix: DetailerOptions;
+    handFix: DetailerOptions;
+  } | null>(null);
+
+  const parsedCatalog = useMemo(() => {
+    if (!catalog) {
+      return { models: [], vaes: [], textEncoders: [], loras: [], upscalers: [] };
+    }
+    return buildSmartModels(catalog);
+  }, [catalog]);
+
+  const currentModel: SmartModelOption | undefined = useMemo(
+    () => parsedCatalog.models.find((m) => m.key === selectedModelKey),
+    [parsedCatalog.models, selectedModelKey]
+  );
+
+  const effectiveSlots = useMemo(() => {
+    if (!currentModel) return {};
+    return { ...currentModel.defaultSlots, ...slotOverrides };
+  }, [currentModel, slotOverrides]);
+
+  const samplers = catalog?.capabilities?.samplers?.length
+    ? catalog.capabilities.samplers
+    : DEFAULT_SAMPLERS;
+  const schedulers = catalog?.capabilities?.schedulers?.length
+    ? catalog.capabilities.schedulers
+    : DEFAULT_SCHEDULERS;
+
+  const modelUpscalers = useMemo(
+    () => parsedCatalog.upscalers.filter((u) => u.model),
+    [parsedCatalog.upscalers]
+  );
+  const hiresUpscalers = useMemo(() => {
+    const all = parsedCatalog.upscalers.filter((u) => u.name !== "None");
+    return all.length > 0
+      ? all
+      : [{ name: "Latent", model: false }, { name: "Lanczos", model: false }];
+  }, [parsedCatalog.upscalers]);
+
+  const selectModel = useCallback(
+    (model: SmartModelOption, applyDefaults = true) => {
+      setSelectedModelKey(model.key);
+      setSlotOverrides({});
+      if (applyDefaults) {
+        setSteps(model.defaults.steps);
+        setCfgScale(model.defaults.cfgScale);
+        setSamplingMethod(model.defaults.samplingMethod);
+        setScheduler(model.defaults.scheduler);
+        setClipSkip(model.defaults.clipSkip);
+      }
+    },
+    []
+  );
+
+  const loadCatalogAndGallery = useCallback(async () => {
+    try {
+      const [cat, gal] = await Promise.all([api.getCatalog(), api.listGallery()]);
+      setCatalog(cat);
+      setGallery(gal);
+      setActiveItem((prev) => prev ?? gal[0] ?? null);
+
+      const { models, upscalers } = buildSmartModels(cat);
+      const animeSharp = upscalers.find(
+        (u) => u.model && u.name.toLowerCase().includes("animesharp")
+      );
+      const firstModelUp = animeSharp ?? upscalers.find((u) => u.model);
+      if (firstModelUp) {
+        setHires((prev) =>
+          prev.upscaler === "Latent"
+            ? { ...prev, upscaler: firstModelUp.name }
+            : prev
+        );
+      }
+
+      setSelectedModelKey((prev) => {
+        if (prev && models.some((m) => m.key === prev)) return prev;
+        const preferred =
+          models.find((m) => m.family === "anima") ??
+          models.find((m) => m.family === "sdxl") ??
+          models[0];
+        if (preferred) {
+          setSteps(preferred.defaults.steps);
+          setCfgScale(preferred.defaults.cfgScale);
+          setSamplingMethod(preferred.defaults.samplingMethod);
+          setScheduler(preferred.defaults.scheduler);
+          setClipSkip(preferred.defaults.clipSkip);
+          return preferred.key;
+        }
+        return "";
+      });
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }, []);
+
+  // Boot
+  useEffect(() => {
+    let alive = true;
+    api.getConfig().then((c) => alive && setConfig(c)).catch(() => {});
+    api
+      .listGallery()
+      .then((g) => {
+        if (!alive) return;
+        setGallery(g);
+        if (g[0]) setActiveItem(g[0]);
+      })
+      .catch(() => {});
+
+    const pollStatus = async () => {
+      try {
+        const st = await api.getServerStatus();
+        if (!alive) return false;
+        setServerStatus(st);
+        if (st.state === "ready") {
+          loadCatalogAndGallery();
+          return true;
+        }
+        if (st.state === "error") {
+          setErrorMsg(st.error ?? "Engine failed to start");
+          return true;
+        }
+      } catch {
+        // retry
+      }
+      return false;
+    };
+
+    const timer = setInterval(async () => {
+      const done = await pollStatus();
+      if (done) clearInterval(timer);
+    }, 500);
+    pollStatus();
+
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [loadCatalogAndGallery]);
+
+  // Poll active generation job + auto-run Face/Hand detailer if enabled
+  useEffect(() => {
+    if (!activeJobId) return;
+    let alive = true;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.pollJob(activeJobId);
+        if (!alive) return;
+        const raw = res.raw;
+        const st = raw.status ?? "";
+
+        if (raw.progress) {
+          const step = raw.progress.completed ?? raw.progress.step ?? 0;
+          const total = raw.progress.total ?? raw.progress.steps ?? 0;
+          const pct =
+            raw.progress.percent ??
+            (total > 0 ? Math.round((step / total) * 100) : 0);
+          setJobProgress({ step, steps: total, percent: pct });
+          setJobStage(raw.progress.stage ?? raw.stage ?? st);
+        } else {
+          setJobStage(raw.stage ?? st);
+        }
+
+        if (raw.preview) {
+          if (typeof raw.preview === "string" && raw.preview.length > 32) {
+            setPreviewB64(raw.preview);
+          } else if (typeof raw.preview === "object" && raw.preview.b64_json) {
+            setPreviewB64(raw.preview.b64_json);
+          }
+        }
+
+        if (st === "completed") {
+          clearInterval(timer);
+          setActiveJobId(null);
+          setJobProgress(null);
+          setJobStage("");
+          setPreviewB64(null);
+
+          let finalItems = res.savedItems;
+          if (finalItems.length > 0) {
+            setGallery((prev) => {
+              const ids = new Set(prev.map((x) => x.id));
+              return [...finalItems.filter((x) => !ids.has(x.id)), ...prev];
+            });
+            setActiveItem(finalItems[0]);
+
+            // Optional post-generation Face / Hand Fix pass
+            const det = pendingDetailerRef.current;
+            pendingDetailerRef.current = null;
+            if (det && (det.faceFix.enabled || det.handFix.enabled)) {
+              const labels = [
+                det.faceFix.enabled ? "faces" : "",
+                det.handFix.enabled ? "hands" : "",
+              ]
+                .filter(Boolean)
+                .join(" & ");
+              setPostProcessStage(`Refining ${labels}...`);
+              try {
+                const refinedList: GalleryItem[] = [];
+                for (const item of finalItems) {
+                  const m = item.meta;
+                  const refRes = await api.refineImage({
+                    filePath: item.filePath,
+                    recipe: m?.recipe ?? currentModel?.recipeId ?? "anima",
+                    modelLabel: m?.modelLabel ?? currentModel?.label ?? "",
+                    modelSlots: m?.modelSlots ?? effectiveSlots,
+                    prompt: m?.prompt ?? prompt,
+                    negativePrompt: m?.negativePrompt ?? negativePrompt,
+                    cfgScale: m?.cfgScale ?? cfgScale,
+                    samplingMethod: m?.samplingMethod ?? samplingMethod,
+                    scheduler: m?.scheduler ?? scheduler,
+                    clipSkip: m?.clipSkip ?? clipSkip,
+                    seed: m?.seed ?? seed,
+                    loras: m?.loras ?? selectedLoras,
+                    faceFix: det.faceFix.enabled ? det.faceFix : null,
+                    handFix: det.handFix.enabled ? det.handFix : null,
+                    upscaler: null,
+                    upscaleTileSize: null,
+                  });
+                  if (refRes.facesFixed > 0 || refRes.handsFixed > 0) {
+                    refinedList.push(refRes.item);
+                  }
+                }
+                if (refinedList.length > 0) {
+                  setGallery((prev) => [...refinedList, ...prev]);
+                  setActiveItem(refinedList[0]);
+                }
+              } catch (e) {
+                setErrorMsg(`Detailer error: ${String(e)}`);
+              } finally {
+                setPostProcessStage(null);
+              }
+            }
+          } else {
+            const g = await api.listGallery();
+            setGallery(g);
+            if (g[0]) setActiveItem(g[0]);
+          }
+        } else if (st === "failed" || st === "cancelled") {
+          clearInterval(timer);
+          pendingDetailerRef.current = null;
+          setActiveJobId(null);
+          setJobProgress(null);
+          setJobStage("");
+          setPreviewB64(null);
+          if (st === "failed") {
+            setErrorMsg(
+              raw.error?.message ?? "Generation failed (check Logs for details)"
+            );
+          }
+        }
+      } catch (e) {
+        if (!alive) return;
+        setErrorMsg(String(e));
+        clearInterval(timer);
+        setActiveJobId(null);
+      }
+    }, 350);
+
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [
+    activeJobId,
+    currentModel,
+    effectiveSlots,
+    prompt,
+    negativePrompt,
+    cfgScale,
+    samplingMethod,
+    scheduler,
+    clipSkip,
+    seed,
+    selectedLoras,
+  ]);
+
+  const handleGenerate = useCallback(async () => {
+    if (!currentModel || serverStatus.state !== "ready" || activeJobId || postProcessStage) {
+      return;
+    }
+    if (!prompt.trim()) {
+      setErrorMsg("Enter a prompt first.");
+      return;
+    }
+
+    const isInpaint = mode === "inpaint";
+    if (isInpaint && (!inpaintBaseDataUrl || !inpaintMaskDataUrl)) {
+      setErrorMsg("Load an image and paint a mask area before inpainting.");
+      return;
+    }
+
+    setErrorMsg(null);
+    setPreviewB64(null);
+    setJobStage("submitting");
+    setJobProgress({ step: 0, steps, percent: 0 });
+
+    pendingDetailerRef.current = isInpaint
+      ? null
+      : {
+          faceFix: { ...faceFix },
+          handFix: { ...handFix },
+        };
+
+    try {
+      const res = await api.submitGeneration({
+        prompt: prompt.trim(),
+        negativePrompt: negativePrompt.trim(),
+        recipe: currentModel.recipeId,
+        modelLabel: currentModel.label,
+        modelSlots: effectiveSlots,
+        width,
+        height,
+        steps,
+        cfgScale,
+        samplingMethod,
+        scheduler,
+        clipSkip: currentModel.family === "sdxl" ? clipSkip : -1,
+        seed,
+        batchCount: isInpaint ? 1 : batchCount,
+        loras: selectedLoras,
+        initImage: isInpaint
+          ? inpaintBaseDataUrl
+          : showImg2Img
+          ? initImageDataUrl
+          : null,
+        maskImage: isInpaint ? inpaintMaskDataUrl : null,
+        refImages: [],
+        strength: isInpaint ? inpaintStrength : strength,
+        preview: previewMode,
+        hires: !isInpaint && hires.enabled ? hires : null,
+        faceFix: null,
+        handFix: null,
+      });
+      setActiveJobId(res.id);
+    } catch (e) {
+      pendingDetailerRef.current = null;
+      setErrorMsg(String(e));
+      setJobStage("");
+      setJobProgress(null);
+    }
+  }, [
+    currentModel,
+    serverStatus.state,
+    activeJobId,
+    postProcessStage,
+    prompt,
+    negativePrompt,
+    mode,
+    inpaintBaseDataUrl,
+    inpaintMaskDataUrl,
+    inpaintStrength,
+    effectiveSlots,
+    width,
+    height,
+    steps,
+    cfgScale,
+    samplingMethod,
+    scheduler,
+    clipSkip,
+    seed,
+    batchCount,
+    selectedLoras,
+    showImg2Img,
+    initImageDataUrl,
+    strength,
+    previewMode,
+    hires,
+    faceFix,
+    handFix,
+  ]);
+
+  const handleRunRefine = async () => {
+    if (!activeItem || !currentModel || refineBusy) return;
+    if (!refineFace && !refineHand && refineUpscaler === "None") {
+      setErrorMsg("Enable Face Fix, Hand Fix, or pick an Upscaler.");
+      return;
+    }
+    setErrorMsg(null);
+    setRefineNote(null);
+    setRefineBusy(true);
+    try {
+      const m = activeItem.meta;
+      const res = await api.refineImage({
+        filePath: activeItem.filePath,
+        recipe: m?.recipe ?? currentModel.recipeId,
+        modelLabel: m?.modelLabel ?? currentModel.label,
+        modelSlots: m?.modelSlots ?? effectiveSlots,
+        prompt: prompt.trim() || m?.prompt || "masterpiece, best quality, detailed",
+        negativePrompt: negativePrompt.trim() || m?.negativePrompt || "",
+        cfgScale: m?.cfgScale ?? cfgScale,
+        samplingMethod: m?.samplingMethod ?? samplingMethod,
+        scheduler: m?.scheduler ?? scheduler,
+        clipSkip: m?.clipSkip ?? clipSkip,
+        seed: m?.seed ?? seed,
+        loras: selectedLoras.length > 0 ? selectedLoras : m?.loras ?? [],
+        faceFix: refineFace ? { ...faceFix, enabled: true } : null,
+        handFix: refineHand ? { ...handFix, enabled: true } : null,
+        upscaler: refineUpscaler !== "None" ? refineUpscaler : null,
+        upscaleTileSize: 128,
+      });
+      setGallery((prev) => [res.item, ...prev]);
+      setActiveItem(res.item);
+      const summary = [
+        refineFace ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}` : "",
+        refineHand ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}` : "",
+        res.upscaled ? `upscaled (${refineUpscaler})` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      setRefineNote(`Done: ${summary}`);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setRefineBusy(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!activeJobId) return;
+    try {
+      await api.cancelJob(activeJobId);
+      setJobStage("cancelling...");
+    } catch {
+      // ignore
+    }
+  };
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        if (mode === "create" || mode === "inpaint") handleGenerate();
+      } else if (e.key === "Escape") {
+        setShowComponents(false);
+        setShowPresets(false);
+        setShowSettings(false);
+        setShowLogs(false);
+        setShowMcp(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleGenerate, mode]);
+
+  // Helpers
+  const openInInpaint = async (item: GalleryItem) => {
+    try {
+      const url = convertFileSrc(item.filePath);
+      const blob = await fetch(url).then((r) => r.blob());
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setInpaintBaseSrc(url);
+          setInpaintBaseDataUrl(reader.result);
+          setInpaintMaskDataUrl(null);
+          if (item.meta) {
+            setWidth(item.meta.width);
+            setHeight(item.meta.height);
+            if (!prompt.trim()) setPrompt(item.meta.prompt);
+          }
+          setMode("inpaint");
+        }
+      };
+      reader.readAsDataURL(blob);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  };
+
+  const sendToImg2Img = async (item: GalleryItem) => {
+    try {
+      const url = convertFileSrc(item.filePath);
+      const blob = await fetch(url).then((r) => r.blob());
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setInitImageDataUrl(reader.result);
+          setShowImg2Img(true);
+          setMode("create");
+          setCreateTab("prompt");
+        }
+      };
+      reader.readAsDataURL(blob);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  };
+
+  const reuseParams = (item: GalleryItem) => {
+    const m = item.meta;
+    if (!m) return;
+    setPrompt(m.prompt);
+    setNegativePrompt(m.negativePrompt);
+    setWidth(m.width);
+    setHeight(m.height);
+    setSteps(m.steps);
+    setCfgScale(m.cfgScale);
+    setSamplingMethod(m.samplingMethod);
+    setScheduler(m.scheduler);
+    setClipSkip(m.clipSkip);
+    setSeed(m.seed);
+    setSelectedLoras(m.loras ?? []);
+    const primaryId = m.modelSlots.diffusion_model ?? m.modelSlots.model;
+    const found = parsedCatalog.models.find((x) => x.fileId === primaryId);
+    if (found) {
+      setSelectedModelKey(found.key);
+      setSlotOverrides(m.modelSlots);
+    }
+    setMode("create");
+  };
+
+  const applyPreset = (p: PromptPreset) => {
+    setPrompt(p.prompt);
+    setNegativePrompt(p.negativePrompt);
+    setWidth(p.width);
+    setHeight(p.height);
+    setSteps(p.steps);
+    setCfgScale(p.cfgScale);
+    setSamplingMethod(p.samplingMethod);
+    setScheduler(p.scheduler);
+    setClipSkip(p.clipSkip);
+    setHires((prev) => ({ ...prev, enabled: p.hiresEnabled }));
+    setFaceFix((prev) => ({ ...prev, enabled: p.faceFixEnabled }));
+    setHandFix((prev) => ({ ...prev, enabled: p.handFixEnabled }));
+    setShowPresets(false);
+  };
+
+  const saveCurrentPreset = async () => {
+    const name = newPresetName.trim();
+    if (!name || !config) return;
+    const id = `user-${Date.now()}`;
+    const preset: PromptPreset = {
+      id,
+      name,
+      family: currentModel?.family ?? "any",
+      prompt,
+      negativePrompt,
+      width,
+      height,
+      steps,
+      cfgScale,
+      samplingMethod,
+      scheduler,
+      clipSkip,
+      hiresEnabled: hires.enabled,
+      faceFixEnabled: faceFix.enabled,
+      handFixEnabled: handFix.enabled,
+    };
+    const next = await api.savePreset(preset);
+    setConfig({ ...config, presets: next });
+    setNewPresetName("");
+  };
+
+  const removePreset = async (id: string) => {
+    if (!config) return;
+    const next = await api.deletePreset(id);
+    setConfig({ ...config, presets: next });
+  };
+
+  const handleDelete = async (item: GalleryItem) => {
+    try {
+      await api.deleteGalleryItem(item.filePath);
+      setGallery((prev) => {
+        const next = prev.filter((x) => x.id !== item.id);
+        if (activeItem?.id === item.id) {
+          setActiveItem(next[0] ?? null);
+        }
+        return next;
+      });
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  };
+
+  const appendTag = (tag: string) => {
+    setPrompt((prev) => {
+      const t = prev.trim();
+      if (!t) return tag;
+      if (t.toLowerCase().includes(tag.toLowerCase())) return prev;
+      return `${t.replace(/,\s*$/, "")}, ${tag}`;
+    });
+  };
+
+  const filteredLoras = useMemo(() => {
+    const all = parsedCatalog.loras;
+    const q = loraQuery.trim().toLowerCase();
+    const fam = currentModel?.family;
+    const is29 = currentModel?.label.toLowerCase().includes("29b") ?? false;
+
+    const matchesFamily = (path: string) => {
+      const p = path.toLowerCase();
+      if (fam === "anima") {
+        if (is29 && (p.includes("anima29") || p.includes("am29"))) return true;
+        return p.includes("anima") || p.includes("am29");
+      }
+      if (fam === "sdxl") {
+        return (
+          p.includes("illustrious") ||
+          p.includes("ilxl") ||
+          p.includes("sdxl") ||
+          p.includes("pony")
+        );
+      }
+      return true;
+    };
+
+    return all
+      .filter((l) => {
+        const hay = `${l.name} ${l.display_path ?? l.path}`.toLowerCase();
+        if (q && !hay.includes(q)) return false;
+        if (loraMatchOnly && fam && (fam === "anima" || fam === "sdxl")) {
+          return matchesFamily(l.path);
+        }
+        return true;
+      })
+      .slice(0, 120);
+  }, [parsedCatalog.loras, loraQuery, loraMatchOnly, currentModel]);
+
+  const filteredGallery = useMemo(() => {
+    const q = gallerySearch.trim().toLowerCase();
+    if (!q) return gallery;
+    return gallery.filter((g) => {
+      const hay = `${g.fileName} ${g.meta?.prompt ?? ""} ${g.meta?.modelLabel ?? ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [gallery, gallerySearch]);
+
+  const groupedModels = useMemo(() => {
+    const anima = parsedCatalog.models.filter((m) => m.family === "anima");
+    const sdxl = parsedCatalog.models.filter((m) => m.family === "sdxl");
+    const other = parsedCatalog.models.filter(
+      (m) => m.family !== "anima" && m.family !== "sdxl"
+    );
+    return { anima, sdxl, other };
+  }, [parsedCatalog.models]);
+
+  const activeEnhanceCount =
+    (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
+  const isBusy = Boolean(activeJobId || postProcessStage || refineBusy);
+
+  const toggleLora = (path: string) => {
+    setSelectedLoras((prev) =>
+      prev.some((l) => l.path === path)
+        ? prev.filter((l) => l.path !== path)
+        : [...prev, { path, multiplier: 0.8 }]
+    );
+  };
+
+  return (
+    <div className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]">
+      {/* Sleek Top Bar */}
+      <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/8 bg-[#12141a] px-3">
+        <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 pr-1">
+            <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-500/20 ring-1 ring-indigo-400/40">
+              <Sparkles className="h-3.5 w-3.5 text-indigo-300" />
+            </div>
+            <span className="text-sm font-semibold tracking-tight text-white">
+              Sngtoo
+            </span>
+          </div>
+
+          <div className="h-4 w-px bg-white/10" />
+
+          {/* Model Picker */}
+          <div className="relative flex items-center gap-1.5">
+            <select
+              value={selectedModelKey}
+              onChange={(e) => {
+                const m = parsedCatalog.models.find(
+                  (x) => x.key === e.target.value
+                );
+                if (m) selectModel(m, true);
+              }}
+              disabled={parsedCatalog.models.length === 0}
+              className="max-w-[260px] rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
+            >
+              {parsedCatalog.models.length === 0 && (
+                <option value="">Scanning models...</option>
+              )}
+              {groupedModels.anima.length > 0 && (
+                <optgroup label="Anima">
+                  {groupedModels.anima.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedModels.sdxl.length > 0 && (
+                <optgroup label="IllustriousXL / SDXL">
+                  {groupedModels.sdxl.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedModels.other.length > 0 && (
+                <optgroup label="Other">
+                  {groupedModels.other.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+
+            {currentModel && (
+              <button
+                onClick={() => {
+                  setShowComponents((v) => !v);
+                  setShowPresets(false);
+                }}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                  showComponents
+                    ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                    : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                }`}
+                title="VAE & Text Encoder slots"
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                {currentModel.family.toUpperCase()}
+              </button>
+            )}
+
+            {/* Presets Dropdown */}
+            <div className="relative">
+              <button
+                onClick={() => {
+                  setShowPresets((v) => !v);
+                  setShowComponents(false);
+                }}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                  showPresets
+                    ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                    : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                }`}
+              >
+                <Bookmark className="h-3 w-3" /> Presets
+              </button>
+
+              {showPresets && (
+                <div className="absolute top-9 left-0 z-40 w-72 rounded-xl border border-white/10 bg-[#161922] p-3 shadow-2xl">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-white">
+                      Presets
+                    </span>
+                    <button
+                      onClick={() => setShowPresets(false)}
+                      className="text-zinc-400 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="max-h-52 space-y-1 overflow-y-auto">
+                    {(config?.presets ?? []).map((p) => (
+                      <div
+                        key={p.id}
+                        className="group flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-white/5"
+                      >
+                        <button
+                          onClick={() => applyPreset(p)}
+                          className="flex-1 text-left"
+                        >
+                          <div className="text-xs font-medium text-zinc-200">
+                            {p.name}
+                          </div>
+                          <div className="text-[10px] text-zinc-500">
+                            {p.width}×{p.height} · {p.steps}st · CFG {p.cfgScale}
+                            {p.hiresEnabled ? " · Hires" : ""}
+                            {p.faceFixEnabled ? " · Face" : ""}
+                            {p.handFixEnabled ? " · Hand" : ""}
+                          </div>
+                        </button>
+                        <button
+                          onClick={() => removePreset(p.id)}
+                          className="p-1 text-zinc-600 opacity-0 hover:text-red-400 group-hover:opacity-100"
+                          title="Delete preset"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-2.5 flex gap-1.5 border-t border-white/8 pt-2.5">
+                    <input
+                      value={newPresetName}
+                      onChange={(e) => setNewPresetName(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && saveCurrentPreset()}
+                      placeholder="Save current as..."
+                      className="flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
+                    />
+                    <button
+                      onClick={saveCurrentPreset}
+                      className="rounded-md bg-indigo-500/80 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={async () => {
+                try {
+                  const cat = await api.refreshCatalog();
+                  setCatalog(cat);
+                } catch (e) {
+                  setErrorMsg(String(e));
+                }
+              }}
+              className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
+              title="Rescan models"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+
+            {/* Component Slots Popover */}
+            {showComponents && currentModel && (
+              <div className="absolute top-9 left-0 z-40 w-80 rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">
+                    Components ({currentModel.recipeId})
+                  </span>
+                  <button
+                    onClick={() => setShowComponents(false)}
+                    className="text-zinc-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="space-y-2.5">
+                  {currentModel.family !== "sdxl" && (
+                    <div>
+                      <label className="mb-1 block text-[11px] text-zinc-400">
+                        LLM / Text Encoder
+                      </label>
+                      <select
+                        value={effectiveSlots.llm ?? ""}
+                        onChange={(e) =>
+                          setSlotOverrides((prev) => ({
+                            ...prev,
+                            llm: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
+                      >
+                        <option value="">(none)</option>
+                        {parsedCatalog.textEncoders.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="mb-1 block text-[11px] text-zinc-400">
+                      VAE {currentModel.family === "sdxl" ? "(optional)" : ""}
+                    </label>
+                    <select
+                      value={effectiveSlots.vae ?? ""}
+                      onChange={(e) =>
+                        setSlotOverrides((prev) => ({
+                          ...prev,
+                          vae: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
+                    >
+                      <option value="">(built-in / auto)</option>
+                      {parsedCatalog.vaes.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Actions */}
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setShowMcp(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-indigo-400/40 hover:bg-indigo-500/10"
+            title="Local MCP Server for AI agents"
+          >
+            <Plug className="h-3 w-3 text-indigo-400" /> MCP
+          </button>
+
+          <div
+            className="flex items-center gap-1.5 rounded-full border border-white/8 bg-[#0c0d11] px-2.5 py-1 text-[11px]"
+            title={serverStatus.enginePath}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                serverStatus.state === "ready"
+                  ? "bg-emerald-400"
+                  : serverStatus.state === "starting"
+                  ? "animate-pulse bg-amber-400"
+                  : "bg-red-400"
+              }`}
+            />
+            <span className="text-zinc-300">
+              {serverStatus.state === "ready"
+                ? "CUDA"
+                : serverStatus.state === "starting"
+                ? "Booting"
+                : "Offline"}
+            </span>
+          </div>
+
+          <button
+            onClick={() => api.openOutputFolder()}
+            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
+            title="Open outputs folder"
+          >
+            <FolderOpen className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => setShowLogs(true)}
+            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
+            title="Engine logs"
+          >
+            <Terminal className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => setShowSettings(true)}
+            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"
+            title="Settings"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Body: Mode Rail + Context Sidebar + Workspace */}
+      <div className="flex min-h-0 flex-1">
+        {/* Left Slim Mode Rail */}
+        <nav className="flex w-13 shrink-0 flex-col items-center gap-1.5 border-r border-white/8 bg-[#101218] py-3">
+          {(
+            [
+              { id: "create", icon: Sparkles, label: "Create" },
+              { id: "inpaint", icon: Paintbrush, label: "Inpaint" },
+              { id: "refine", icon: Wand2, label: "Refine" },
+              { id: "gallery", icon: Grid2x2, label: "Gallery" },
+            ] as const
+          ).map((nav) => {
+            const Icon = nav.icon;
+            const active = mode === nav.id;
+            return (
+              <button
+                key={nav.id}
+                onClick={() => setMode(nav.id)}
+                title={nav.label}
+                className={`flex w-10 flex-col items-center gap-0.5 rounded-lg py-2 text-[10px] font-medium transition ${
+                  active
+                    ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40"
+                    : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{nav.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Left Controls Sidebar (Hidden in Gallery mode) */}
+        {mode !== "gallery" && (
+          <aside className="flex w-[336px] shrink-0 flex-col border-r border-white/8 bg-[#12141a]">
+            {/* Sub-tabs for Create mode */}
+            {mode === "create" && (
+              <div className="grid grid-cols-3 gap-1 border-b border-white/8 p-2">
+                {(
+                  [
+                    { id: "prompt", label: "Prompt" },
+                    { id: "params", label: "Params" },
+                    {
+                      id: "enhance",
+                      label: "Enhance",
+                      badge: activeEnhanceCount,
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = createTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setCreateTab(tab.id)}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition ${
+                        active
+                          ? "bg-white/10 text-white shadow-xs"
+                          : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                      }`}
+                    >
+                      {tab.label}
+                      {"badge" in tab && tab.badge > 0 && (
+                        <span className="rounded-full bg-indigo-500/30 px-1.5 text-[10px] text-indigo-200">
+                          {tab.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Panel Content */}
+            <div className="flex-1 space-y-3.5 overflow-y-auto p-3.5">
+              {errorMsg && (
+                <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">
+                  <span className="flex-1 break-words">{errorMsg}</span>
+                  <button
+                    onClick={() => setErrorMsg(null)}
+                    className="shrink-0 text-red-400 hover:text-red-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* CREATE -> PROMPT TAB (also shown in INPAINT) */}
+              {((mode === "create" && createTab === "prompt") ||
+                mode === "inpaint") && (
+                <>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
+                        {mode === "inpaint" ? "Inpaint Prompt" : "Prompt"}
+                      </label>
+                      <span className="text-[10px] text-zinc-500">Ctrl+Enter</span>
+                    </div>
+                    <textarea
+                      rows={5}
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      placeholder={
+                        mode === "inpaint"
+                          ? "Describe what should replace the painted area..."
+                          : currentModel?.family === "anima"
+                          ? "1girl, solo, anime illustration, soft lighting..."
+                          : "masterpiece, best quality, 1girl, solo..."
+                      }
+                      className="w-full resize-none rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
+                    />
+                    {/* Quick Quality Tag Chips */}
+                    {mode === "create" && (
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          QUICK_TAGS[
+                            currentModel?.family === "sdxl" ? "sdxl" : "anima"
+                          ] ?? []
+                        ).map((tag) => (
+                          <button
+                            key={tag}
+                            onClick={() => appendTag(tag)}
+                            className="rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-zinc-400 hover:border-indigo-400/40 hover:text-indigo-200"
+                          >
+                            + {tag.split(",")[0]}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <textarea
+                      rows={2}
+                      value={negativePrompt}
+                      onChange={(e) => setNegativePrompt(e.target.value)}
+                      placeholder="Negative prompt..."
+                      className="w-full resize-none rounded-lg border border-white/8 bg-[#0c0d11] p-2 text-xs leading-relaxed text-zinc-300 placeholder-zinc-600 outline-none focus:border-indigo-400/50"
+                    />
+                  </div>
+
+                  {mode === "inpaint" && (
+                    <div className="rounded-lg border border-white/8 bg-[#0c0d11]/80 p-3">
+                      <div className="mb-1 flex justify-between text-xs">
+                        <span className="text-zinc-400">Inpaint Strength</span>
+                        <span className="font-mono text-zinc-200">
+                          {inpaintStrength.toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={1}
+                        step={0.05}
+                        value={inpaintStrength}
+                        onChange={(e) =>
+                          setInpaintStrength(Number(e.target.value))
+                        }
+                        className="h-1 w-full cursor-pointer"
+                      />
+                      <p className="mt-1.5 text-[11px] text-zinc-500">
+                        Higher values replace masked content more freely; 0.55–0.75
+                        preserves nearby lighting & structure.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* LoRAs */}
+                  <div className="rounded-lg border border-white/8 bg-[#0c0d11]/70 p-2.5">
+                    <div className="flex items-center justify-between">
+                      <button
+                        onClick={() => setShowLoraPicker((v) => !v)}
+                        className="flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white"
+                      >
+                        <Layers className="h-3.5 w-3.5 text-indigo-400" />
+                        LoRAs
+                        {selectedLoras.length > 0 && (
+                          <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                            {selectedLoras.length}
+                          </span>
+                        )}
+                        {showLoraPicker ? (
+                          <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
+                        )}
+                      </button>
+                      {selectedLoras.length > 0 && (
+                        <button
+                          onClick={() => setSelectedLoras([])}
+                          className="text-[11px] text-zinc-500 hover:text-zinc-300"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    {selectedLoras.length > 0 && (
+                      <div className="mt-2 space-y-1.5">
+                        {selectedLoras.map((l) => {
+                          const shortName = l.path
+                            .split(/[\\/]/)
+                            .pop()
+                            ?.replace(/\.safetensors$/i, "");
+                          return (
+                            <div
+                              key={l.path}
+                              className="rounded-md border border-white/6 bg-[#151821] px-2 py-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className="truncate text-[11px] text-zinc-200"
+                                  title={l.path}
+                                >
+                                  {shortName}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="w-8 text-right font-mono text-[11px] text-indigo-300">
+                                    {l.multiplier.toFixed(2)}
+                                  </span>
+                                  <button
+                                    onClick={() => toggleLora(l.path)}
+                                    className="text-zinc-500 hover:text-red-400"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                              <input
+                                type="range"
+                                min={-1.5}
+                                max={2}
+                                step={0.05}
+                                value={l.multiplier}
+                                onChange={(e) =>
+                                  setSelectedLoras((prev) =>
+                                    prev.map((x) =>
+                                      x.path === l.path
+                                        ? { ...x, multiplier: Number(e.target.value) }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="mt-1 h-1 w-full cursor-pointer"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {showLoraPicker && (
+                      <div className="mt-2.5 space-y-2 border-t border-white/8 pt-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <div className="relative flex-1">
+                            <Search className="pointer-events-none absolute top-1.5 left-2 h-3.5 w-3.5 text-zinc-500" />
+                            <input
+                              value={loraQuery}
+                              onChange={(e) => setLoraQuery(e.target.value)}
+                              placeholder="Search LoRAs..."
+                              className="w-full rounded-md border border-white/10 bg-[#141720] py-1 pr-2 pl-7 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
+                            />
+                          </div>
+                          <button
+                            onClick={() => setLoraMatchOnly((v) => !v)}
+                            className={`rounded-md border px-2 py-1 text-[10px] font-medium ${
+                              loraMatchOnly
+                                ? "border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
+                                : "border-white/10 bg-white/5 text-zinc-400"
+                            }`}
+                          >
+                            {loraMatchOnly ? "Match" : "All"}
+                          </button>
+                        </div>
+                        <div className="max-h-48 space-y-0.5 overflow-y-auto pr-1">
+                          {filteredLoras.map((l) => {
+                            const active = selectedLoras.some(
+                              (x) => x.path === l.path
+                            );
+                            return (
+                              <button
+                                key={l.path}
+                                onClick={() => toggleLora(l.path)}
+                                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] transition ${
+                                  active
+                                    ? "bg-indigo-500/20 text-indigo-200"
+                                    : "text-zinc-300 hover:bg-white/5"
+                                }`}
+                              >
+                                <span className="truncate">{l.name}</span>
+                                <span className="ml-2 shrink-0 text-[10px] text-zinc-500">
+                                  {l.path.split(/[\\/]/).slice(0, -1).join("/")}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Img2Img (Create mode only) */}
+                  {mode === "create" && (
+                    <div className="rounded-lg border border-white/8 bg-[#0c0d11]/70 p-2.5">
+                      <button
+                        onClick={() => setShowImg2Img((v) => !v)}
+                        className="flex w-full items-center justify-between text-xs font-medium text-zinc-200"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <ImageIcon className="h-3.5 w-3.5 text-indigo-400" />
+                          Img2Img
+                          {initImageDataUrl && (
+                            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                              Active
+                            </span>
+                          )}
+                        </span>
+                        {showImg2Img ? (
+                          <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
+                        )}
+                      </button>
+
+                      {showImg2Img && (
+                        <div className="mt-2.5 space-y-2.5 border-t border-white/8 pt-2.5">
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                if (typeof reader.result === "string") {
+                                  setInitImageDataUrl(reader.result);
+                                }
+                              };
+                              reader.readAsDataURL(f);
+                            }}
+                          />
+                          {initImageDataUrl ? (
+                            <div className="relative overflow-hidden rounded-lg border border-white/10">
+                              <img
+                                src={initImageDataUrl}
+                                alt="Init"
+                                className="max-h-32 w-full bg-black/40 object-contain"
+                              />
+                              <button
+                                onClick={() => setInitImageDataUrl(null)}
+                                className="absolute top-1.5 right-1.5 rounded-md bg-black/70 p-1 text-zinc-200 hover:bg-red-500/80"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => fileInputRef.current?.click()}
+                              className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-white/15 py-4 text-xs text-zinc-400 hover:border-indigo-400/50 hover:text-zinc-200"
+                            >
+                              <Upload className="h-4 w-4" />
+                              Choose init image
+                            </button>
+                          )}
+
+                          <div>
+                            <div className="mb-1 flex justify-between text-xs">
+                              <span className="text-zinc-400">Strength</span>
+                              <span className="font-mono text-zinc-200">
+                                {strength.toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.05}
+                              max={1}
+                              step={0.05}
+                              value={strength}
+                              onChange={(e) =>
+                                setStrength(Number(e.target.value))
+                              }
+                              className="h-1 w-full cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* CREATE -> PARAMS TAB */}
+              {mode === "create" && createTab === "params" && (
+                <>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
+                        Aspect Ratio & Size
+                      </label>
+                      <button
+                        onClick={() => {
+                          setWidth(height);
+                          setHeight(width);
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                      >
+                        <ArrowLeftRight className="h-3 w-3" /> Swap
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {SIZE_PRESETS.map((p) => {
+                        const active = width === p.w && height === p.h;
+                        return (
+                          <button
+                            key={p.label}
+                            onClick={() => {
+                              setWidth(p.w);
+                              setHeight(p.h);
+                            }}
+                            title={p.sub}
+                            className={`rounded-md border py-1.5 text-center transition ${
+                              active
+                                ? "border-indigo-400/50 bg-indigo-500/20 text-indigo-200"
+                                : "border-white/8 bg-[#0c0d11] text-zinc-400 hover:border-white/15 hover:text-zinc-200"
+                            }`}
+                          >
+                            <div className="text-[11px] font-semibold">
+                              {p.label}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="flex items-center gap-2 rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-1.5">
+                        <span className="text-[11px] text-zinc-500">W</span>
+                        <input
+                          type="number"
+                          step={64}
+                          min={256}
+                          max={2048}
+                          value={width}
+                          onChange={(e) =>
+                            setWidth(Number(e.target.value) || 1024)
+                          }
+                          className="w-full bg-transparent font-mono text-xs text-zinc-100 outline-none"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2 rounded-md border border-white/8 bg-[#0c0d11] px-2.5 py-1.5">
+                        <span className="text-[11px] text-zinc-500">H</span>
+                        <input
+                          type="number"
+                          step={64}
+                          min={256}
+                          max={2048}
+                          value={height}
+                          onChange={(e) =>
+                            setHeight(Number(e.target.value) || 1024)
+                          }
+                          className="w-full bg-transparent font-mono text-xs text-zinc-100 outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 border-t border-white/8 pt-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <div className="mb-1 flex justify-between text-xs">
+                          <span className="text-zinc-400">Steps</span>
+                          <span className="font-mono text-zinc-200">{steps}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={4}
+                          max={50}
+                          value={steps}
+                          onChange={(e) => setSteps(Number(e.target.value))}
+                          className="h-1 w-full cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-1 flex justify-between text-xs">
+                          <span className="text-zinc-400">CFG</span>
+                          <span className="font-mono text-zinc-200">
+                            {cfgScale.toFixed(1)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={12}
+                          step={0.5}
+                          value={cfgScale}
+                          onChange={(e) => setCfgScale(Number(e.target.value))}
+                          className="h-1 w-full cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="mb-1 block text-[11px] text-zinc-500">
+                          Sampler
+                        </span>
+                        <select
+                          value={samplingMethod}
+                          onChange={(e) => setSamplingMethod(e.target.value)}
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1.5 text-xs text-zinc-100 outline-none"
+                        >
+                          {samplers.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-[11px] text-zinc-500">
+                          Scheduler
+                        </span>
+                        <select
+                          value={scheduler}
+                          onChange={(e) => setScheduler(e.target.value)}
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1.5 text-xs text-zinc-100 outline-none"
+                        >
+                          {schedulers.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="col-span-2">
+                        <span className="mb-1 block text-[11px] text-zinc-500">
+                          Seed (-1 = random)
+                        </span>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            value={seed}
+                            onChange={(e) => setSeed(Number(e.target.value))}
+                            className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                          />
+                          <button
+                            onClick={() => setSeed(-1)}
+                            className="rounded-md border border-white/10 bg-[#0c0d11] px-2 text-zinc-400 hover:text-white"
+                            title="Random seed"
+                          >
+                            <Dices className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-[11px] text-zinc-500">
+                          Batch
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={8}
+                          value={batchCount}
+                          onChange={(e) =>
+                            setBatchCount(
+                              Math.max(1, Math.min(8, Number(e.target.value) || 1))
+                            )
+                          }
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="mb-1 block text-[11px] text-zinc-500">
+                          Live Preview
+                        </span>
+                        <select
+                          value={previewMode}
+                          onChange={(e) => setPreviewMode(e.target.value)}
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none"
+                        >
+                          <option value="proj">Fast (proj)</option>
+                          <option value="none">Off</option>
+                          <option value="vae">VAE (slow)</option>
+                        </select>
+                      </div>
+                      {currentModel?.family === "sdxl" && (
+                        <div>
+                          <span className="mb-1 block text-[11px] text-zinc-500">
+                            CLIP Skip
+                          </span>
+                          <input
+                            type="number"
+                            min={-1}
+                            max={4}
+                            value={clipSkip}
+                            onChange={(e) => setClipSkip(Number(e.target.value))}
+                            className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* CREATE -> ENHANCE TAB (Hires Fix, Face Fix, Hand Fix) */}
+              {mode === "create" && createTab === "enhance" && (
+                <div className="space-y-2.5">
+                  {/* Hires Fix Card */}
+                  <div
+                    className={`rounded-lg border p-3 transition ${
+                      hires.enabled
+                        ? "border-indigo-400/40 bg-indigo-500/[0.06]"
+                        : "border-white/8 bg-[#0c0d11]/70"
+                    }`}
+                  >
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
+                        <Maximize2 className="h-3.5 w-3.5 text-indigo-400" />
+                        Hires Fix
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={hires.enabled}
+                        onChange={(e) =>
+                          setHires({ ...hires, enabled: e.target.checked })
+                        }
+                        className="h-3.5 w-3.5 accent-indigo-500"
+                      />
+                    </label>
+                    {hires.enabled && (
+                      <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
+                        <div>
+                          <span className="mb-1 block text-[11px] text-zinc-400">
+                            Upscaler
+                          </span>
+                          <select
+                            value={hires.upscaler}
+                            onChange={(e) =>
+                              setHires({ ...hires, upscaler: e.target.value })
+                            }
+                            className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100"
+                          >
+                            {hiresUpscalers.map((u) => (
+                              <option key={u.name} value={u.name}>
+                                {u.name} {u.model ? "(Model)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <div className="mb-1 flex justify-between text-[11px]">
+                              <span className="text-zinc-400">Scale</span>
+                              <span className="font-mono text-zinc-200">
+                                {hires.scale.toFixed(2)}×
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={1.25}
+                              max={2.0}
+                              step={0.05}
+                              value={hires.scale}
+                              onChange={(e) =>
+                                setHires({
+                                  ...hires,
+                                  scale: Number(e.target.value),
+                                })
+                              }
+                              className="h-1 w-full cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 flex justify-between text-[11px]">
+                              <span className="text-zinc-400">Denoise</span>
+                              <span className="font-mono text-zinc-200">
+                                {hires.denoisingStrength.toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.2}
+                              max={0.75}
+                              step={0.05}
+                              value={hires.denoisingStrength}
+                              onChange={(e) =>
+                                setHires({
+                                  ...hires,
+                                  denoisingStrength: Number(e.target.value),
+                                })
+                              }
+                              className="h-1 w-full cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px]">
+                            <span className="text-zinc-400">2nd Pass Steps</span>
+                            <span className="font-mono text-zinc-200">
+                              {hires.steps}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={6}
+                            max={30}
+                            value={hires.steps}
+                            onChange={(e) =>
+                              setHires({
+                                ...hires,
+                                steps: Number(e.target.value),
+                              })
+                            }
+                            className="h-1 w-full cursor-pointer"
+                          />
+                        </div>
+                        <div className="text-[10px] text-zinc-500">
+                          Output ≈ {Math.round((width * hires.scale) / 64) * 64}×
+                          {Math.round((height * hires.scale) / 64) * 64}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Face Fix Card */}
+                  <div
+                    className={`rounded-lg border p-3 transition ${
+                      faceFix.enabled
+                        ? "border-indigo-400/40 bg-indigo-500/[0.06]"
+                        : "border-white/8 bg-[#0c0d11]/70"
+                    }`}
+                  >
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
+                        <ScanFace className="h-3.5 w-3.5 text-emerald-400" />
+                        Face Fix
+                        {catalog?.detectorsReady?.face && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                            YOLOv8
+                          </span>
+                        )}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={faceFix.enabled}
+                        onChange={(e) =>
+                          setFaceFix({ ...faceFix, enabled: e.target.checked })
+                        }
+                        className="h-3.5 w-3.5 accent-indigo-500"
+                      />
+                    </label>
+                    {faceFix.enabled && (
+                      <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <div className="mb-1 flex justify-between text-[11px]">
+                              <span className="text-zinc-400">Denoise</span>
+                              <span className="font-mono text-zinc-200">
+                                {faceFix.denoisingStrength.toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.2}
+                              max={0.65}
+                              step={0.02}
+                              value={faceFix.denoisingStrength}
+                              onChange={(e) =>
+                                setFaceFix({
+                                  ...faceFix,
+                                  denoisingStrength: Number(e.target.value),
+                                })
+                              }
+                              className="h-1 w-full cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 flex justify-between text-[11px]">
+                              <span className="text-zinc-400">Steps</span>
+                              <span className="font-mono text-zinc-200">
+                                {faceFix.steps}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={8}
+                              max={30}
+                              value={faceFix.steps}
+                              onChange={(e) =>
+                                setFaceFix({
+                                  ...faceFix,
+                                  steps: Number(e.target.value),
+                                })
+                              }
+                              className="h-1 w-full cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                        <input
+                          value={faceFix.promptOverride}
+                          onChange={(e) =>
+                            setFaceFix({
+                              ...faceFix,
+                              promptOverride: e.target.value,
+                            })
+                          }
+                          placeholder="Optional face prompt (blank = auto)"
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Hand Fix Card */}
+                  <div
+                    className={`rounded-lg border p-3 transition ${
+                      handFix.enabled
+                        ? "border-indigo-400/40 bg-indigo-500/[0.06]"
+                        : "border-white/8 bg-[#0c0d11]/70"
+                    }`}
+                  >
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
+                        <Hand className="h-3.5 w-3.5 text-amber-400" />
+                        Hand Fix
+                        {catalog?.detectorsReady?.hand && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300">
+                            YOLOv8
+                          </span>
+                        )}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={handFix.enabled}
+                        onChange={(e) =>
+                          setHandFix({ ...handFix, enabled: e.target.checked })
+                        }
+                        className="h-3.5 w-3.5 accent-indigo-500"
+                      />
+                    </label>
+                    {handFix.enabled && (
+                      <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <div className="mb-1 flex justify-between text-[11px]">
+                              <span className="text-zinc-400">Denoise</span>
+                              <span className="font-mono text-zinc-200">
+                                {handFix.denoisingStrength.toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.2}
+                              max={0.65}
+                              step={0.02}
+                              value={handFix.denoisingStrength}
+                              onChange={(e) =>
+                                setHandFix({
+                                  ...handFix,
+                                  denoisingStrength: Number(e.target.value),
+                                })
+                              }
+                              className="h-1 w-full cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 flex justify-between text-[11px]">
+                              <span className="text-zinc-400">Steps</span>
+                              <span className="font-mono text-zinc-200">
+                                {handFix.steps}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={8}
+                              max={30}
+                              value={handFix.steps}
+                              onChange={(e) =>
+                                setHandFix({
+                                  ...handFix,
+                                  steps: Number(e.target.value),
+                                })
+                              }
+                              className="h-1 w-full cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                        <input
+                          value={handFix.promptOverride}
+                          onChange={(e) =>
+                            setHandFix({
+                              ...handFix,
+                              promptOverride: e.target.value,
+                            })
+                          }
+                          placeholder="Optional hand prompt (blank = auto)"
+                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* REFINE WORKBENCH SIDEBAR */}
+              {mode === "refine" && (
+                <div className="space-y-3">
+                  <div>
+                    <div className="text-xs font-semibold text-white">
+                      Post-Process Active Image
+                    </div>
+                    <p className="mt-1 text-[11px] text-zinc-400">
+                      Run face/hand detailing or crisp ESRGAN upscaling on the
+                      currently selected image without changing its composition.
+                    </p>
+                  </div>
+
+                  {refineNote && (
+                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                      {refineNote}
+                    </div>
+                  )}
+
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
+                    <span className="flex items-center gap-2 text-xs text-zinc-200">
+                      <ScanFace className="h-4 w-4 text-emerald-400" />
+                      Fix Faces (YOLOv8)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={refineFace}
+                      onChange={(e) => setRefineFace(e.target.checked)}
+                      className="accent-indigo-500"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
+                    <span className="flex items-center gap-2 text-xs text-zinc-200">
+                      <Hand className="h-4 w-4 text-amber-400" />
+                      Fix Hands (YOLOv8)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={refineHand}
+                      onChange={(e) => setRefineHand(e.target.checked)}
+                      className="accent-indigo-500"
+                    />
+                  </label>
+
+                  <div className="rounded-lg border border-white/8 bg-[#0c0d11] p-3">
+                    <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                      Standalone Upscale (ESRGAN / AnimeSharp)
+                    </label>
+                    <select
+                      value={refineUpscaler}
+                      onChange={(e) => setRefineUpscaler(e.target.value)}
+                      className="w-full rounded-md border border-white/10 bg-[#141720] px-2.5 py-1.5 text-xs text-zinc-100"
+                    >
+                      <option value="None">None (keep resolution)</option>
+                      {modelUpscalers.map((u) => (
+                        <option key={u.name} value={u.name}>
+                          {u.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {(refineFace || refineHand) && (
+                    <div className="rounded-lg border border-white/8 bg-[#0c0d11] p-3">
+                      <div className="mb-1 flex justify-between text-xs">
+                        <span className="text-zinc-400">Detail Denoise</span>
+                        <span className="font-mono text-zinc-200">
+                          {faceFix.denoisingStrength.toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={0.65}
+                        step={0.02}
+                        value={faceFix.denoisingStrength}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setFaceFix((p) => ({ ...p, denoisingStrength: v }));
+                          setHandFix((p) => ({
+                            ...p,
+                            denoisingStrength: Math.min(0.65, v + 0.04),
+                          }));
+                        }}
+                        className="h-1 w-full cursor-pointer"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Pinned Bottom Action Footer */}
+            <div className="space-y-2 border-t border-white/8 bg-[#12141a] p-3">
+              {/* Active Summary Badges (always visible across tabs) */}
+              {mode === "create" &&
+                (selectedLoras.length > 0 ||
+                  hires.enabled ||
+                  faceFix.enabled ||
+                  handFix.enabled ||
+                  (showImg2Img && initImageDataUrl)) && (
+                  <div className="flex flex-wrap gap-1">
+                    {selectedLoras.length > 0 && (
+                      <span className="rounded bg-white/6 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                        {selectedLoras.length} LoRA
+                        {selectedLoras.length > 1 ? "s" : ""}
+                      </span>
+                    )}
+                    {hires.enabled && (
+                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                        Hires {hires.scale.toFixed(2)}×
+                      </span>
+                    )}
+                    {faceFix.enabled && (
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                        Face Fix
+                      </span>
+                    )}
+                    {handFix.enabled && (
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                        Hand Fix
+                      </span>
+                    )}
+                    {showImg2Img && initImageDataUrl && (
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-200">
+                        Img2Img
+                      </span>
+                    )}
+                  </div>
+                )}
+
+              {mode === "refine" ? (
+                <button
+                  onClick={handleRunRefine}
+                  disabled={!activeItem || refineBusy || serverStatus.state !== "ready"}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:opacity-40"
+                >
+                  {refineBusy ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Refining...
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 className="h-3.5 w-3.5" />
+                      Run Refine Pass
+                    </>
+                  )}
+                </button>
+              ) : isBusy ? (
+                <button
+                  onClick={handleCancel}
+                  disabled={Boolean(postProcessStage)}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-500/90 py-2.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:bg-indigo-500/60"
+                >
+                  {postProcessStage ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      {postProcessStage}
+                    </>
+                  ) : (
+                    <>
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                      Cancel ({jobStage || "running"}
+                      {jobProgress && jobProgress.steps > 0
+                        ? ` ${jobProgress.step}/${jobProgress.steps}`
+                        : ""}
+                      )
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  onClick={handleGenerate}
+                  disabled={serverStatus.state !== "ready" || !currentModel}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {mode === "inpaint" ? (
+                    <>
+                      <Paintbrush className="h-3.5 w-3.5" /> Inpaint Masked Area
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" /> Generate
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* Main Right Area */}
+        <main className="flex min-w-0 flex-1 flex-col bg-[#0a0b0e]">
+          {mode === "gallery" ? (
+            /* Full Gallery Library */
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center justify-between border-b border-white/8 bg-[#12141a] px-4 py-2.5">
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-semibold text-white">
+                    Gallery ({filteredGallery.length})
+                  </span>
+                  <div className="relative w-64">
+                    <Search className="pointer-events-none absolute top-1.5 left-2.5 h-3.5 w-3.5 text-zinc-500" />
+                    <input
+                      value={gallerySearch}
+                      onChange={(e) => setGallerySearch(e.target.value)}
+                      placeholder="Filter by prompt or model..."
+                      className="w-full rounded-md border border-white/10 bg-[#0c0d11] py-1 pr-2.5 pl-8 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
+                    />
+                  </div>
+                </div>
+                <button
+                  onClick={() => api.openOutputFolder()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/10"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" /> Open Folder
+                </button>
+              </div>
+
+              <div className="grid flex-1 grid-cols-2 gap-3 overflow-y-auto p-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                {filteredGallery.map((item) => (
+                  <div
+                    key={item.id}
+                    className="group relative flex flex-col overflow-hidden rounded-xl border border-white/8 bg-[#12141a] transition hover:border-indigo-400/40"
+                  >
+                    <button
+                      onClick={() => {
+                        setActiveItem(item);
+                        setMode("create");
+                      }}
+                      className="aspect-[3/4] w-full overflow-hidden bg-black/30"
+                    >
+                      <img
+                        src={convertFileSrc(item.filePath)}
+                        alt={item.fileName}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+                      />
+                    </button>
+                    <div className="space-y-1 p-2">
+                      <div className="truncate text-[11px] font-medium text-zinc-200">
+                        {item.meta?.modelLabel ?? item.fileName}
+                      </div>
+                      <div className="truncate text-[10px] text-zinc-500">
+                        {item.meta?.prompt || "No metadata"}
+                      </div>
+                    </div>
+                    <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition group-hover:opacity-100">
+                      <button
+                        onClick={() => openInInpaint(item)}
+                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-indigo-500"
+                        title="Inpaint"
+                      >
+                        <Paintbrush className="h-3 w-3" />
+                      </button>
+                      <button
+                        onClick={() => {
+                          setActiveItem(item);
+                          setMode("refine");
+                        }}
+                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-indigo-500"
+                        title="Refine"
+                      >
+                        <Wand2 className="h-3 w-3" />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(item)}
+                        className="rounded bg-black/75 p-1 text-zinc-200 hover:bg-red-500"
+                        title="Delete"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : mode === "inpaint" ? (
+            /* Inpaint Interactive Canvas */
+            <InpaintCanvas
+              imageSrc={inpaintBaseSrc}
+              onUploadImage={(dataUrl, w, h) => {
+                setInpaintBaseSrc(dataUrl);
+                setInpaintBaseDataUrl(dataUrl);
+                setWidth(Math.round(w / 64) * 64 || 1024);
+                setHeight(Math.round(h / 64) * 64 || 1024);
+              }}
+              onMaskChange={setInpaintMaskDataUrl}
+            />
+          ) : (
+            /* Create & Refine Image Viewport */
+            <div className="relative flex min-h-0 flex-1 items-center justify-center p-5">
+              {isBusy && previewB64 ? (
+                <img
+                  src={
+                    previewB64.startsWith("data:")
+                      ? previewB64
+                      : `data:image/png;base64,${previewB64}`
+                  }
+                  alt="Live preview"
+                  className="max-h-full max-w-full rounded-lg border border-white/10 object-contain shadow-2xl"
+                />
+              ) : activeItem ? (
+                <div className="group relative flex h-full w-full items-center justify-center">
+                  <img
+                    src={convertFileSrc(activeItem.filePath)}
+                    alt={activeItem.fileName}
+                    className="max-h-full max-w-full rounded-lg border border-white/8 object-contain shadow-2xl"
+                  />
+
+                  {/* Hover Action Bar */}
+                  <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100">
+                    <button
+                      onClick={() => openInInpaint(activeItem)}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                    >
+                      <Paintbrush className="h-3.5 w-3.5" /> Inpaint
+                    </button>
+                    <button
+                      onClick={() => setMode("refine")}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" /> Refine
+                    </button>
+                    <button
+                      onClick={() => sendToImg2Img(activeItem)}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" /> Img2Img
+                    </button>
+                    {activeItem.meta && (
+                      <>
+                        <button
+                          onClick={() => setSeed(activeItem.meta!.seed)}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                        >
+                          <Dices className="h-3.5 w-3.5" /> Seed
+                        </button>
+                        <button
+                          onClick={() => reuseParams(activeItem)}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Reuse
+                        </button>
+                      </>
+                    )}
+                    <button
+                      onClick={() => api.revealFile(activeItem.filePath)}
+                      className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
+                      title="Show in Explorer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => handleDelete(activeItem)}
+                      className="rounded p-1 text-zinc-300 hover:bg-red-500/20 hover:text-red-300"
+                      title="Delete"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2 text-center text-zinc-500">
+                  <Sparkles className="h-8 w-8 text-zinc-700" />
+                  <div className="text-sm font-medium text-zinc-400">
+                    Ready to generate
+                  </div>
+                  <div className="max-w-xs text-xs text-zinc-600">
+                    Pick an Anima or IllustriousXL model above, type your
+                    prompt, and hit Ctrl+Enter.
+                  </div>
+                </div>
+              )}
+
+              {/* Live Progress Pill */}
+              {isBusy && (
+                <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/12 bg-[#141720]/95 px-4 py-2 shadow-2xl backdrop-blur-md">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                  <span className="text-xs font-medium text-zinc-200 capitalize">
+                    {postProcessStage || jobStage || "Working"}
+                  </span>
+                  {!postProcessStage && jobProgress && jobProgress.steps > 0 && (
+                    <>
+                      <div className="h-1.5 w-28 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full bg-indigo-400 transition-all duration-200"
+                          style={{
+                            width: `${Math.min(100, Math.max(4, jobProgress.percent))}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="font-mono text-[11px] text-zinc-400">
+                        {jobProgress.step}/{jobProgress.steps}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Compact Metadata Bar */}
+          {mode !== "gallery" && activeItem?.meta && !isBusy && (
+            <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 py-1.5 text-[11px] text-zinc-400">
+              <div className="flex items-center gap-2 truncate">
+                <span className="font-medium text-zinc-200">
+                  {activeItem.meta.modelLabel}
+                </span>
+                <span className="text-zinc-600">·</span>
+                <span>
+                  {activeItem.meta.width}×{activeItem.meta.height}
+                </span>
+                <span className="text-zinc-600">·</span>
+                <span>
+                  {activeItem.meta.steps}st · CFG {activeItem.meta.cfgScale} ·{" "}
+                  {activeItem.meta.samplingMethod}
+                </span>
+                <span className="text-zinc-600">·</span>
+                <span className="font-mono">seed {activeItem.meta.seed}</span>
+                {activeItem.meta.hiresEnabled && (
+                  <span className="rounded bg-indigo-500/20 px-1.5 text-[10px] text-indigo-200">
+                    Hires
+                  </span>
+                )}
+                {(activeItem.meta.facesFixed ?? 0) > 0 && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 text-[10px] text-emerald-200">
+                    Face×{activeItem.meta.facesFixed}
+                  </span>
+                )}
+                {(activeItem.meta.handsFixed ?? 0) > 0 && (
+                  <span className="rounded bg-amber-500/20 px-1.5 text-[10px] text-amber-200">
+                    Hand×{activeItem.meta.handsFixed}
+                  </span>
+                )}
+                {activeItem.meta.upscaledWith && (
+                  <span className="rounded bg-sky-500/20 px-1.5 text-[10px] text-sky-200">
+                    {activeItem.meta.upscaledWith}
+                  </span>
+                )}
+              </div>
+              <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                {activeItem.meta.elapsedMs
+                  ? `${(activeItem.meta.elapsedMs / 1000).toFixed(1)}s`
+                  : activeItem.fileName}
+              </span>
+            </div>
+          )}
+
+          {/* Gallery Filmstrip */}
+          {mode !== "gallery" && gallery.length > 0 && (
+            <div className="flex h-[88px] shrink-0 items-center gap-2 overflow-x-auto border-t border-white/8 bg-[#12141a] px-3 py-2">
+              {gallery.map((item) => {
+                const selected = activeItem?.id === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveItem(item);
+                      if (mode === "inpaint") openInInpaint(item);
+                    }}
+                    className={`relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg border transition ${
+                      selected
+                        ? "border-indigo-400 ring-2 ring-indigo-400/30"
+                        : "border-white/10 opacity-75 hover:opacity-100"
+                    }`}
+                  >
+                    <img
+                      src={convertFileSrc(item.filePath)}
+                      alt={item.fileName}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {showSettings && config && (
+        <SettingsModal
+          config={config}
+          onClose={() => setShowSettings(false)}
+          onSave={async (nextCfg, restart) => {
+            const st = await api.saveConfig(nextCfg, restart);
+            setConfig(nextCfg);
+            setServerStatus(st);
+            if (st.state === "ready") {
+              await loadCatalogAndGallery();
+            }
+          }}
+        />
+      )}
+
+      {showLogs && <LogsDrawer onClose={() => setShowLogs(false)} />}
+      {showMcp && <McpModal onClose={() => setShowMcp(false)} />}
+    </div>
+  );
+}

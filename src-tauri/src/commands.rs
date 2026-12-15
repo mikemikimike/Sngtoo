@@ -1,0 +1,701 @@
+use crate::config::{AppConfig, PromptPreset};
+use crate::detailer::{run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions};
+use crate::engine::{start_engine, EngineState, ServerStatus};
+use crate::pipeline::{
+    build_img_gen_payload, build_lora_json, resolve_seed, save_png_and_meta, GalleryItem,
+    GenerateRequest, GenerationMeta, LoraSelection,
+};
+use base64::Engine as _;
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::State;
+use tokio::sync::Mutex;
+
+pub struct AppState {
+    pub config: Arc<Mutex<AppConfig>>,
+    pub engine: Arc<Mutex<EngineState>>,
+    pub client: reqwest::Client,
+    pub pending_meta: Arc<Mutex<HashMap<String, GenerationMeta>>>,
+    pub saved_jobs: Arc<Mutex<HashMap<String, Vec<GalleryItem>>>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogResponse {
+    pub recipes: Value,
+    pub files: Value,
+    pub capabilities: Value,
+    pub model_status: Value,
+    pub detectors_ready: DetectorsReady,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectorsReady {
+    pub face: bool,
+    pub hand: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PollJobResponse {
+    pub raw: Value,
+    pub saved_items: Vec<GalleryItem>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefineRequest {
+    pub file_path: String,
+    pub recipe: String,
+    pub model_label: String,
+    pub model_slots: HashMap<String, String>,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub cfg_scale: f32,
+    pub sampling_method: String,
+    pub scheduler: String,
+    pub clip_skip: i32,
+    pub seed: i64,
+    pub loras: Vec<LoraSelection>,
+    pub face_fix: Option<DetailerOptions>,
+    pub hand_fix: Option<DetailerOptions>,
+    pub upscaler: Option<String>,
+    pub upscale_tile_size: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefineResponse {
+    pub item: GalleryItem,
+    pub faces_fixed: usize,
+    pub hands_fixed: usize,
+    pub upscaled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpInfo {
+    pub binary_path: String,
+    pub binary_exists: bool,
+    pub claude_snippet: String,
+    pub tools: Vec<String>,
+}
+
+async fn engine_base_url(state: &State<'_, AppState>) -> Result<String, String> {
+    let eng = state.engine.lock().await;
+    if eng.state != "ready" {
+        return Err(format!("Engine is not ready (state: {})", eng.state));
+    }
+    Ok(format!("http://127.0.0.1:{}", eng.port))
+}
+
+#[tauri::command]
+pub async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
+    Ok(state.config.lock().await.clone())
+}
+
+#[tauri::command]
+pub async fn save_config(
+    state: State<'_, AppState>,
+    config: AppConfig,
+    restart: bool,
+) -> Result<ServerStatus, String> {
+    config.save()?;
+    {
+        let mut guard = state.config.lock().await;
+        *guard = config.clone();
+    }
+    if restart {
+        start_engine(&state.engine, &config, &state.client).await
+    } else {
+        Ok(state.engine.lock().await.snapshot())
+    }
+}
+
+#[tauri::command]
+pub async fn save_preset(
+    state: State<'_, AppState>,
+    preset: PromptPreset,
+) -> Result<Vec<PromptPreset>, String> {
+    let mut cfg = state.config.lock().await;
+    if let Some(existing) = cfg.presets.iter_mut().find(|p| p.id == preset.id) {
+        *existing = preset;
+    } else {
+        cfg.presets.push(preset);
+    }
+    cfg.save()?;
+    Ok(cfg.presets.clone())
+}
+
+#[tauri::command]
+pub async fn delete_preset(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<PromptPreset>, String> {
+    let mut cfg = state.config.lock().await;
+    cfg.presets.retain(|p| p.id != id);
+    cfg.save()?;
+    Ok(cfg.presets.clone())
+}
+
+#[tauri::command]
+pub async fn get_server_status(state: State<'_, AppState>) -> Result<ServerStatus, String> {
+    Ok(state.engine.lock().await.snapshot())
+}
+
+#[tauri::command]
+pub async fn restart_server(state: State<'_, AppState>) -> Result<ServerStatus, String> {
+    let cfg = state.config.lock().await.clone();
+    start_engine(&state.engine, &cfg, &state.client).await
+}
+
+#[tauri::command]
+pub async fn get_logs(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let eng = state.engine.lock().await;
+    Ok(eng.logs.iter().cloned().collect())
+}
+
+#[tauri::command]
+pub async fn get_mcp_info() -> Result<McpInfo, String> {
+    let base = AppConfig::resolve_base_dir();
+    let release_mcp = base
+        .join("src-tauri")
+        .join("target")
+        .join("release")
+        .join("sngtoo-mcp.exe");
+    let sibling_mcp = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("sngtoo-mcp.exe")));
+
+    let binary = if let Some(ref sib) = sibling_mcp {
+        if sib.exists() {
+            sib.clone()
+        } else {
+            release_mcp
+        }
+    } else {
+        release_mcp
+    };
+
+    let binary_str = binary.to_string_lossy().to_string();
+    let escaped = binary_str.replace('\\', "\\\\");
+    let snippet = format!(
+        "{{\n  \"mcpServers\": {{\n    \"sngtoo\": {{\n      \"command\": \"{escaped}\"\n    }}\n  }}\n}}"
+    );
+
+    Ok(McpInfo {
+        binary_path: binary_str,
+        binary_exists: binary.exists(),
+        claude_snippet: snippet,
+        tools: vec![
+            "list_models".into(),
+            "generate_image".into(),
+            "refine_image".into(),
+            "list_gallery".into(),
+            "get_engine_status".into(),
+        ],
+    })
+}
+
+#[tauri::command]
+pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, String> {
+    let base = engine_base_url(&state).await?;
+    let c = &state.client;
+
+    let (recipes_res, files_res, cap_res, status_res) = tokio::join!(
+        c.get(format!("{base}/sdcpp/v1/recipes")).send(),
+        c.get(format!("{base}/sdcpp/v1/model-files")).send(),
+        c.get(format!("{base}/sdcpp/v1/capabilities")).send(),
+        c.get(format!("{base}/sdcpp/v1/models/status")).send(),
+    );
+
+    let recipes: Value = recipes_res
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let files: Value = files_res
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let capabilities: Value = cap_res
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let model_status: Value = status_res
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let det_dir = state.config.lock().await.detectors_dir();
+    let detectors_ready = DetectorsReady {
+        face: det_dir.join("face_yolov8n.onnx").exists(),
+        hand: det_dir.join("hand_yolov8n.onnx").exists(),
+    };
+
+    Ok(CatalogResponse {
+        recipes,
+        files,
+        capabilities,
+        model_status,
+        detectors_ready,
+    })
+}
+
+#[tauri::command]
+pub async fn refresh_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, String> {
+    let base = engine_base_url(&state).await?;
+    let _ = state
+        .client
+        .post(format!("{base}/sdcpp/v1/models/refresh"))
+        .send()
+        .await;
+    get_catalog(state).await
+}
+
+#[tauri::command]
+pub async fn submit_generation(
+    state: State<'_, AppState>,
+    req: GenerateRequest,
+) -> Result<Value, String> {
+    let base = engine_base_url(&state).await?;
+    let actual_seed = resolve_seed(req.seed);
+    let body = build_img_gen_payload(&req, actual_seed);
+
+    let resp = state
+        .client
+        .post(format!("{base}/sdcpp/v1/img_gen"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Request to sd-server failed: {e}"))?;
+
+    let status = resp.status();
+    let payload: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid JSON response from sd-server: {e}"))?;
+
+    if !status.is_success() {
+        let err_msg = payload
+            .get("error")
+            .and_then(|v| {
+                v.as_str()
+                    .map(String::from)
+                    .or_else(|| v.get("message").and_then(|m| m.as_str()).map(String::from))
+            })
+            .unwrap_or_else(|| payload.to_string());
+        return Err(format!("HTTP {status}: {err_msg}"));
+    }
+
+    if let Some(job_id) = payload.get("id").and_then(|v| v.as_str()) {
+        let meta = GenerationMeta {
+            prompt: req.prompt,
+            negative_prompt: req.negative_prompt,
+            recipe: req.recipe,
+            model_label: req.model_label,
+            model_slots: req.model_slots,
+            width: req.width,
+            height: req.height,
+            steps: req.steps,
+            cfg_scale: req.cfg_scale,
+            sampling_method: req.sampling_method,
+            scheduler: req.scheduler,
+            clip_skip: req.clip_skip,
+            seed: actual_seed,
+            batch_count: req.batch_count,
+            strength: req.strength,
+            loras: req.loras,
+            created_at: Local::now().to_rfc3339(),
+            elapsed_ms: None,
+            hires_enabled: req.hires.as_ref().map(|h| h.enabled).unwrap_or(false),
+            faces_fixed: 0,
+            hands_fixed: 0,
+            upscaled_with: None,
+        };
+        state
+            .pending_meta
+            .lock()
+            .await
+            .insert(job_id.to_string(), meta);
+    }
+
+    Ok(payload)
+}
+
+#[tauri::command]
+pub async fn poll_job(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<PollJobResponse, String> {
+    let base = engine_base_url(&state).await?;
+    let resp = state
+        .client
+        .get(format!("{base}/sdcpp/v1/jobs/{job_id}"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let raw: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let status = raw.get("status").and_then(|v| v.as_str()).unwrap_or("");
+
+    let mut saved_items = Vec::new();
+    if status == "completed" {
+        if let Some(existing) = state.saved_jobs.lock().await.get(&job_id) {
+            return Ok(PollJobResponse {
+                raw,
+                saved_items: existing.clone(),
+            });
+        }
+
+        let output_dir = state.config.lock().await.output_dir.clone();
+        let mut meta = state.pending_meta.lock().await.remove(&job_id);
+        let started = raw.get("started").and_then(|v| v.as_u64());
+        let completed = raw.get("completed").and_then(|v| v.as_u64());
+        if let (Some(m), Some(s), Some(c)) = (meta.as_mut(), started, completed) {
+            if c >= s {
+                m.elapsed_ms = Some(c - s);
+            }
+        }
+
+        if let Some(images) = raw
+            .get("result")
+            .and_then(|r| r.get("images"))
+            .and_then(|i| i.as_array())
+        {
+            for (idx, img) in images.iter().enumerate() {
+                if let Some(b64) = img.get("b64_json").and_then(|v| v.as_str()) {
+                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                        let actual_dims = image::load_from_memory(&bytes)
+                            .ok()
+                            .map(|im| (im.width(), im.height()));
+                        let item_meta = meta.as_ref().map(|m| {
+                            let mut cloned = m.clone();
+                            cloned.seed = m.seed + idx as i64;
+                            if let Some((w, h)) = actual_dims {
+                                cloned.width = w;
+                                cloned.height = h;
+                            }
+                            cloned
+                        });
+                        if let Ok(item) =
+                            save_png_and_meta(&output_dir, &bytes, item_meta, &idx.to_string())
+                        {
+                            saved_items.push(item);
+                        }
+                    }
+                }
+            }
+        }
+
+        state
+            .saved_jobs
+            .lock()
+            .await
+            .insert(job_id.clone(), saved_items.clone());
+    } else if status == "failed" || status == "cancelled" {
+        state.pending_meta.lock().await.remove(&job_id);
+    }
+
+    Ok(PollJobResponse { raw, saved_items })
+}
+
+#[tauri::command]
+pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<Value, String> {
+    let base = engine_base_url(&state).await?;
+    let resp = state
+        .client
+        .post(format!("{base}/sdcpp/v1/jobs/{job_id}/cancel"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn refine_image(
+    state: State<'_, AppState>,
+    req: RefineRequest,
+) -> Result<RefineResponse, String> {
+    let base = engine_base_url(&state).await?;
+    let cfg = state.config.lock().await.clone();
+
+    let src_path = PathBuf::from(&req.file_path);
+    if !src_path.exists() {
+        return Err(format!("Source image not found: {}", src_path.display()));
+    }
+
+    let started = std::time::Instant::now();
+    let mut cur_img = image::open(&src_path)
+        .map_err(|e| format!("Failed to open {}: {e}", src_path.display()))?;
+
+    let lora_val = build_lora_json(&req.loras);
+    let actual_seed = resolve_seed(req.seed);
+    let ctx = DetailerContext {
+        base_url: &base,
+        client: &state.client,
+        recipe: &req.recipe,
+        model_slots: &req.model_slots,
+        base_prompt: &req.prompt,
+        negative_prompt: &req.negative_prompt,
+        cfg_scale: req.cfg_scale,
+        sampling_method: &req.sampling_method,
+        scheduler: &req.scheduler,
+        clip_skip: req.clip_skip,
+        seed: actual_seed,
+        loras: &lora_val,
+    };
+
+    let mut faces_fixed = 0usize;
+    let mut hands_fixed = 0usize;
+
+    if let Some(ref ff) = req.face_fix {
+        if ff.enabled {
+            let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, ff, &ctx).await?;
+            cur_img = next;
+            faces_fixed = cnt;
+        }
+    }
+
+    if let Some(ref hf) = req.hand_fix {
+        if hf.enabled {
+            let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, hf, &ctx).await?;
+            cur_img = next;
+            hands_fixed = cnt;
+        }
+    }
+
+    let mut upscaled_with: Option<String> = None;
+    let final_bytes: Vec<u8> = if let Some(ref upscaler_name) = req.upscaler {
+        if !upscaler_name.trim().is_empty() && upscaler_name != "None" {
+            let tmp_in = PathBuf::from(&cfg.output_dir).join(format!(
+                "_tmp_up_in_{}.png",
+                Local::now().timestamp_millis()
+            ));
+            let tmp_out = PathBuf::from(&cfg.output_dir).join(format!(
+                "_tmp_up_out_{}.png",
+                Local::now().timestamp_millis()
+            ));
+            let _ = std::fs::create_dir_all(&cfg.output_dir);
+            cur_img
+                .save(&tmp_in)
+                .map_err(|e| format!("Failed to write temp upscale input: {e}"))?;
+
+            let res = upscale_with_sd_cli(
+                &cfg,
+                &tmp_in,
+                &tmp_out,
+                upscaler_name,
+                req.upscale_tile_size.unwrap_or(128),
+            )
+            .await;
+            let _ = std::fs::remove_file(&tmp_in);
+            res?;
+
+            let bytes = std::fs::read(&tmp_out).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(&tmp_out);
+            upscaled_with = Some(upscaler_name.clone());
+            bytes
+        } else {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            cur_img
+                .write_to(&mut buf, image::ImageFormat::Png)
+                .map_err(|e| e.to_string())?;
+            buf.into_inner()
+        }
+    } else {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        cur_img
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        buf.into_inner()
+    };
+
+    let (fw, fh) = image::load_from_memory(&final_bytes)
+        .map(|im| (im.width(), im.height()))
+        .unwrap_or((cur_img.width(), cur_img.height()));
+
+    let mut tag_parts = Vec::new();
+    if faces_fixed > 0 {
+        tag_parts.push("face");
+    }
+    if hands_fixed > 0 {
+        tag_parts.push("hand");
+    }
+    if upscaled_with.is_some() {
+        tag_parts.push("up");
+    }
+    let suffix = if tag_parts.is_empty() {
+        "refined".to_string()
+    } else {
+        tag_parts.join("_")
+    };
+
+    let meta = GenerationMeta {
+        prompt: req.prompt,
+        negative_prompt: req.negative_prompt,
+        recipe: req.recipe,
+        model_label: req.model_label,
+        model_slots: req.model_slots,
+        width: fw,
+        height: fh,
+        steps: req.face_fix.as_ref().map(|f| f.steps).unwrap_or(16),
+        cfg_scale: req.cfg_scale,
+        sampling_method: req.sampling_method,
+        scheduler: req.scheduler,
+        clip_skip: req.clip_skip,
+        seed: actual_seed,
+        batch_count: 1,
+        strength: req
+            .face_fix
+            .as_ref()
+            .map(|f| f.denoising_strength)
+            .unwrap_or(0.38),
+        loras: req.loras,
+        created_at: Local::now().to_rfc3339(),
+        elapsed_ms: Some(started.elapsed().as_millis() as u64),
+        hires_enabled: false,
+        faces_fixed,
+        hands_fixed,
+        upscaled_with: upscaled_with.clone(),
+    };
+
+    let item = save_png_and_meta(&cfg.output_dir, &final_bytes, Some(meta), &suffix)?;
+    Ok(RefineResponse {
+        item,
+        faces_fixed,
+        hands_fixed,
+        upscaled: upscaled_with.is_some(),
+    })
+}
+
+#[tauri::command]
+pub async fn list_gallery(state: State<'_, AppState>) -> Result<Vec<GalleryItem>, String> {
+    let output_dir = state.config.lock().await.output_dir.clone();
+    list_gallery_dir(&output_dir, 200)
+}
+
+pub fn list_gallery_dir(output_dir: &str, limit: usize) -> Result<Vec<GalleryItem>, String> {
+    let dir = PathBuf::from(output_dir);
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut entries: Vec<(std::time::SystemTime, GalleryItem)> = Vec::new();
+    let read_dir = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if fname.starts_with("_tmp_") {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if ext != "png" && ext != "webp" && ext != "jpg" && ext != "jpeg" {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+
+        let json_path = path.with_extension("json");
+        let meta = std::fs::read_to_string(&json_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok());
+
+        let created_at = meta
+            .as_ref()
+            .map(|m| m.created_at.clone())
+            .unwrap_or_else(|| {
+                let dt: chrono::DateTime<Local> = mtime.into();
+                dt.to_rfc3339()
+            });
+
+        entries.push((
+            mtime,
+            GalleryItem {
+                id: stem,
+                file_path: path.to_string_lossy().to_string(),
+                file_name: fname.to_string(),
+                created_at,
+                meta,
+            },
+        ));
+    }
+
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(entries
+        .into_iter()
+        .take(limit)
+        .map(|(_, item)| item)
+        .collect())
+}
+
+#[tauri::command]
+pub async fn delete_gallery_item(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<(), String> {
+    let output_dir = state.config.lock().await.output_dir.clone();
+    let canonical_out = std::fs::canonicalize(&output_dir).map_err(|e| e.to_string())?;
+    let target = PathBuf::from(&file_path);
+    let canonical_target = std::fs::canonicalize(&target).map_err(|e| e.to_string())?;
+
+    if !canonical_target.starts_with(&canonical_out) {
+        return Err("Refusing to delete file outside output directory".to_string());
+    }
+
+    let _ = std::fs::remove_file(&canonical_target);
+    let json_path = canonical_target.with_extension("json");
+    if json_path.exists() {
+        let _ = std::fs::remove_file(&json_path);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_output_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let output_dir = state.config.lock().await.output_dir.clone();
+    let _ = std::fs::create_dir_all(&output_dir);
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&output_dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reveal_file(file_path: String) -> Result<(), String> {
+    let p = Path::new(&file_path);
+    if !p.exists() {
+        return Err("File does not exist".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", p.display()))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

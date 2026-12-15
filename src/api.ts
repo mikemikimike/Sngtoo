@@ -1,0 +1,39 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AppConfig,
+  CatalogResponse,
+  GalleryItem,
+  GenerateRequest,
+  McpInfo,
+  PollJobResponse,
+  PromptPreset,
+  RefineRequest,
+  RefineResponse,
+  ServerStatus,
+} from "./types";
+
+export const api = {
+  getConfig: () => invoke<AppConfig>("get_config"),
+  saveConfig: (config: AppConfig, restart: boolean) =>
+    invoke<ServerStatus>("save_config", { config, restart }),
+  savePreset: (preset: PromptPreset) =>
+    invoke<PromptPreset[]>("save_preset", { preset }),
+  deletePreset: (id: string) => invoke<PromptPreset[]>("delete_preset", { id }),
+  getServerStatus: () => invoke<ServerStatus>("get_server_status"),
+  restartServer: () => invoke<ServerStatus>("restart_server"),
+  getLogs: () => invoke<string[]>("get_logs"),
+  getMcpInfo: () => invoke<McpInfo>("get_mcp_info"),
+  getCatalog: () => invoke<CatalogResponse>("get_catalog"),
+  refreshCatalog: () => invoke<CatalogResponse>("refresh_catalog"),
+  submitGeneration: (req: GenerateRequest) =>
+    invoke<{ id: string; status: string }>("submit_generation", { req }),
+  pollJob: (jobId: string) => invoke<PollJobResponse>("poll_job", { jobId }),
+  cancelJob: (jobId: string) => invoke<unknown>("cancel_job", { jobId }),
+  refineImage: (req: RefineRequest) =>
+    invoke<RefineResponse>("refine_image", { req }),
+  listGallery: () => invoke<GalleryItem[]>("list_gallery"),
+  deleteGalleryItem: (filePath: string) =>
+    invoke<void>("delete_gallery_item", { filePath }),
+  openOutputFolder: () => invoke<void>("open_output_folder"),
+  revealFile: (filePath: string) => invoke<void>("reveal_file", { filePath }),
+};

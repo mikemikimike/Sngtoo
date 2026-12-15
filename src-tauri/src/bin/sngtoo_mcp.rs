@@ -1,0 +1,738 @@
+//! Local stdio MCP server for Sngtoo (`sngtoo-mcp.exe`).
+//! Reuses a running Sngtoo `sd-server.exe` if active, or spawns one on demand.
+
+use base64::Engine as _;
+use serde_json::{json, Value};
+use sngtoo_lib::commands::list_gallery_dir;
+use sngtoo_lib::config::AppConfig;
+use sngtoo_lib::detailer::{
+    run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions,
+};
+use sngtoo_lib::engine::{is_server_alive, start_engine, stop_engine, EngineState};
+use sngtoo_lib::pipeline::{
+    build_lora_json, fetch_resolved_models, resolve_seed, run_full_generation_sync,
+    save_png_and_meta, GenerateRequest, GenerationMeta, HiresOptions, LoraSelection,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::Mutex;
+
+struct McpContext {
+    cfg: AppConfig,
+    engine: Arc<Mutex<EngineState>>,
+    client: reqwest::Client,
+    owned_engine: Mutex<bool>,
+}
+
+impl McpContext {
+    async fn ensure_base_url(&self) -> Result<String, String> {
+        let port = self.cfg.port;
+        if is_server_alive(port, &self.client).await {
+            return Ok(format!("http://127.0.0.1:{port}"));
+        }
+        let status = start_engine(&self.engine, &self.cfg, &self.client).await?;
+        *self.owned_engine.lock().await = true;
+        Ok(status.base_url)
+    }
+}
+
+fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "list_models",
+            "description": "List available local image generation models (Anima, IllustriousXL/SDXL, Qwen), LoRAs, and upscalers discovered by Sngtoo.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "lora_filter": {
+                        "type": "string",
+                        "description": "Optional substring filter for LoRA names/paths."
+                    }
+                }
+            }
+        },
+        {
+            "name": "generate_image",
+            "description": "Generate one or more local images using stable-diffusion.cpp (Anima, IllustriousXL, SDXL, Qwen). Supports LoRAs, img2img, optional Hires Fix, Face Fix, and Hand Fix. Returns absolute PNG file paths.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "Positive prompt describing the image." },
+                    "negative_prompt": { "type": "string", "description": "Negative prompt (optional)." },
+                    "model": { "type": "string", "description": "Model name or substring (e.g. 'waiANIMA_pw3', 'illustriousXL10_v10', 'novaKemonoXL_v80'). Defaults to first Anima or SDXL model." },
+                    "width": { "type": "integer", "description": "Image width (default 832)." },
+                    "height": { "type": "integer", "description": "Image height (default 1216)." },
+                    "steps": { "type": "integer", "description": "Sampling steps (default 24)." },
+                    "cfg_scale": { "type": "number", "description": "CFG guidance scale (defaults to model family preset)." },
+                    "sampler": { "type": "string", "description": "Sampler name (e.g. 'euler', 'euler_a', 'dpm++2m')." },
+                    "scheduler": { "type": "string", "description": "Scheduler name (e.g. 'discrete', 'karras')." },
+                    "seed": { "type": "integer", "description": "Random seed (-1 for random)." },
+                    "batch_count": { "type": "integer", "description": "Number of images (1-4, default 1)." },
+                    "loras": {
+                        "type": "array",
+                        "description": "Optional LoRA entries.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": { "type": "string" },
+                                "multiplier": { "type": "number" }
+                            },
+                            "required": ["path"]
+                        }
+                    },
+                    "init_image_path": { "type": "string", "description": "Optional local image path for img2img." },
+                    "strength": { "type": "number", "description": "Img2img denoising strength (default 0.65)." },
+                    "hires_fix": { "type": "boolean", "description": "Enable Hires Fix second pass (default false)." },
+                    "hires_scale": { "type": "number", "description": "Hires Fix scale factor (default 1.5)." },
+                    "hires_upscaler": { "type": "string", "description": "Hires upscaler (e.g. '4x-AnimeSharp', 'RealESRGAN_x2', 'Latent')." },
+                    "hires_denoise": { "type": "number", "description": "Hires Fix denoising strength (default 0.45)." },
+                    "face_fix": { "type": "boolean", "description": "Auto-detect and refine faces after generation (default false)." },
+                    "hand_fix": { "type": "boolean", "description": "Auto-detect and refine hands after generation (default false)." }
+                },
+                "required": ["prompt"]
+            }
+        },
+        {
+            "name": "refine_image",
+            "description": "Post-process an existing image with automatic Face Fix, Hand Fix, and/or standalone ESRGAN/AnimeSharp upscaling.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "image_path": { "type": "string", "description": "Absolute path to an existing PNG/JPG/WebP image." },
+                    "prompt": { "type": "string", "description": "Prompt guiding face/hand detail (optional if companion .json exists)." },
+                    "negative_prompt": { "type": "string" },
+                    "model": { "type": "string", "description": "Model name for face/hand inpainting (optional)." },
+                    "face_fix": { "type": "boolean", "description": "Run YOLOv8 face detection + refinement." },
+                    "hand_fix": { "type": "boolean", "description": "Run YOLOv8 hand detection + refinement." },
+                    "upscaler": { "type": "string", "description": "Optional standalone upscaler (e.g. '4x-AnimeSharp', 'RealESRGAN_x2', 'RealESRGAN_x4')." },
+                    "denoising_strength": { "type": "number", "description": "Denoising strength for face/hand fix (default 0.38)." }
+                },
+                "required": ["image_path"]
+            }
+        },
+        {
+            "name": "list_gallery",
+            "description": "List recent images generated by Sngtoo along with their file paths, prompts, models, and seeds.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "description": "Maximum items to return (default 20)." }
+                }
+            }
+        },
+        {
+            "name": "get_engine_status",
+            "description": "Check Sngtoo engine health, active port, model directories, and ONNX detector availability.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }
+    ])
+}
+
+async fn handle_tool_call(ctx: &McpContext, name: &str, args: &Value) -> Result<Value, String> {
+    match name {
+        "get_engine_status" => {
+            let alive = is_server_alive(ctx.cfg.port, &ctx.client).await;
+            let det = ctx.cfg.detectors_dir();
+            Ok(json!({
+                "serverRunning": alive,
+                "port": ctx.cfg.port,
+                "modelDirs": ctx.cfg.model_dirs,
+                "upscalerDir": ctx.cfg.upscaler_dir,
+                "outputDir": ctx.cfg.output_dir,
+                "faceDetectorReady": det.join("face_yolov8n.onnx").exists(),
+                "handDetectorReady": det.join("hand_yolov8n.onnx").exists(),
+            }))
+        }
+
+        "list_gallery" => {
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(20)
+                .clamp(1, 100) as usize;
+            let items = list_gallery_dir(&ctx.cfg.output_dir, limit)?;
+            Ok(json!({ "count": items.len(), "items": items }))
+        }
+
+        "list_models" => {
+            let base = ctx.ensure_base_url().await?;
+            let models = fetch_resolved_models(&base, &ctx.client).await?;
+            let cap: Value = ctx
+                .client
+                .get(format!("{base}/sdcpp/v1/capabilities"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            let lora_filter = args
+                .get("lora_filter")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let loras: Vec<Value> = cap
+                .get("loras")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|l| {
+                            if lora_filter.is_empty() {
+                                true
+                            } else {
+                                l.get("path")
+                                    .and_then(|p| p.as_str())
+                                    .unwrap_or("")
+                                    .to_lowercase()
+                                    .contains(&lora_filter)
+                            }
+                        })
+                        .take(50)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let upscalers = cap.get("upscalers").cloned().unwrap_or(json!([]));
+            Ok(json!({
+                "models": models,
+                "loras": loras,
+                "upscalers": upscalers,
+            }))
+        }
+
+        "generate_image" => {
+            let prompt = args
+                .get("prompt")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required parameter 'prompt'".to_string())?
+                .to_string();
+
+            let base = ctx.ensure_base_url().await?;
+            let models = fetch_resolved_models(&base, &ctx.client).await?;
+            if models.is_empty() {
+                return Err("No local models found in configured model directories.".into());
+            }
+
+            let requested_model = args.get("model").and_then(|v| v.as_str()).unwrap_or("");
+            let chosen = if !requested_model.is_empty() {
+                let needle = requested_model.to_lowercase();
+                models
+                    .iter()
+                    .find(|m| {
+                        m.name.to_lowercase().contains(&needle)
+                            || m.file_id.to_lowercase().contains(&needle)
+                    })
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "Model '{}' not found. Available: {}",
+                            requested_model,
+                            models
+                                .iter()
+                                .map(|m| m.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    })?
+            } else {
+                models
+                    .iter()
+                    .find(|m| m.family == "anima")
+                    .or_else(|| models.first())
+                    .cloned()
+                    .unwrap()
+            };
+
+            let negative_prompt = args
+                .get("negative_prompt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("lowres, bad anatomy, bad hands, worst quality, low quality, blurry")
+                .to_string();
+
+            let width = args.get("width").and_then(|v| v.as_u64()).unwrap_or(832) as u32;
+            let height = args.get("height").and_then(|v| v.as_u64()).unwrap_or(1216) as u32;
+            let steps = args
+                .get("steps")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(chosen.default_steps as u64) as u32;
+            let cfg_scale = args
+                .get("cfg_scale")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(chosen.default_cfg);
+            let sampling_method = args
+                .get("sampler")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&chosen.default_sampler)
+                .to_string();
+            let scheduler = args
+                .get("scheduler")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&chosen.default_scheduler)
+                .to_string();
+            let seed = args.get("seed").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let batch_count = args
+                .get("batch_count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(1)
+                .clamp(1, 4) as u32;
+
+            let mut loras = Vec::new();
+            if let Some(arr) = args.get("loras").and_then(|v| v.as_array()) {
+                for l in arr {
+                    if let Some(p) = l.get("path").and_then(|v| v.as_str()) {
+                        let mult = l
+                            .get("multiplier")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.8) as f32;
+                        loras.push(LoraSelection {
+                            path: p.to_string(),
+                            multiplier: mult,
+                        });
+                    }
+                }
+            }
+
+            let init_image = if let Some(img_path) =
+                args.get("init_image_path").and_then(|v| v.as_str())
+            {
+                let bytes = std::fs::read(img_path)
+                    .map_err(|e| format!("Failed to read init_image_path '{img_path}': {e}"))?;
+                Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+            } else {
+                None
+            };
+            let strength = args
+                .get("strength")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.65) as f32;
+
+            let hires_enabled = args
+                .get("hires_fix")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let hires = if hires_enabled {
+                Some(HiresOptions {
+                    enabled: true,
+                    upscaler: args
+                        .get("hires_upscaler")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Latent")
+                        .to_string(),
+                    scale: args
+                        .get("hires_scale")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(1.5) as f32,
+                    steps: args
+                        .get("hires_steps")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(14) as u32,
+                    denoising_strength: args
+                        .get("hires_denoise")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.45) as f32,
+                    upscale_tile_size: 128,
+                })
+            } else {
+                None
+            };
+
+            let face_fix = args
+                .get("face_fix")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                .then(|| DetailerOptions {
+                    enabled: true,
+                    confidence: 0.35,
+                    denoising_strength: 0.38,
+                    steps: 16,
+                    padding: 1.55,
+                    crop_size: 768,
+                    max_detections: 3,
+                    prompt_override: String::new(),
+                });
+
+            let hand_fix = args
+                .get("hand_fix")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                .then(|| DetailerOptions {
+                    enabled: true,
+                    confidence: 0.30,
+                    denoising_strength: 0.42,
+                    steps: 18,
+                    padding: 1.75,
+                    crop_size: 768,
+                    max_detections: 4,
+                    prompt_override: String::new(),
+                });
+
+            let req = GenerateRequest {
+                prompt,
+                negative_prompt,
+                recipe: chosen.recipe,
+                model_label: chosen.name,
+                model_slots: chosen.slots,
+                width,
+                height,
+                steps,
+                cfg_scale,
+                sampling_method,
+                scheduler,
+                clip_skip: chosen.default_clip_skip,
+                seed,
+                batch_count,
+                loras,
+                init_image,
+                mask_image: None,
+                ref_images: Vec::new(),
+                strength,
+                preview: "none".into(),
+                hires,
+                face_fix,
+                hand_fix,
+            };
+
+            let items = run_full_generation_sync(&ctx.cfg, &base, &ctx.client, req).await?;
+            Ok(json!({ "images": items }))
+        }
+
+        "refine_image" => {
+            let image_path = args
+                .get("image_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required parameter 'image_path'".to_string())?;
+            let src = PathBuf::from(image_path);
+            if !src.exists() {
+                return Err(format!("Image not found: {image_path}"));
+            }
+
+            let face_enabled = args
+                .get("face_fix")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let hand_enabled = args
+                .get("hand_fix")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let upscaler = args.get("upscaler").and_then(|v| v.as_str()).unwrap_or("");
+
+            if !face_enabled && !hand_enabled && upscaler.is_empty() {
+                return Err("Enable at least one of face_fix, hand_fix, or upscaler.".into());
+            }
+
+            let existing_meta = std::fs::read_to_string(src.with_extension("json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok());
+
+            let mut cur_img = image::open(&src).map_err(|e| e.to_string())?;
+            let mut faces_fixed = 0usize;
+            let mut hands_fixed = 0usize;
+
+            let prompt = args
+                .get("prompt")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or_else(|| existing_meta.as_ref().map(|m| m.prompt.clone()))
+                .unwrap_or_else(|| "masterpiece, best quality, detailed".into());
+            let negative_prompt = args
+                .get("negative_prompt")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or_else(|| existing_meta.as_ref().map(|m| m.negative_prompt.clone()))
+                .unwrap_or_else(|| "lowres, bad anatomy, bad hands, blurry".into());
+
+            let mut used_model_label = existing_meta
+                .as_ref()
+                .map(|m| m.model_label.clone())
+                .unwrap_or_else(|| "upscale".into());
+            let mut used_recipe = existing_meta
+                .as_ref()
+                .map(|m| m.recipe.clone())
+                .unwrap_or_else(|| "anima".into());
+            let mut used_slots = existing_meta
+                .as_ref()
+                .map(|m| m.model_slots.clone())
+                .unwrap_or_default();
+
+            if face_enabled || hand_enabled {
+                let base = ctx.ensure_base_url().await?;
+                let models = fetch_resolved_models(&base, &ctx.client).await?;
+                let req_model = args.get("model").and_then(|v| v.as_str()).unwrap_or("");
+                let chosen = if !req_model.is_empty() {
+                    let needle = req_model.to_lowercase();
+                    models
+                        .iter()
+                        .find(|m| m.name.to_lowercase().contains(&needle))
+                        .cloned()
+                } else if !used_slots.is_empty() {
+                    None
+                } else {
+                    models
+                        .iter()
+                        .find(|m| m.family == "anima")
+                        .or_else(|| models.first())
+                        .cloned()
+                };
+
+                if let Some(m) = chosen {
+                    used_model_label = m.name;
+                    used_recipe = m.recipe;
+                    used_slots = m.slots;
+                }
+
+                let denoise = args
+                    .get("denoising_strength")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.38) as f32;
+                let loras = existing_meta
+                    .as_ref()
+                    .map(|m| m.loras.clone())
+                    .unwrap_or_default();
+                let lora_val = build_lora_json(&loras);
+                let seed = resolve_seed(
+                    existing_meta.as_ref().map(|m| m.seed).unwrap_or(-1),
+                );
+
+                let dctx = DetailerContext {
+                    base_url: &base,
+                    client: &ctx.client,
+                    recipe: &used_recipe,
+                    model_slots: &used_slots,
+                    base_prompt: &prompt,
+                    negative_prompt: &negative_prompt,
+                    cfg_scale: existing_meta.as_ref().map(|m| m.cfg_scale).unwrap_or(4.5),
+                    sampling_method: existing_meta
+                        .as_ref()
+                        .map(|m| m.sampling_method.as_str())
+                        .unwrap_or("euler"),
+                    scheduler: existing_meta
+                        .as_ref()
+                        .map(|m| m.scheduler.as_str())
+                        .unwrap_or("discrete"),
+                    clip_skip: existing_meta.as_ref().map(|m| m.clip_skip).unwrap_or(-1),
+                    seed,
+                    loras: &lora_val,
+                };
+
+                if face_enabled {
+                    let opts = DetailerOptions {
+                        enabled: true,
+                        confidence: 0.35,
+                        denoising_strength: denoise,
+                        steps: 16,
+                        padding: 1.55,
+                        crop_size: 768,
+                        max_detections: 3,
+                        prompt_override: String::new(),
+                    };
+                    let (next, cnt) = run_detailer_pass(cur_img, "face", &ctx.cfg, &opts, &dctx).await?;
+                    cur_img = next;
+                    faces_fixed = cnt;
+                }
+                if hand_enabled {
+                    let opts = DetailerOptions {
+                        enabled: true,
+                        confidence: 0.30,
+                        denoising_strength: (denoise + 0.04).min(0.6),
+                        steps: 18,
+                        padding: 1.75,
+                        crop_size: 768,
+                        max_detections: 4,
+                        prompt_override: String::new(),
+                    };
+                    let (next, cnt) = run_detailer_pass(cur_img, "hand", &ctx.cfg, &opts, &dctx).await?;
+                    cur_img = next;
+                    hands_fixed = cnt;
+                }
+            }
+
+            let final_bytes = if !upscaler.is_empty() {
+                let tmp_in = PathBuf::from(&ctx.cfg.output_dir).join(format!(
+                    "_tmp_mcp_in_{}.png",
+                    chrono::Local::now().timestamp_millis()
+                ));
+                let tmp_out = PathBuf::from(&ctx.cfg.output_dir).join(format!(
+                    "_tmp_mcp_out_{}.png",
+                    chrono::Local::now().timestamp_millis()
+                ));
+                let _ = std::fs::create_dir_all(&ctx.cfg.output_dir);
+                cur_img.save(&tmp_in).map_err(|e| e.to_string())?;
+                let r = upscale_with_sd_cli(&ctx.cfg, &tmp_in, &tmp_out, upscaler, 128).await;
+                let _ = std::fs::remove_file(&tmp_in);
+                r?;
+                let bytes = std::fs::read(&tmp_out).map_err(|e| e.to_string())?;
+                let _ = std::fs::remove_file(&tmp_out);
+                bytes
+            } else {
+                let mut buf = std::io::Cursor::new(Vec::new());
+                cur_img
+                    .write_to(&mut buf, image::ImageFormat::Png)
+                    .map_err(|e| e.to_string())?;
+                buf.into_inner()
+            };
+
+            let (fw, fh) = image::load_from_memory(&final_bytes)
+                .map(|im| (im.width(), im.height()))
+                .unwrap_or((cur_img.width(), cur_img.height()));
+
+            let meta = GenerationMeta {
+                prompt,
+                negative_prompt,
+                recipe: used_recipe,
+                model_label: used_model_label,
+                model_slots: used_slots,
+                width: fw,
+                height: fh,
+                steps: 16,
+                cfg_scale: 4.5,
+                sampling_method: "euler".into(),
+                scheduler: "discrete".into(),
+                clip_skip: -1,
+                seed: existing_meta.as_ref().map(|m| m.seed).unwrap_or(0),
+                batch_count: 1,
+                strength: 0.38,
+                loras: existing_meta
+                    .as_ref()
+                    .map(|m| m.loras.clone())
+                    .unwrap_or_default(),
+                created_at: chrono::Local::now().to_rfc3339(),
+                elapsed_ms: None,
+                hires_enabled: false,
+                faces_fixed,
+                hands_fixed,
+                upscaled_with: if upscaler.is_empty() {
+                    None
+                } else {
+                    Some(upscaler.to_string())
+                },
+            };
+
+            let item = save_png_and_meta(&ctx.cfg.output_dir, &final_bytes, Some(meta), "refined")?;
+            Ok(json!({
+                "image": item,
+                "facesFixed": faces_fixed,
+                "handsFixed": hands_fixed,
+                "upscaledWith": if upscaler.is_empty() { Value::Null } else { json!(upscaler) },
+            }))
+        }
+
+        _ => Err(format!("Unknown tool: {name}")),
+    }
+}
+
+async fn write_json_line(stdout: &mut tokio::io::Stdout, val: &Value) {
+    if let Ok(mut s) = serde_json::to_string(val) {
+        s.push('\n');
+        let _ = stdout.write_all(s.as_bytes()).await;
+        let _ = stdout.flush().await;
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let cfg = AppConfig::load();
+    let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
+    let ctx = McpContext {
+        cfg,
+        engine: Arc::clone(&engine),
+        client: reqwest::Client::new(),
+        owned_engine: Mutex::new(false),
+    };
+
+    let stdin = tokio::io::stdin();
+    let mut stdout = tokio::io::stdout();
+    let mut lines = BufReader::new(stdin).lines();
+
+    while let Ok(Some(line)) = lines.next_line().await {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let req: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+
+        let id = req.get("id").cloned();
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        let params = req.get("params").cloned().unwrap_or(json!({}));
+
+        // Notifications have no id -> no response
+        if id.is_none() {
+            continue;
+        }
+        let id = id.unwrap();
+
+        let response = match method {
+            "initialize" => {
+                let client_proto = params
+                    .get("protocolVersion")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("2024-11-05");
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "protocolVersion": client_proto,
+                        "capabilities": { "tools": {} },
+                        "serverInfo": {
+                            "name": "sngtoo",
+                            "version": "0.2.0"
+                        }
+                    }
+                })
+            }
+            "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+            "tools/list" => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "tools": tool_definitions() }
+            }),
+            "tools/call" => {
+                let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let tool_args = params.get("arguments").cloned().unwrap_or(json!({}));
+                match handle_tool_call(&ctx, tool_name, &tool_args).await {
+                    Ok(res) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{
+                                "type": "text",
+                                "text": serde_json::to_string_pretty(&res).unwrap_or_default()
+                            }]
+                        }
+                    }),
+                    Err(err) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "isError": true,
+                            "content": [{
+                                "type": "text",
+                                "text": err
+                            }]
+                        }
+                    }),
+                }
+            }
+            _ => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {
+                    "code": -32601,
+                    "message": format!("Method not found: {method}")
+                }
+            }),
+        };
+
+        write_json_line(&mut stdout, &response).await;
+    }
+
+    if *ctx.owned_engine.lock().await {
+        stop_engine(&ctx.engine).await;
+    }
+}

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+engine/
+outputs/
+src-tauri/target/
+sngtoo.json
+*.log

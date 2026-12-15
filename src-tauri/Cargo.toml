@@ -1,0 +1,32 @@
+[package]
+name = "sngtoo"
+version = "0.2.0"
+description = "Sngtoo — Lightweight desktop studio & MCP server for stable-diffusion.cpp"
+authors = ["hank"]
+edition = "2021"
+
+[lib]
+name = "sngtoo_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "sngtoo"
+path = "src/main.rs"
+
+[[bin]]
+name = "sngtoo-mcp"
+path = "src/bin/sngtoo_mcp.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util", "io-std"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+tract-onnx = "0.21"

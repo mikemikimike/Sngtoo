@@ -1,0 +1,545 @@
+use crate::config::AppConfig;
+use crate::detailer::{run_detailer_pass, DetailerContext, DetailerOptions};
+use base64::Engine as _;
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoraSelection {
+    pub path: String,
+    pub multiplier: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HiresOptions {
+    pub enabled: bool,
+    #[serde(default = "default_hires_upscaler")]
+    pub upscaler: String,
+    #[serde(default = "default_hires_scale")]
+    pub scale: f32,
+    #[serde(default = "default_hires_steps")]
+    pub steps: u32,
+    #[serde(default = "default_hires_denoise")]
+    pub denoising_strength: f32,
+    #[serde(default = "default_tile_size")]
+    pub upscale_tile_size: u32,
+}
+
+fn default_hires_upscaler() -> String {
+    "Latent".to_string()
+}
+fn default_hires_scale() -> f32 {
+    1.5
+}
+fn default_hires_steps() -> u32 {
+    14
+}
+fn default_hires_denoise() -> f32 {
+    0.45
+}
+fn default_tile_size() -> u32 {
+    128
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationMeta {
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub recipe: String,
+    pub model_label: String,
+    pub model_slots: HashMap<String, String>,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    pub sampling_method: String,
+    pub scheduler: String,
+    pub clip_skip: i32,
+    pub seed: i64,
+    pub batch_count: u32,
+    pub strength: f32,
+    pub loras: Vec<LoraSelection>,
+    pub created_at: String,
+    pub elapsed_ms: Option<u64>,
+    #[serde(default)]
+    pub hires_enabled: bool,
+    #[serde(default)]
+    pub faces_fixed: usize,
+    #[serde(default)]
+    pub hands_fixed: usize,
+    #[serde(default)]
+    pub upscaled_with: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateRequest {
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub recipe: String,
+    pub model_label: String,
+    pub model_slots: HashMap<String, String>,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    pub sampling_method: String,
+    pub scheduler: String,
+    pub clip_skip: i32,
+    pub seed: i64,
+    pub batch_count: u32,
+    pub loras: Vec<LoraSelection>,
+    pub init_image: Option<String>,
+    #[serde(default)]
+    pub mask_image: Option<String>,
+    #[serde(default)]
+    pub ref_images: Vec<String>,
+    pub strength: f32,
+    pub preview: String,
+    #[serde(default)]
+    pub hires: Option<HiresOptions>,
+    #[serde(default)]
+    pub face_fix: Option<DetailerOptions>,
+    #[serde(default)]
+    pub hand_fix: Option<DetailerOptions>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryItem {
+    pub id: String,
+    pub file_path: String,
+    pub file_name: String,
+    pub created_at: String,
+    pub meta: Option<GenerationMeta>,
+}
+
+pub fn resolve_seed(seed: i64) -> i64 {
+    if seed >= 0 {
+        return seed;
+    }
+    let now_nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(42);
+    let mut z = now_nanos.wrapping_add(0x9e3779b97f4a7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    ((z ^ (z >> 31)) % 2_147_483_646 + 1) as i64
+}
+
+pub fn build_lora_json(loras: &[LoraSelection]) -> Value {
+    let mut arr = Vec::new();
+    for l in loras {
+        if !l.path.trim().is_empty() && l.multiplier.abs() > 0.001 {
+            arr.push(json!({
+                "path": l.path,
+                "multiplier": l.multiplier,
+                "is_high_noise": false
+            }));
+        }
+    }
+    Value::Array(arr)
+}
+
+pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
+    let mut clean_slots = serde_json::Map::new();
+    for (k, v) in &req.model_slots {
+        if !v.trim().is_empty() {
+            clean_slots.insert(k.clone(), Value::String(v.clone()));
+        }
+    }
+
+    let mut body = json!({
+        "prompt": req.prompt,
+        "negative_prompt": req.negative_prompt,
+        "width": req.width,
+        "height": req.height,
+        "seed": actual_seed,
+        "batch_count": req.batch_count.clamp(1, 8),
+        "embed_image_metadata": true,
+        "lora": build_lora_json(&req.loras),
+        "preview": req.preview,
+        "preview_interval": 2,
+        "output_format": "png",
+        "output_compression": 100,
+        "model": {
+            "recipe": req.recipe,
+            "models": clean_slots,
+        },
+        "sample_params": {
+            "sample_method": req.sampling_method,
+            "scheduler": req.scheduler,
+            "sample_steps": req.steps,
+            "guidance": {
+                "txt_cfg": req.cfg_scale,
+            }
+        }
+    });
+
+    if req.clip_skip > 0 {
+        body["clip_skip"] = json!(req.clip_skip);
+    }
+
+    if let Some(init_img) = &req.init_image {
+        if !init_img.trim().is_empty() {
+            body["init_image"] = json!(init_img);
+            body["strength"] = json!(req.strength);
+        }
+    }
+
+    if let Some(mask_img) = &req.mask_image {
+        if !mask_img.trim().is_empty() {
+            body["mask_image"] = json!(mask_img);
+        }
+    }
+
+    if !req.ref_images.is_empty() {
+        body["ref_images"] = json!(req.ref_images);
+    }
+
+    if let Some(hires) = &req.hires {
+        if hires.enabled {
+            body["hires"] = json!({
+                "enabled": true,
+                "upscaler": hires.upscaler,
+                "scale": hires.scale.clamp(1.1, 4.0),
+                "target_width": 0,
+                "target_height": 0,
+                "steps": hires.steps,
+                "denoising_strength": hires.denoising_strength.clamp(0.1, 0.95),
+                "upscale_tile_size": hires.upscale_tile_size.clamp(64, 512),
+            });
+        }
+    }
+
+    body
+}
+
+pub fn save_png_and_meta(
+    output_dir: &str,
+    png_bytes: &[u8],
+    meta: Option<GenerationMeta>,
+    suffix: &str,
+) -> Result<GalleryItem, String> {
+    let _ = std::fs::create_dir_all(output_dir);
+    let ts = Local::now().format("%Y%m%d_%H%M%S").to_string();
+    let seed = meta.as_ref().map(|m| m.seed).unwrap_or(0);
+    let stem = if suffix.is_empty() {
+        format!("{ts}_{seed}")
+    } else {
+        format!("{ts}_{seed}_{suffix}")
+    };
+    let png_path = PathBuf::from(output_dir).join(format!("{stem}.png"));
+    let json_path = PathBuf::from(output_dir).join(format!("{stem}.json"));
+
+    std::fs::write(&png_path, png_bytes)
+        .map_err(|e| format!("Failed to save {}: {e}", png_path.display()))?;
+
+    if let Some(ref m) = meta {
+        if let Ok(mj) = serde_json::to_string_pretty(m) {
+            let _ = std::fs::write(&json_path, mj);
+        }
+    }
+
+    Ok(GalleryItem {
+        id: stem.clone(),
+        file_path: png_path.to_string_lossy().to_string(),
+        file_name: format!("{stem}.png"),
+        created_at: Local::now().to_rfc3339(),
+        meta,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedModelInfo {
+    pub name: String,
+    pub family: String,
+    pub recipe: String,
+    pub file_id: String,
+    pub slots: HashMap<String, String>,
+    pub default_steps: u32,
+    pub default_cfg: f32,
+    pub default_sampler: String,
+    pub default_scheduler: String,
+    pub default_clip_skip: i32,
+}
+
+pub async fn fetch_resolved_models(
+    base_url: &str,
+    client: &reqwest::Client,
+) -> Result<Vec<ResolvedModelInfo>, String> {
+    let files_val: Value = client
+        .get(format!("{base_url}/sdcpp/v1/model-files"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let files = files_val
+        .get("files")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let find_by_cat = |cats: &[&str], pats: &[&str]| -> Option<String> {
+        for pat in pats {
+            for f in &files {
+                let cat = f.get("category").and_then(|v| v.as_str()).unwrap_or("");
+                if !cats.contains(&cat) {
+                    continue;
+                }
+                let name = f
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                let id = f.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                if name.contains(pat) || id.to_lowercase().contains(pat) {
+                    return Some(id.to_string());
+                }
+            }
+        }
+        None
+    };
+
+    let anima_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_06b", "qwen3_06b", "qwen3"]);
+    let anima_vae = find_by_cat(&["vae"], &["qwen_image_vae", "wan_2.1_vae"]);
+    let qwen21_llm = find_by_cat(&["text_encoders", "clip"], &["qwen3.5", "qwen_image_2.1", "qwen3vl"]);
+    let qwen21_vae = find_by_cat(&["vae"], &["qwen_image_2.1_vae", "qwen_image_vae"]);
+
+    let mut models = Vec::new();
+    for f in &files {
+        let cat = f.get("category").and_then(|v| v.as_str()).unwrap_or("");
+        let id = f.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let raw_name = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let stem = raw_name
+            .trim_end_matches(".safetensors")
+            .trim_end_matches(".gguf")
+            .trim_end_matches(".ckpt")
+            .to_string();
+        let lower = raw_name.to_lowercase();
+
+        if cat == "diffusion_models" {
+            let is_qwen = lower.contains("qwen");
+            if !is_qwen {
+                let mut slots = HashMap::new();
+                slots.insert("diffusion_model".into(), id.clone());
+                if let Some(ref llm) = anima_llm {
+                    slots.insert("llm".into(), llm.clone());
+                }
+                if let Some(ref vae) = anima_vae {
+                    slots.insert("vae".into(), vae.clone());
+                }
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "anima".into(),
+                    recipe: "anima".into(),
+                    file_id: id,
+                    slots,
+                    default_steps: 24,
+                    default_cfg: 4.5,
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else {
+                let mut slots = HashMap::new();
+                slots.insert("diffusion_model".into(), id.clone());
+                if let Some(ref llm) = qwen21_llm {
+                    slots.insert("llm".into(), llm.clone());
+                }
+                if let Some(ref vae) = qwen21_vae {
+                    slots.insert("vae".into(), vae.clone());
+                }
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "qwen".into(),
+                    recipe: if lower.contains("2.1") {
+                        "qwen-image-21".into()
+                    } else {
+                        "qwen-image".into()
+                    },
+                    file_id: id,
+                    slots,
+                    default_steps: 20,
+                    default_cfg: if lower.contains("2.1") { 1.0 } else { 4.0 },
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            }
+        } else if cat == "checkpoints" {
+            let mut slots = HashMap::new();
+            slots.insert("model".into(), id.clone());
+            models.push(ResolvedModelInfo {
+                name: stem,
+                family: "sdxl".into(),
+                recipe: "sdxl-checkpoint".into(),
+                file_id: id,
+                slots,
+                default_steps: 24,
+                default_cfg: 5.5,
+                default_sampler: "euler_a".into(),
+                default_scheduler: "karras".into(),
+                default_clip_skip: 2,
+            });
+        }
+    }
+
+    Ok(models)
+}
+
+/// Complete end-to-end synchronous generation + optional Face/Hand detailer (used by MCP server).
+pub async fn run_full_generation_sync(
+    cfg: &AppConfig,
+    base_url: &str,
+    client: &reqwest::Client,
+    req: GenerateRequest,
+) -> Result<Vec<GalleryItem>, String> {
+    let actual_seed = resolve_seed(req.seed);
+    let body = build_img_gen_payload(&req, actual_seed);
+
+    let sub_resp = client
+        .post(format!("{base_url}/sdcpp/v1/img_gen"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("sd-server request failed: {e}"))?;
+
+    let status = sub_resp.status();
+    let payload: Value = sub_resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("HTTP {status}: {payload}"));
+    }
+    let job_id = payload
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing job id".to_string())?;
+
+    let started_wall = std::time::Instant::now();
+    let final_job = loop {
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        let poll: Value = client
+            .get(format!("{base_url}/sdcpp/v1/jobs/{job_id}"))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+
+        match poll.get("status").and_then(|v| v.as_str()).unwrap_or("") {
+            "completed" => break poll,
+            "failed" => {
+                let msg = poll
+                    .get("error")
+                    .and_then(|e| e.get("message"))
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("Generation failed");
+                return Err(msg.to_string());
+            }
+            "cancelled" => return Err("Job cancelled".to_string()),
+            _ => continue,
+        }
+    };
+
+    let images = final_job
+        .get("result")
+        .and_then(|r| r.get("images"))
+        .and_then(|i| i.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let lora_val = build_lora_json(&req.loras);
+    let mut saved = Vec::new();
+    for (idx, img_val) in images.iter().enumerate() {
+        let Some(b64) = img_val.get("b64_json").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let raw_bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| e.to_string())?;
+
+        let mut cur_img = image::load_from_memory(&raw_bytes)
+            .map_err(|e| format!("Failed to decode generated PNG: {e}"))?;
+
+        let item_seed = actual_seed + idx as i64;
+        let ctx = DetailerContext {
+            base_url,
+            client,
+            recipe: &req.recipe,
+            model_slots: &req.model_slots,
+            base_prompt: &req.prompt,
+            negative_prompt: &req.negative_prompt,
+            cfg_scale: req.cfg_scale,
+            sampling_method: &req.sampling_method,
+            scheduler: &req.scheduler,
+            clip_skip: req.clip_skip,
+            seed: item_seed,
+            loras: &lora_val,
+        };
+
+        let mut faces_fixed = 0;
+        let mut hands_fixed = 0;
+        if let Some(ref ff) = req.face_fix {
+            if ff.enabled {
+                let (next_img, cnt) = run_detailer_pass(cur_img, "face", cfg, ff, &ctx).await?;
+                cur_img = next_img;
+                faces_fixed = cnt;
+            }
+        }
+        if let Some(ref hf) = req.hand_fix {
+            if hf.enabled {
+                let (next_img, cnt) = run_detailer_pass(cur_img, "hand", cfg, hf, &ctx).await?;
+                cur_img = next_img;
+                hands_fixed = cnt;
+            }
+        }
+
+        let mut out_bytes = std::io::Cursor::new(Vec::new());
+        cur_img
+            .write_to(&mut out_bytes, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+
+        let (final_w, final_h) = (cur_img.width(), cur_img.height());
+        let meta = GenerationMeta {
+            prompt: req.prompt.clone(),
+            negative_prompt: req.negative_prompt.clone(),
+            recipe: req.recipe.clone(),
+            model_label: req.model_label.clone(),
+            model_slots: req.model_slots.clone(),
+            width: final_w,
+            height: final_h,
+            steps: req.steps,
+            cfg_scale: req.cfg_scale,
+            sampling_method: req.sampling_method.clone(),
+            scheduler: req.scheduler.clone(),
+            clip_skip: req.clip_skip,
+            seed: item_seed,
+            batch_count: req.batch_count,
+            strength: req.strength,
+            loras: req.loras.clone(),
+            created_at: Local::now().to_rfc3339(),
+            elapsed_ms: Some(started_wall.elapsed().as_millis() as u64),
+            hires_enabled: req.hires.as_ref().map(|h| h.enabled).unwrap_or(false),
+            faces_fixed,
+            hands_fixed,
+            upscaled_with: None,
+        };
+
+        let item = save_png_and_meta(&cfg.output_dir, &out_bytes.into_inner(), Some(meta), &idx.to_string())?;
+        saved.push(item);
+    }
+
+    Ok(saved)
+}

@@ -1,0 +1,207 @@
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptPreset {
+    pub id: String,
+    pub name: String,
+    pub family: String, // "anima" | "sdxl" | "any"
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    pub sampling_method: String,
+    pub scheduler: String,
+    pub clip_skip: i32,
+    #[serde(default)]
+    pub hires_enabled: bool,
+    #[serde(default)]
+    pub face_fix_enabled: bool,
+    #[serde(default)]
+    pub hand_fix_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    pub engine_dir: String,
+    pub model_dirs: Vec<String>,
+    #[serde(default)]
+    pub upscaler_dir: String,
+    pub output_dir: String,
+    pub port: u16,
+    #[serde(default)]
+    pub extra_args: Vec<String>,
+    #[serde(default)]
+    pub offload_to_cpu: bool,
+    #[serde(default)]
+    pub vae_on_cpu: bool,
+    #[serde(default)]
+    pub clip_on_cpu: bool,
+    #[serde(default = "default_true")]
+    pub flash_attn: bool,
+    #[serde(default = "default_presets")]
+    pub presets: Vec<PromptPreset>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+pub fn default_presets() -> Vec<PromptPreset> {
+    vec![
+        PromptPreset {
+            id: "anima-portrait".into(),
+            name: "Anima Portrait".into(),
+            family: "anima".into(),
+            prompt: "masterpiece, best quality, anime illustration, 1girl, solo, expressive eyes, detailed lighting".into(),
+            negative_prompt: "lowres, bad anatomy, bad hands, extra digits, worst quality, low quality, blurry, watermark".into(),
+            width: 832,
+            height: 1216,
+            steps: 24,
+            cfg_scale: 4.5,
+            sampling_method: "euler".into(),
+            scheduler: "discrete".into(),
+            clip_skip: -1,
+            hires_enabled: false,
+            face_fix_enabled: false,
+            hand_fix_enabled: false,
+        },
+        PromptPreset {
+            id: "ilxl-crisp".into(),
+            name: "IllustriousXL Crisp".into(),
+            family: "sdxl".into(),
+            prompt: "masterpiece, best quality, newest, absurdres, highres, 1girl, solo".into(),
+            negative_prompt: "lowres, worst quality, low quality, bad anatomy, bad hands, missing fingers, extra digits, blurry, jpeg artifacts, signature, watermark".into(),
+            width: 832,
+            height: 1216,
+            steps: 24,
+            cfg_scale: 5.5,
+            sampling_method: "euler_a".into(),
+            scheduler: "karras".into(),
+            clip_skip: 2,
+            hires_enabled: false,
+            face_fix_enabled: true,
+            hand_fix_enabled: false,
+        },
+        PromptPreset {
+            id: "ilxl-hires-full".into(),
+            name: "IllustriousXL + Hires & Face".into(),
+            family: "sdxl".into(),
+            prompt: "masterpiece, best quality, newest, absurdres, full body, detailed background".into(),
+            negative_prompt: "lowres, worst quality, low quality, bad anatomy, bad hands, extra digits, deformed face, blurry, watermark".into(),
+            width: 832,
+            height: 1216,
+            steps: 24,
+            cfg_scale: 5.5,
+            sampling_method: "euler_a".into(),
+            scheduler: "karras".into(),
+            clip_skip: 2,
+            hires_enabled: true,
+            face_fix_enabled: true,
+            hand_fix_enabled: true,
+        },
+    ]
+}
+
+impl AppConfig {
+    pub fn resolve_base_dir() -> PathBuf {
+        if let Ok(cwd) = std::env::current_dir() {
+            if cwd.join("engine").join("sd-server.exe").exists() {
+                return cwd;
+            }
+            if let Some(parent) = cwd.parent() {
+                if parent.join("engine").join("sd-server.exe").exists() {
+                    return parent.to_path_buf();
+                }
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                if dir.join("engine").join("sd-server.exe").exists() {
+                    return dir.to_path_buf();
+                }
+                for ancestor in dir.ancestors().take(4) {
+                    if ancestor.join("engine").join("sd-server.exe").exists() {
+                        return ancestor.to_path_buf();
+                    }
+                }
+                return dir.to_path_buf();
+            }
+        }
+        PathBuf::from(".")
+    }
+
+    pub fn config_path() -> PathBuf {
+        Self::resolve_base_dir().join("sngtoo.json")
+    }
+
+    pub fn detectors_dir(&self) -> PathBuf {
+        PathBuf::from(&self.engine_dir).join("detectors")
+    }
+
+    pub fn default_config() -> Self {
+        let base = Self::resolve_base_dir();
+        let engine_dir = base.join("engine").to_string_lossy().to_string();
+        let output_dir = base.join("outputs").to_string_lossy().to_string();
+
+        let mut model_dirs = Vec::new();
+        for candidate in [r"E:\Projects\ComfyUI\models", r"F:\models"] {
+            if Path::new(candidate).exists() {
+                model_dirs.push(candidate.to_string());
+            }
+        }
+        if model_dirs.is_empty() {
+            model_dirs.push(base.join("models").to_string_lossy().to_string());
+        }
+
+        let upscaler_dir = if Path::new(r"E:\Projects\ComfyUI\models\upscale_models").exists() {
+            r"E:\Projects\ComfyUI\models\upscale_models".to_string()
+        } else {
+            String::new()
+        };
+
+        Self {
+            engine_dir,
+            model_dirs,
+            upscaler_dir,
+            output_dir,
+            port: 17860,
+            extra_args: Vec::new(),
+            offload_to_cpu: false,
+            vae_on_cpu: false,
+            clip_on_cpu: false,
+            flash_attn: true,
+            presets: default_presets(),
+        }
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            if let Ok(mut cfg) = serde_json::from_str::<Self>(&content) {
+                if cfg.upscaler_dir.is_empty()
+                    && Path::new(r"E:\Projects\ComfyUI\models\upscale_models").exists()
+                {
+                    cfg.upscaler_dir = r"E:\Projects\ComfyUI\models\upscale_models".to_string();
+                }
+                if cfg.presets.is_empty() {
+                    cfg.presets = default_presets();
+                }
+                return cfg;
+            }
+        }
+        let cfg = Self::default_config();
+        let _ = cfg.save();
+        cfg
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::config_path();
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(&path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+    }
+}

@@ -1,0 +1,73 @@
+pub mod commands;
+pub mod config;
+pub mod detailer;
+pub mod engine;
+pub mod pipeline;
+
+use commands::AppState;
+use config::AppConfig;
+use engine::{start_engine, stop_engine, EngineState};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tauri::{Manager, RunEvent};
+use tokio::sync::Mutex;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let cfg = AppConfig::load();
+    let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
+    let config_arc = Arc::new(Mutex::new(cfg.clone()));
+    let client = reqwest::Client::new();
+
+    let state = AppState {
+        config: Arc::clone(&config_arc),
+        engine: Arc::clone(&engine),
+        client: client.clone(),
+        pending_meta: Arc::new(Mutex::new(HashMap::new())),
+        saved_jobs: Arc::new(Mutex::new(HashMap::new())),
+    };
+
+    let app = tauri::Builder::default()
+        .manage(state)
+        .setup(move |_app| {
+            let eng = Arc::clone(&engine);
+            let cfg_clone = cfg.clone();
+            let cli = client.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = start_engine(&eng, &cfg_clone, &cli).await;
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_config,
+            commands::save_config,
+            commands::save_preset,
+            commands::delete_preset,
+            commands::get_server_status,
+            commands::restart_server,
+            commands::get_logs,
+            commands::get_mcp_info,
+            commands::get_catalog,
+            commands::refresh_catalog,
+            commands::submit_generation,
+            commands::poll_job,
+            commands::cancel_job,
+            commands::refine_image,
+            commands::list_gallery,
+            commands::delete_gallery_item,
+            commands::open_output_folder,
+            commands::reveal_file,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Sngtoo");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            let state = app_handle.state::<AppState>();
+            let eng = Arc::clone(&state.engine);
+            tauri::async_runtime::block_on(async move {
+                stop_engine(&eng).await;
+            });
+        }
+    });
+}

@@ -1,0 +1,70 @@
+# Sngtoo
+
+Lightweight native desktop studio & local **MCP server** built with **Tauri v2**, **Rust**, and **React** on top of [`stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp) (`sd-server`).
+
+Designed for fast, zero-bloat local generation with **Anima**, **IllustriousXL / SDXL**, and **Qwen-Image** models — directly reading existing ComfyUI model directories without duplicating weights.
+
+## Features
+
+- **Native Tauri v2 Desktop App** — small binary, instant startup, no Python/Node runtime required at runtime, automatic `sd-server` process management.
+- **Smart Model & Component Wiring** — automatically classifies `checkpoints/` (IllustriousXL / SDXL) and `diffusion_models/` (Anima, Qwen-Image) and pairs Anima with `Qwen3-0.6B` + `qwen_image_vae` (with manual override popover).
+- **Family-Aware LoRA Picker** — searches local LoRAs and filters by active model family with per-LoRA strength sliders.
+- **Optional Hires Fix** — native second-pass upscaling via `sd-server` (`4x-AnimeSharp`, `RealESRGAN_x2`, `RealESRGAN_x4`, `Latent`, etc.).
+- **Pure-Rust Face Fix & Hand Fix** — YOLOv8 ONNX detection (`tract-onnx`) + padded crop img2img refinement + smooth feathered blending (usable automatically after generation or on demand in **Refine** mode).
+- **Interactive Inpaint Canvas** — paint/erase masks directly over any generated or uploaded image.
+- **Standalone Upscale & Presets** — crisp ESRGAN/AnimeSharp upscaling via `sd-cli` and reusable prompt/parameter presets.
+- **Local Stdio MCP Server (`sngtoo-mcp`)** — lets AI agents (T3 Code, Claude Code, Codex, Cursor) generate and refine local images directly.
+
+## Setup
+
+### 1. Place `stable-diffusion.cpp` binaries in `engine/`
+Download a Windows CUDA 12 (or Vulkan) release from [`leejet/stable-diffusion.cpp/releases`](https://github.com/leejet/stable-diffusion.cpp/releases) and extract `sd-server.exe`, `sd-cli.exe`, and runtime DLLs into:
+
+```text
+Sngtoo/engine/
+```
+
+### 2. Optional: Face & Hand Fix ONNX Detectors
+Place YOLOv8n ONNX detector weights in `engine/detectors/`:
+
+- `engine/detectors/face_yolov8n.onnx`
+- `engine/detectors/hand_yolov8n.onnx`
+
+### 3. Build
+
+```bash
+npm install
+npx tauri build --no-bundle
+cd src-tauri && cargo build --release --bin sngtoo-mcp
+```
+
+Outputs:
+- Desktop app: `src-tauri/target/release/sngtoo.exe`
+- MCP server: `src-tauri/target/release/sngtoo-mcp.exe`
+
+For UI development with hot reload:
+
+```bash
+npm run tauri dev
+```
+
+## Local MCP Server
+
+Register `sngtoo-mcp.exe` as a stdio MCP server in your AI client:
+
+```json
+{
+  "mcpServers": {
+    "sngtoo": {
+      "command": "path\\to\\Sngtoo\\src-tauri\\target\\release\\sngtoo-mcp.exe"
+    }
+  }
+}
+```
+
+Exposed tools:
+- `list_models`
+- `generate_image`
+- `refine_image`
+- `list_gallery`
+- `get_engine_status`
