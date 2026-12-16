@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { flushSync } from "react-dom";
 import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -58,6 +66,10 @@ import {
   toggleLineComments,
 } from "./utils/promptComments";
 import {
+  adjustPromptWeight,
+  PROMPT_WEIGHT_STEP,
+} from "./utils/promptWeight";
+import {
   DraftStudioCanvas,
   type DraftSourceMode,
 } from "./components/DraftStudioCanvas";
@@ -96,6 +108,32 @@ import {
   type SmartModelOption,
   type SngtooDocument,
 } from "./types";
+
+function handlePromptWeightShortcut(
+  e: ReactKeyboardEvent<HTMLTextAreaElement>,
+  value: string,
+  onChange: (next: string) => void
+) {
+  if (
+    !(e.ctrlKey || e.metaKey) ||
+    e.shiftKey ||
+    e.altKey ||
+    (e.key !== "ArrowUp" && e.key !== "ArrowDown")
+  ) {
+    return;
+  }
+  const el = e.currentTarget;
+  const next = adjustPromptWeight(
+    value,
+    el.selectionStart,
+    el.selectionEnd,
+    e.key === "ArrowUp" ? PROMPT_WEIGHT_STEP : -PROMPT_WEIGHT_STEP
+  );
+  if (!next) return;
+  e.preventDefault();
+  flushSync(() => onChange(next.value));
+  el.setSelectionRange(next.selStart, next.selEnd);
+}
 
 function formatStatusStage(raw: string): string {
   const cleaned = raw.replace(/[_]+/g, " ").trim();
@@ -4785,6 +4823,14 @@ export default function App() {
                                   {t.promptHelpWeight}
                                 </span>
                               </li>
+                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                  Ctrl + ↑ / ↓
+                                </span>
+                                <span className="text-zinc-400">
+                                  {t.promptHelpWeightShortcut}
+                                </span>
+                              </li>
                             </ul>
                           </div>
                         )}
@@ -4884,6 +4930,7 @@ export default function App() {
                         promptNeedsFitRef.current = true;
                       }}
                       onKeyDown={(e) => {
+                        handlePromptWeightShortcut(e, prompt, setPrompt);
                         if ((e.ctrlKey || e.metaKey) && e.key === "/") {
                           e.preventDefault();
                           const el = e.currentTarget;
@@ -4916,6 +4963,11 @@ export default function App() {
                         promptNeedsFitRef.current = true;
                       }}
                       onKeyDown={(e) => {
+                        handlePromptWeightShortcut(
+                          e,
+                          negativePrompt,
+                          setNegativePrompt
+                        );
                         if ((e.ctrlKey || e.metaKey) && e.key === "/") {
                           e.preventDefault();
                           const el = e.currentTarget;
