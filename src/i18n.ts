@@ -148,6 +148,8 @@ export interface TranslationDict {
   working: string;
   aiControlling: string;
   copyAiPrompt: string;
+  showAiPrompt: string;
+  hideAiPrompt: string;
 
   // Image hover actions
   reuseSeed: string;
@@ -473,6 +475,8 @@ const en: TranslationDict = {
   working: "Working",
   aiControlling: "AI Agent Controlling",
   copyAiPrompt: "Copy AI Prompt",
+  showAiPrompt: "Show AI Prompt",
+  hideAiPrompt: "Hide AI Prompt",
 
   reuseSeed: "Seed",
   reuseAll: "Reuse",
@@ -789,6 +793,8 @@ const zhTW: TranslationDict = {
   working: "處理中",
   aiControlling: "AI 代理控制中",
   copyAiPrompt: "複製 AI 提示詞",
+  showAiPrompt: "顯示 AI 提示詞",
+  hideAiPrompt: "隱藏 AI 提示詞",
 
   reuseSeed: "種子碼",
   reuseAll: "套用參數",
@@ -1105,6 +1111,8 @@ const ja: TranslationDict = {
   working: "処理中",
   aiControlling: "AI エージェント制御中",
   copyAiPrompt: "AI プロンプトをコピー",
+  showAiPrompt: "AI プロンプトを表示",
+  hideAiPrompt: "AI プロンプトを隠す",
 
   reuseSeed: "シード",
   reuseAll: "設定を再利用",
