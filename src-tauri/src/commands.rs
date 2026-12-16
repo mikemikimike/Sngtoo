@@ -1,4 +1,8 @@
 use crate::config::{AppConfig, PromptPreset};
+use crate::project::{
+    find_launch_sngtoo_file, pick_open_sngtoo_dialog, pick_save_sngtoo_dialog,
+    read_sngtoo_document, write_sngtoo_document, SngtooFilePayload,
+};
 use crate::detailer::{run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions};
 use crate::engine::{
     ensure_engine_circular_mode, normalize_circular_mode, start_engine, stop_engine, EngineState,
@@ -920,4 +924,74 @@ pub async fn reveal_file(file_path: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_launch_file() -> Result<Option<String>, String> {
+    Ok(find_launch_sngtoo_file())
+}
+
+#[tauri::command]
+pub async fn pick_sngtoo_open_path(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    default_dir: Option<String>,
+) -> Result<Option<String>, String> {
+    let fallback_dir = default_dir.or_else(|| {
+        state
+            .config
+            .try_lock()
+            .ok()
+            .map(|c| c.output_dir.clone())
+    });
+    #[cfg(windows)]
+    let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = 0isize;
+
+    tauri::async_runtime::spawn_blocking(move || pick_open_sngtoo_dialog(hwnd, fallback_dir))
+        .await
+        .map_err(|e| format!("Dialog task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn pick_sngtoo_save_path(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    default_name: Option<String>,
+    default_dir: Option<String>,
+) -> Result<Option<String>, String> {
+    let fallback_dir = default_dir.or_else(|| {
+        state
+            .config
+            .try_lock()
+            .ok()
+            .map(|c| c.output_dir.clone())
+    });
+    #[cfg(windows)]
+    let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = 0isize;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        pick_save_sngtoo_dialog(hwnd, default_name, fallback_dir)
+    })
+    .await
+    .map_err(|e| format!("Dialog task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn read_sngtoo_file(path: String) -> Result<SngtooFilePayload, String> {
+    let p = PathBuf::from(path);
+    tauri::async_runtime::spawn_blocking(move || read_sngtoo_document(&p))
+        .await
+        .map_err(|e| format!("Read task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn write_sngtoo_file(path: String, data: Value) -> Result<SngtooFilePayload, String> {
+    let p = PathBuf::from(path);
+    tauri::async_runtime::spawn_blocking(move || write_sngtoo_document(&p, &data))
+        .await
+        .map_err(|e| format!("Write task failed: {}", e))?
 }

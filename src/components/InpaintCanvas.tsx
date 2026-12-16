@@ -600,15 +600,16 @@ export function InpaintCanvas({
         if (tag === "INPUT" || tag === "TEXTAREA") return;
         if (undoStackRef.current.length > 0) {
           e.preventDefault();
+          e.stopImmediatePropagation();
           handleUndo();
         }
       }
     };
     window.addEventListener("paste", onPaste);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("paste", onPaste);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [handleFile, handleUndo]);
 

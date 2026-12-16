@@ -24,6 +24,19 @@ export interface TranslationDict {
   scanningModels: string;
   presets: string;
   saveCurrentAs: string;
+  untitledDoc: string;
+  docNew: string;
+  docOpen: string;
+  docSave: string;
+  docSaveAs: string;
+  docRecent: string;
+  docSaved: string;
+  docOpened: string;
+  docCreated: string;
+  undoAction: string;
+  redoAction: string;
+  saveShortcutHint: string;
+  unsavedChanges: string;
   components: string;
   llmTextEncoder: string;
   vae: string;
@@ -328,6 +341,19 @@ const en: TranslationDict = {
   scanningModels: "Scanning models...",
   presets: "Presets",
   saveCurrentAs: "Save current as...",
+  untitledDoc: "Untitled.sngtoo",
+  docNew: "New file",
+  docOpen: "Open .sngtoo...",
+  docSave: "Save",
+  docSaveAs: "Save As...",
+  docRecent: "Recent files",
+  docSaved: "Saved {name}",
+  docOpened: "Opened {name}",
+  docCreated: "New untitled workspace",
+  undoAction: "Undo (Ctrl+Z)",
+  redoAction: "Redo (Ctrl+Y)",
+  saveShortcutHint: "Save (Ctrl+S)",
+  unsavedChanges: "Unsaved changes",
   components: "Components",
   llmTextEncoder: "LLM / Text Encoder",
   vae: "VAE",
@@ -618,6 +644,19 @@ const zhTW: TranslationDict = {
   scanningModels: "正在掃描模型...",
   presets: "預設集",
   saveCurrentAs: "儲存目前設定為...",
+  untitledDoc: "未命名.sngtoo",
+  docNew: "新增檔案",
+  docOpen: "開啟 .sngtoo...",
+  docSave: "儲存",
+  docSaveAs: "另存新檔...",
+  docRecent: "最近開啟的檔案",
+  docSaved: "已儲存 {name}",
+  docOpened: "已開啟 {name}",
+  docCreated: "已建立未命名工作檔",
+  undoAction: "復原 (Ctrl+Z)",
+  redoAction: "重做 (Ctrl+Y)",
+  saveShortcutHint: "儲存 (Ctrl+S)",
+  unsavedChanges: "有未儲存的變更",
   components: "元件配置",
   llmTextEncoder: "LLM / 文字編碼器",
   vae: "VAE",
@@ -908,6 +947,19 @@ const ja: TranslationDict = {
   scanningModels: "モデルをスキャン中...",
   presets: "プリセット",
   saveCurrentAs: "現在の設定を保存...",
+  untitledDoc: "無題.sngtoo",
+  docNew: "新規作成",
+  docOpen: ".sngtoo を開く...",
+  docSave: "保存",
+  docSaveAs: "名前を付けて保存...",
+  docRecent: "最近開いたファイル",
+  docSaved: "{name} を保存しました",
+  docOpened: "{name} を開きました",
+  docCreated: "新規ワークスペースを作成しました",
+  undoAction: "元に戻す (Ctrl+Z)",
+  redoAction: "やり直す (Ctrl+Y)",
+  saveShortcutHint: "保存 (Ctrl+S)",
+  unsavedChanges: "未保存の変更があります",
   components: "コンポーネント",
   llmTextEncoder: "LLM / テキストエンコーダー",
   vae: "VAE",

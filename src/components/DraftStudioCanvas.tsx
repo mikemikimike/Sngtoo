@@ -1102,7 +1102,7 @@ export function DraftStudioCanvas({
         {showResultPane && (
           <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/8 bg-[#0e1015]/80 p-3">
             <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-xs font-medium text-zinc-300 backdrop-blur-xs">
-              {isBusy ? t.livePreview : t.viewResult}
+              {isBusy || livePreviewB64 ? t.livePreview : t.viewResult}
             </div>
 
             {activePreviewSrc ? (

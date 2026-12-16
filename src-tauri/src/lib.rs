@@ -5,6 +5,7 @@ pub mod engine;
 pub mod mcp;
 pub mod pipeline;
 pub mod png_meta;
+pub mod project;
 pub mod taesd_convert;
 
 use commands::AppState;
@@ -94,6 +95,11 @@ pub fn run() {
             commands::delete_gallery_item,
             commands::open_output_folder,
             commands::reveal_file,
+            commands::get_launch_file,
+            commands::pick_sngtoo_open_path,
+            commands::pick_sngtoo_save_path,
+            commands::read_sngtoo_file,
+            commands::write_sngtoo_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Sngtoo");
