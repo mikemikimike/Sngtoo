@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   Dices,
   Download,
@@ -246,6 +247,23 @@ export default function App() {
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [gallerySearch, setGallerySearch] = useState("");
   const [activeItem, setActiveItem] = useState<GalleryItem | null>(null);
+  const [filmstripCollapsed, setFilmstripCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("sngtoo.filmstripCollapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("sngtoo.filmstripCollapsed", String(filmstripCollapsed));
+    } catch {
+      // ignore storage errors
+    }
+  }, [filmstripCollapsed]);
+  const toggleFilmstrip = useCallback(() => {
+    setFilmstripCollapsed((prev) => !prev);
+  }, []);
 
   // Model & Components
   const [selectedModelKey, setSelectedModelKey] = useState<string>("");
@@ -750,7 +768,9 @@ export default function App() {
       setCatalog(cat);
       setLoadedModelStatus(cat.modelStatus ?? null);
       setGallery(gal);
-      setActiveItem((prev) => prev ?? gal[0] ?? null);
+      setActiveItem((prev) =>
+        prev ? gal.find((g) => g.id === prev.id) ?? null : null
+      );
 
       const { models, upscalers, controlNets } = buildSmartModels(cat);
       if (controlNets.length > 0) {
@@ -815,7 +835,6 @@ export default function App() {
       .then((g) => {
         if (!alive) return;
         setGallery(g);
-        if (g[0]) setActiveItem(g[0]);
       })
       .catch(() => {});
 
@@ -1452,16 +1471,52 @@ export default function App() {
           handleGenerate();
         }
       } else if (e.key === "Escape") {
+        const hadPopover =
+          showComponents ||
+          showPresets ||
+          showMcp ||
+          showApplyMenu ||
+          showPromptHelp;
         setShowComponents(false);
         setShowPresets(false);
         setShowMcp(false);
         setShowApplyMenu(false);
         setShowPromptHelp(false);
+
+        const target = e.target as HTMLElement | null;
+        const inField =
+          target?.tagName === "INPUT" ||
+          target?.tagName === "TEXTAREA" ||
+          target?.tagName === "SELECT" ||
+          target?.isContentEditable;
+        if (
+          !hadPopover &&
+          !lightboxOpen &&
+          !showSettings &&
+          !showUpdateModal &&
+          !inField &&
+          activeItem &&
+          mode !== "gallery"
+        ) {
+          setActiveItem(null);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleGenerate, mode]);
+  }, [
+    handleGenerate,
+    mode,
+    activeItem,
+    lightboxOpen,
+    showSettings,
+    showUpdateModal,
+    showComponents,
+    showPresets,
+    showMcp,
+    showApplyMenu,
+    showPromptHelp,
+  ]);
 
   useEffect(() => {
     if (!showApplyMenu) return;
@@ -1494,6 +1549,12 @@ export default function App() {
   useEffect(() => {
     setShowApplyMenu(false);
   }, [activeItem?.id, mode]);
+
+  useEffect(() => {
+    if (!activeItem && lightboxOpen) {
+      setLightboxOpen(false);
+    }
+  }, [activeItem, lightboxOpen]);
 
   useEffect(() => {
     return () => {
@@ -1789,13 +1850,8 @@ export default function App() {
   const handleDelete = async (item: GalleryItem) => {
     try {
       await api.deleteGalleryItem(item.filePath);
-      setGallery((prev) => {
-        const next = prev.filter((x) => x.id !== item.id);
-        if (activeItem?.id === item.id) {
-          setActiveItem(next[0] ?? null);
-        }
-        return next;
-      });
+      setGallery((prev) => prev.filter((x) => x.id !== item.id));
+      setActiveItem((cur) => (cur?.id === item.id ? null : cur));
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -4232,7 +4288,9 @@ export default function App() {
                 setDraftCanvasDataUrl(null);
               }}
               onLoadFromActiveGallery={
-                activeItem ? () => sendToImg2Img(activeItem) : null
+                activeItem || gallery[0]
+                  ? () => sendToImg2Img((activeItem ?? gallery[0])!)
+                  : null
               }
               onDraftExport={setDraftCanvasDataUrl}
               controlPreviewUrl={
@@ -4303,7 +4361,7 @@ export default function App() {
                   />
 
                   {/* Hover Action Bar */}
-                  <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100">
+                  <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100 focus-within:opacity-100">
                     <button
                       onClick={() => setLightboxOpen(true)}
                       className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
@@ -4358,6 +4416,16 @@ export default function App() {
                       title={t.delete}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="mx-0.5 h-3.5 w-px bg-white/10" />
+                    <button
+                      type="button"
+                      onClick={() => setActiveItem(null)}
+                      className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
+                      title={t.clearPreview}
+                      aria-label={t.clearPreview}
+                    >
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
@@ -4518,40 +4586,91 @@ export default function App() {
             </div>
           )}
 
-          {/* Gallery Filmstrip */}
-          {mode !== "gallery" && gallery.length > 0 && (
-            <div className="flex h-[88px] shrink-0 items-center gap-2 overflow-x-auto border-t border-white/8 bg-[#12141a] px-3 py-2">
-              {gallery.map((item) => {
-                const selected = activeItem?.id === item.id;
-                return (
+          {/* Gallery Filmstrip (collapsible) */}
+          {mode !== "gallery" &&
+            gallery.length > 0 &&
+            (filmstripCollapsed ? (
+              <div className="flex h-7 shrink-0 items-center justify-between border-t border-white/8 bg-[#101218]">
+                <button
+                  type="button"
+                  onClick={toggleFilmstrip}
+                  aria-expanded={false}
+                  title={t.expandFilmstrip}
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 pr-3 text-xs text-zinc-400 transition hover:bg-white/5 hover:text-zinc-200"
+                >
+                  <span className="flex h-full w-7 shrink-0 items-center justify-center border-r border-white/8 text-zinc-500">
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </span>
+                  <Images className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                  <span className="truncate">{t.galleryStrip}</span>
+                  <span className="shrink-0 font-mono text-zinc-500 tabular-nums">
+                    ({gallery.length})
+                  </span>
+                </button>
+                {activeItem && mode !== "inpaint" && (
                   <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveItem(item);
-                      if (mode === "inpaint") openInInpaint(item);
-                    }}
-                    className={`relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg border transition ${
-                      selected
-                        ? "border-indigo-400 ring-2 ring-indigo-400/30"
-                        : "border-white/10 opacity-75 hover:opacity-100"
-                    }`}
+                    type="button"
+                    onClick={() => setActiveItem(null)}
+                    title={t.clearPreview}
+                    className="mr-2 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-zinc-400 transition hover:bg-white/8 hover:text-zinc-200"
                   >
-                    <img
-                      src={convertFileSrc(item.filePath)}
-                      alt={item.fileName}
-                      loading="lazy"
-                      className="h-full w-full object-cover"
-                    />
-                    {mcpItemIds.has(item.id) && (
-                      <span className="absolute top-1 left-1 rounded bg-violet-600/90 px-1 py-0.2 text-2xs font-semibold text-white">
-                        AI
-                      </span>
-                    )}
+                    <X className="h-3 w-3" />
+                    <span>{t.clearPreview}</span>
                   </button>
-                );
-              })}
-            </div>
-          )}
+                )}
+              </div>
+            ) : (
+              <div className="flex h-[88px] shrink-0 items-stretch border-t border-white/8 bg-[#12141a]">
+                <button
+                  type="button"
+                  onClick={toggleFilmstrip}
+                  aria-expanded={true}
+                  aria-label={t.collapseFilmstrip}
+                  title={t.collapseFilmstrip}
+                  className="flex w-7 shrink-0 items-center justify-center border-r border-white/8 bg-[#101218] text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-3 py-2">
+                  {gallery.map((item) => {
+                    const selected = activeItem?.id === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={selected}
+                        title={selected ? t.clearPreview : item.fileName}
+                        onClick={() => {
+                          if (selected) {
+                            setActiveItem(null);
+                            return;
+                          }
+                          setActiveItem(item);
+                          if (mode === "inpaint") openInInpaint(item);
+                        }}
+                        className={`relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg border transition ${
+                          selected
+                            ? "border-indigo-400 ring-2 ring-indigo-400/30"
+                            : "border-white/10 opacity-75 hover:opacity-100"
+                        }`}
+                      >
+                        <img
+                          src={convertFileSrc(item.filePath)}
+                          alt={item.fileName}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                        {mcpItemIds.has(item.id) && (
+                          <span className="absolute top-1 left-1 rounded bg-violet-600/90 px-1 py-0.2 text-2xs font-semibold text-white">
+                            AI
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
         </main>
       </div>
 

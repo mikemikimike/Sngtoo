@@ -135,12 +135,16 @@ export interface TranslationDict {
   applyModelMissing: string;
   showInExplorer: string;
   enlargeImage: string;
+  clearPreview: string;
   zoomFit: string;
   dragToResize: string;
   delete: string;
 
   // Gallery
   galleryTitle: string;
+  galleryStrip: string;
+  collapseFilmstrip: string;
+  expandFilmstrip: string;
   filterGallery: string;
   openFolder: string;
   noMetadata: string;
@@ -429,11 +433,15 @@ const en: TranslationDict = {
   applyModelMissing: "Original model not found ({model}); other settings applied",
   showInExplorer: "Show in Explorer",
   enlargeImage: "Enlarge image",
+  clearPreview: "Clear preview",
   zoomFit: "Fit",
   dragToResize: "Drag to resize (double-click to reset)",
   delete: "Delete",
 
   galleryTitle: "Gallery",
+  galleryStrip: "Recent images",
+  collapseFilmstrip: "Collapse gallery strip",
+  expandFilmstrip: "Expand gallery strip",
   filterGallery: "Filter by prompt or model...",
   openFolder: "Open Folder",
   noMetadata: "No metadata",
@@ -715,11 +723,15 @@ const zhTW: TranslationDict = {
   applyModelMissing: "找不到原本的模型（{model}），其餘設定已套用",
   showInExplorer: "在檔案總管中顯示",
   enlargeImage: "放大檢視",
+  clearPreview: "取消預覽",
   zoomFit: "符合視窗",
   dragToResize: "拖曳調整寬度（雙擊重設）",
   delete: "刪除",
 
   galleryTitle: "圖庫",
+  galleryStrip: "最近圖片",
+  collapseFilmstrip: "收合底部圖片列",
+  expandFilmstrip: "展開底部圖片列",
   filterGallery: "以提示詞或模型篩選...",
   openFolder: "開啟資料夾",
   noMetadata: "無中繼資料",
@@ -1001,11 +1013,15 @@ const ja: TranslationDict = {
   applyModelMissing: "元のモデル（{model}）が見つかりません。その他の設定は適用しました",
   showInExplorer: "エクスプローラーで表示",
   enlargeImage: "拡大表示",
+  clearPreview: "プレビューを閉じる",
   zoomFit: "画面に合わせる",
   dragToResize: "ドラッグで幅を調整（ダブルクリックでリセット）",
   delete: "削除",
 
   galleryTitle: "ギャラリー",
+  galleryStrip: "最近の画像",
+  collapseFilmstrip: "サムネイルバーを折りたたむ",
+  expandFilmstrip: "サムネイルバーを展開",
   filterGallery: "プロンプトやモデル名で絞り込み...",
   openFolder: "フォルダを開く",
   noMetadata: "メタデータなし",
