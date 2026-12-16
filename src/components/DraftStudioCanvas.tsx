@@ -280,6 +280,8 @@ interface Props {
   livePreviewB64: string | null;
   isBusy: boolean;
   mcpRunning: boolean;
+  browsingDuringBusy: boolean;
+  onReturnToLivePreview: () => void;
 }
 
 export function DraftStudioCanvas({
@@ -301,6 +303,8 @@ export function DraftStudioCanvas({
   livePreviewB64,
   isBusy,
   mcpRunning,
+  browsingDuringBusy,
+  onReturnToLivePreview,
 }: Props) {
   const [viewMode, setViewMode] = useState<DraftViewMode>("split");
   const [dragOver, setDragOver] = useState(false);
@@ -1102,8 +1106,21 @@ export function DraftStudioCanvas({
         {showResultPane && (
           <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/8 bg-[#0e1015]/80 p-3">
             <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-xs font-medium text-zinc-300 backdrop-blur-xs">
-              {isBusy || livePreviewB64 ? t.livePreview : t.viewResult}
+              {!browsingDuringBusy && (isBusy || livePreviewB64)
+                ? t.livePreview
+                : t.viewResult}
             </div>
+
+            {browsingDuringBusy && (
+              <button
+                type="button"
+                onClick={onReturnToLivePreview}
+                className="absolute top-2 right-2 z-10 inline-flex items-center gap-1.5 rounded-md border border-indigo-400/40 bg-[#12141a]/92 px-2 py-1 text-xs font-medium text-indigo-200 shadow-lg backdrop-blur-sm transition hover:bg-indigo-500/20"
+              >
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400" />
+                {t.viewLivePreview}
+              </button>
+            )}
 
             {activePreviewSrc ? (
               <img

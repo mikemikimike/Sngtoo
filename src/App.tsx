@@ -123,6 +123,25 @@ function formatStatusStage(raw: string): string {
 type WorkspaceMode = "create" | "img2img" | "inpaint" | "refine" | "gallery";
 type CreateTab = "prompt" | "params" | "enhance";
 
+interface MetaBarInfo {
+  modelLabel: string;
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  samplingMethod: string;
+  seed: number;
+  hiresScale: number | null;
+  facesFixed: number;
+  faceOn: boolean;
+  handsFixed: number;
+  handOn: boolean;
+  vaeTiling: boolean;
+  circularMode: string | null;
+  controlType: string | null;
+  upscaledWith: string | null;
+}
+
 interface QueuedGeneration {
   id: string;
   req: GenerateRequest;
@@ -478,6 +497,9 @@ export default function App() {
     percent: number;
   } | null>(null);
   const [previewB64, setPreviewB64] = useState<string | null>(null);
+  // True when the user picks another gallery image while a job is running, so
+  // the live preview stops hijacking the viewport until they return to it.
+  const [browseWhileBusy, setBrowseWhileBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Live MCP Agent Control State
@@ -503,6 +525,14 @@ export default function App() {
   const isBusy = Boolean(
     activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
   );
+  const browseWhileBusyRef = useRef(false);
+  useEffect(() => {
+    browseWhileBusyRef.current = browseWhileBusy;
+  }, [browseWhileBusy]);
+  // Clear the browse override as soon as generation / refinement stops
+  useEffect(() => {
+    if (!isBusy) setBrowseWhileBusy(false);
+  }, [isBusy]);
 
   // Modals
   const [showSettings, setShowSettings] = useState(false);
@@ -1081,7 +1111,7 @@ export default function App() {
             return [...freshItems.filter((x) => !ids.has(x.id)), ...prev];
           });
           setPreviewB64(null);
-          setActiveItem(freshItems[0]);
+          if (!browseWhileBusyRef.current) setActiveItem(freshItems[0]);
         }
         if (p.error) {
           setErrorMsg(`MCP Agent error: ${p.error}`);
@@ -1191,13 +1221,16 @@ export default function App() {
           setJobStage("");
           setPreviewB64(null);
 
+          // If the user chose to keep viewing another image while the job ran,
+          // don't yank the viewport back to the new result.
+          const keepBrowsing = browseWhileBusyRef.current;
           let finalItems = res.savedItems;
           if (finalItems.length > 0) {
             setGallery((prev) => {
               const ids = new Set(prev.map((x) => x.id));
               return [...finalItems.filter((x) => !ids.has(x.id)), ...prev];
             });
-            setActiveItem(finalItems[0]);
+            if (!keepBrowsing) setActiveItem(finalItems[0]);
 
             // Optional post-generation Face / Hand Fix pass
             if (willRefine && det) {
@@ -1243,7 +1276,7 @@ export default function App() {
                     ...refinedList,
                     ...prev.filter((g) => !removedPaths.has(g.filePath)),
                   ]);
-                  if (refinedList.length > 0) {
+                  if (refinedList.length > 0 && !browseWhileBusyRef.current) {
                     setActiveItem(refinedList[0]);
                   }
                 }
@@ -1253,7 +1286,7 @@ export default function App() {
           } else {
             const g = await api.listGallery();
             setGallery(g);
-            if (g[0]) setActiveItem(g[0]);
+            if (g[0] && !browseWhileBusyRef.current) setActiveItem(g[0]);
           }
         } else if (st === "failed" || st === "cancelled") {
           clearInterval(timer);
@@ -1261,6 +1294,7 @@ export default function App() {
           setActiveJobId(null);
           setJobProgress(null);
           setJobStage("");
+          setBrowseWhileBusy(false);
           if (st === "cancelled" && sawPreview) {
             // Keep the last live preview frame visible instead of falling back to the previous image
             setActiveItem(null);
@@ -1325,6 +1359,7 @@ export default function App() {
     setSubmitting(true);
     setErrorMsg(null);
     setPreviewB64(null);
+    setBrowseWhileBusy(false);
     setJobStage("submitting");
     setJobProgress({ step: 0, steps: job.req.steps, percent: 0 });
     pendingDetailerRef.current = job.detailer;
@@ -1602,7 +1637,7 @@ export default function App() {
       });
       setGallery((prev) => [res.item, ...prev]);
       setPreviewB64(null);
-      setActiveItem(res.item);
+      if (!browseWhileBusyRef.current) setActiveItem(res.item);
       const summary = [
         refineFace ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}` : "",
         refineHand ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}` : "",
@@ -2957,6 +2992,100 @@ export default function App() {
         : [...prev, { path, multiplier: 0.8 }]
     );
   };
+
+  // Live preview vs. browsing an older image while a job is running
+  const livePreviewSrc =
+    (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64;
+  const browsingDuringBusy = isBusy && browseWhileBusy;
+  const showLivePreview = Boolean(livePreviewSrc) && !browsingDuringBusy;
+
+  const itemMetaBar: MetaBarInfo | null = activeItem?.meta
+    ? {
+        modelLabel: activeItem.meta.modelLabel,
+        width: activeItem.meta.width,
+        height: activeItem.meta.height,
+        steps: activeItem.meta.steps,
+        cfgScale: activeItem.meta.cfgScale,
+        samplingMethod: activeItem.meta.samplingMethod,
+        seed: activeItem.meta.seed,
+        hiresScale:
+          activeItem.meta.hiresEnabled || activeItem.meta.hires?.enabled
+            ? activeItem.meta.hires?.scale ?? null
+            : null,
+        facesFixed: activeItem.meta.facesFixed ?? 0,
+        faceOn: Boolean(activeItem.meta.faceFix?.enabled),
+        handsFixed: activeItem.meta.handsFixed ?? 0,
+        handOn: Boolean(activeItem.meta.handFix?.enabled),
+        vaeTiling: Boolean(activeItem.meta.vaeTiling),
+        circularMode: activeItem.meta.circularMode ?? null,
+        controlType: activeItem.meta.controlType ?? null,
+        upscaledWith: activeItem.meta.upscaledWith ?? null,
+      }
+    : null;
+
+  const inpaintMetaMode = mode === "inpaint";
+  const round64 = (v: number) => Math.max(256, Math.round(v / 64) * 64);
+  const mcpWidth = mcpRunning ? mcpActivity?.width : undefined;
+  const mcpHeight = mcpRunning ? mcpActivity?.height : undefined;
+  const mcpSteps = mcpRunning ? mcpActivity?.totalSteps : undefined;
+  const generatingMetaBar: MetaBarInfo = {
+    modelLabel:
+      (mcpRunning ? mcpActivity?.model : undefined) ||
+      currentModel?.label ||
+      "",
+    width: mcpWidth
+      ? mcpWidth
+      : inpaintMetaMode && inpaintExportDims
+      ? round64(inpaintExportDims.w)
+      : width,
+    height: mcpHeight
+      ? mcpHeight
+      : inpaintMetaMode && inpaintExportDims
+      ? round64(inpaintExportDims.h)
+      : height,
+    steps: mcpSteps && mcpSteps > 0 ? mcpSteps : steps,
+    cfgScale,
+    samplingMethod,
+    seed,
+    hiresScale: mcpRunning
+      ? mcpActivity?.hires
+        ? hires.scale
+        : null
+      : !inpaintMetaMode && hires.enabled
+      ? hires.scale
+      : null,
+    facesFixed: 0,
+    faceOn: mcpRunning
+      ? Boolean(mcpActivity?.faceFix)
+      : !inpaintMetaMode && faceFix.enabled,
+    handsFixed: 0,
+    handOn: mcpRunning
+      ? Boolean(mcpActivity?.handFix)
+      : !inpaintMetaMode && handFix.enabled,
+    vaeTiling,
+    circularMode: inpaintMetaMode ? "none" : circularMode,
+    controlType: mode === "img2img" && controlEnabled ? controlType : null,
+    upscaledWith: null,
+  };
+
+  // While busy: browsing shows the selected item (if it has metadata);
+  // refine / detailer passes show the item being worked on; otherwise show
+  // the active job's own settings.
+  const busyShowsItemPass =
+    (refineBusy || Boolean(postProcessStage)) && Boolean(itemMetaBar);
+  const metaBar: MetaBarInfo | null = isBusy
+    ? browseWhileBusy
+      ? itemMetaBar
+      : busyShowsItemPass
+      ? itemMetaBar
+      : generatingMetaBar
+    : !previewB64
+    ? itemMetaBar
+    : null;
+  const metaBarIsItem = Boolean(itemMetaBar) && metaBar === itemMetaBar;
+  const metaBarShowsGenerating = isBusy && !browseWhileBusy;
+  const metaBarActionsEnabled =
+    metaBarIsItem && Boolean(activeItem) && !metaBarShowsGenerating;
 
   return (
     <div className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]">
@@ -5414,11 +5543,13 @@ export default function App() {
                   setPreviewB64(null);
                   setActiveItem(item);
                   setMode("create");
+                  if (isBusy) setBrowseWhileBusy(true);
                 }}
                 onApplySettings={(item) => {
                   setPreviewB64(null);
                   setActiveItem(item);
                   applyImageSettings(item, "all");
+                  if (isBusy) setBrowseWhileBusy(true);
                 }}
                 onSendToImg2Img={(item) => {
                   setPreviewB64(null);
@@ -5473,9 +5604,15 @@ export default function App() {
               resultImageSrc={
                 activeItem ? convertFileSrc(activeItem.filePath) : null
               }
-              livePreviewB64={(mcpRunning ? mcpActivity?.previewB64 : null) || previewB64}
+              livePreviewB64={
+                browsingDuringBusy
+                  ? null
+                  : (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64
+              }
               isBusy={isBusy}
               mcpRunning={mcpRunning}
+              browsingDuringBusy={browsingDuringBusy}
+              onReturnToLivePreview={() => setBrowseWhileBusy(false)}
             />
           ) : mode === "inpaint" ? (
             /* Inpaint & Outpaint Interactive Canvas */
@@ -5509,14 +5646,11 @@ export default function App() {
           ) : (
             /* Create & Refine Image Viewport */
             <div className="relative flex min-h-0 flex-1 items-center justify-center p-5">
-              {(mcpRunning ? mcpActivity?.previewB64 : null) || previewB64 ? (
+              {showLivePreview ? (
                 <div className="group relative flex h-full w-full items-center justify-center">
                   <img
                     src={(() => {
-                      const p =
-                        (mcpRunning ? mcpActivity?.previewB64 : null) ||
-                        previewB64 ||
-                        "";
+                      const p = livePreviewSrc || "";
                       return p.startsWith("data:")
                         ? p
                         : `data:image/png;base64,${p}`;
@@ -5550,6 +5684,17 @@ export default function App() {
                     title={t.enlargeImage}
                     className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"
                   />
+
+                  {browsingDuringBusy && (
+                    <button
+                      type="button"
+                      onClick={() => setBrowseWhileBusy(false)}
+                      className="absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-md border border-indigo-400/40 bg-[#12141a]/92 px-2 py-1 text-xs font-medium text-indigo-200 shadow-lg backdrop-blur-sm transition hover:bg-indigo-500/20"
+                    >
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400" />
+                      {t.viewLivePreview}
+                    </button>
+                  )}
 
                   {/* Hover Action Bar */}
                   <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100 focus-within:opacity-100">
@@ -5611,7 +5756,10 @@ export default function App() {
                     <span className="mx-0.5 h-3.5 w-px bg-white/10" />
                     <button
                       type="button"
-                      onClick={() => setActiveItem(null)}
+                      onClick={() => {
+                        setActiveItem(null);
+                        setBrowseWhileBusy(false);
+                      }}
                       className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
                       title={t.clearPreview}
                       aria-label={t.clearPreview}
@@ -5634,145 +5782,149 @@ export default function App() {
             </div>
           )}
 
-          {/* Compact Metadata Bar */}
-          {mode !== "gallery" && activeItem?.meta && !isBusy && !previewB64 && (
+          {/* Compact Metadata Bar (stays visible while generating) */}
+          {mode !== "gallery" && metaBar && (
             <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 py-1.5 text-sm text-zinc-400">
               <div className="flex items-center gap-2 truncate">
                 <span className="font-medium text-zinc-200">
-                  {activeItem.meta.modelLabel}
+                  {metaBar.modelLabel}
                 </span>
-                <span className="text-zinc-600">·</span>
-                <span>
-                  {activeItem.meta.width}×{activeItem.meta.height}
-                </span>
-                <span className="text-zinc-600">·</span>
-                <span>
-                  {activeItem.meta.steps}st · CFG {activeItem.meta.cfgScale} ·{" "}
-                  {activeItem.meta.samplingMethod}
-                </span>
-                <span className="text-zinc-600">·</span>
-                <span className="font-mono">seed {activeItem.meta.seed}</span>
-                {(activeItem.meta.hiresEnabled || activeItem.meta.hires?.enabled) && (
-                  <span className="rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
-                    Hires
-                    {activeItem.meta.hires?.scale
-                      ? ` ${activeItem.meta.hires.scale.toFixed(2)}×`
-                      : ""}
+                {metaBarShowsGenerating && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {t.generatingBadge}
                   </span>
                 )}
-                {((activeItem.meta.facesFixed ?? 0) > 0 ||
-                  activeItem.meta.faceFix?.enabled) && (
+                <span className="text-zinc-600">·</span>
+                <span>
+                  {metaBar.width}×{metaBar.height}
+                </span>
+                <span className="text-zinc-600">·</span>
+                <span>
+                  {metaBar.steps}st · CFG {metaBar.cfgScale} ·{" "}
+                  {metaBar.samplingMethod}
+                </span>
+                <span className="text-zinc-600">·</span>
+                <span className="font-mono">seed {metaBar.seed}</span>
+                {metaBar.hiresScale !== null && (
+                  <span className="rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
+                    Hires {metaBar.hiresScale.toFixed(2)}×
+                  </span>
+                )}
+                {(metaBar.facesFixed > 0 || metaBar.faceOn) && (
                   <span className="rounded bg-emerald-500/20 px-1.5 text-xs text-emerald-200">
-                    {(activeItem.meta.facesFixed ?? 0) > 0
-                      ? `Face×${activeItem.meta.facesFixed}`
+                    {metaBar.facesFixed > 0
+                      ? `Face×${metaBar.facesFixed}`
                       : "Face"}
                   </span>
                 )}
-                {((activeItem.meta.handsFixed ?? 0) > 0 ||
-                  activeItem.meta.handFix?.enabled) && (
+                {(metaBar.handsFixed > 0 || metaBar.handOn) && (
                   <span className="rounded bg-amber-500/20 px-1.5 text-xs text-amber-200">
-                    {(activeItem.meta.handsFixed ?? 0) > 0
-                      ? `Hand×${activeItem.meta.handsFixed}`
+                    {metaBar.handsFixed > 0
+                      ? `Hand×${metaBar.handsFixed}`
                       : "Hand"}
                   </span>
                 )}
-                {activeItem.meta.vaeTiling && (
+                {metaBar.vaeTiling && (
                   <span className="rounded bg-cyan-500/20 px-1.5 text-xs text-cyan-200">
                     VAE Tile
                   </span>
                 )}
-                {activeItem.meta.circularMode &&
-                  activeItem.meta.circularMode !== "none" && (
-                    <span className="rounded bg-teal-500/20 px-1.5 text-xs text-teal-200">
-                      Tile:{String(activeItem.meta.circularMode).toUpperCase()}
-                    </span>
-                  )}
-                {activeItem.meta.controlType && (
-                  <span className="rounded bg-fuchsia-500/20 px-1.5 text-xs text-fuchsia-200">
-                    CN: {activeItem.meta.controlType}
+                {metaBar.circularMode && metaBar.circularMode !== "none" && (
+                  <span className="rounded bg-teal-500/20 px-1.5 text-xs text-teal-200">
+                    Tile:{String(metaBar.circularMode).toUpperCase()}
                   </span>
                 )}
-                {activeItem.meta.upscaledWith && (
+                {metaBar.controlType && (
+                  <span className="rounded bg-fuchsia-500/20 px-1.5 text-xs text-fuchsia-200">
+                    CN: {metaBar.controlType}
+                  </span>
+                )}
+                {metaBar.upscaledWith && (
                   <span className="rounded bg-sky-500/20 px-1.5 text-xs text-sky-200">
-                    {activeItem.meta.upscaledWith}
+                    {metaBar.upscaledWith}
                   </span>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <div ref={applyMenuRef} className="relative inline-flex items-stretch">
-                  <button
-                    type="button"
-                    onClick={() => applyImageSettings(activeItem, "all")}
-                    className="inline-flex min-h-7 items-center gap-1.5 rounded-l-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25"
-                    title={t.applyAllWithSeed}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                    {t.applySettings}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowApplyMenu((v) => !v)}
-                    aria-haspopup="menu"
-                    aria-expanded={showApplyMenu}
-                    aria-label={t.applySettings}
-                    className="inline-flex min-h-7 items-center justify-center rounded-r-md border border-l-0 border-indigo-400/35 bg-indigo-500/15 px-2 text-indigo-200 transition hover:bg-indigo-500/25"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                  </button>
-
-                  {showApplyMenu && (
-                    <div
-                      role="menu"
-                      className="absolute right-0 bottom-full z-40 mb-1.5 w-60 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
+                {metaBarActionsEnabled && activeItem && (
+                  <div ref={applyMenuRef} className="relative inline-flex items-stretch">
+                    <button
+                      type="button"
+                      onClick={() => applyImageSettings(activeItem, "all")}
+                      className="inline-flex min-h-7 items-center gap-1.5 rounded-l-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                      title={t.applyAllWithSeed}
                     >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => applyImageSettings(activeItem, "all")}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
-                        {t.applyAllWithSeed}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() =>
-                          applyImageSettings(activeItem, "all-random-seed")
-                        }
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                      >
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                        {t.applyAllRandomSeed}
-                      </button>
-                      <div className="my-1 border-t border-white/8" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => applyImageSettings(activeItem, "prompt")}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                      >
-                        <Bookmark className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                        {t.applyPromptOnly}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => applyImageSettings(activeItem, "seed")}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                      >
-                        <Dices className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                        {t.applySeedOnly}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                      {t.applySettings}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowApplyMenu((v) => !v)}
+                      aria-haspopup="menu"
+                      aria-expanded={showApplyMenu}
+                      aria-label={t.applySettings}
+                      className="inline-flex min-h-7 items-center justify-center rounded-r-md border border-l-0 border-indigo-400/35 bg-indigo-500/15 px-2 text-indigo-200 transition hover:bg-indigo-500/25"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                    </button>
 
-                <span className="shrink-0 font-mono text-xs text-zinc-500">
-                  {activeItem.meta.elapsedMs
-                    ? `${(activeItem.meta.elapsedMs / 1000).toFixed(1)}s`
-                    : activeItem.fileName}
-                </span>
+                    {showApplyMenu && (
+                      <div
+                        role="menu"
+                        className="absolute right-0 bottom-full z-40 mb-1.5 w-60 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => applyImageSettings(activeItem, "all")}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                          {t.applyAllWithSeed}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() =>
+                            applyImageSettings(activeItem, "all-random-seed")
+                          }
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                          {t.applyAllRandomSeed}
+                        </button>
+                        <div className="my-1 border-t border-white/8" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => applyImageSettings(activeItem, "prompt")}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                        >
+                          <Bookmark className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                          {t.applyPromptOnly}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => applyImageSettings(activeItem, "seed")}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                        >
+                          <Dices className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                          {t.applySeedOnly}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {metaBarIsItem && activeItem && (
+                  <span className="shrink-0 font-mono text-xs text-zinc-500">
+                    {activeItem.meta?.elapsedMs
+                      ? `${(activeItem.meta.elapsedMs / 1000).toFixed(1)}s`
+                      : activeItem.fileName}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -5804,6 +5956,7 @@ export default function App() {
                     onClick={() => {
                       setActiveItem(null);
                       setPreviewB64(null);
+                      setBrowseWhileBusy(false);
                     }}
                     title={t.clearPreview}
                     className="mr-2 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-zinc-400 transition hover:bg-white/8 hover:text-zinc-200"
@@ -5827,7 +5980,9 @@ export default function App() {
                 </button>
                 <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-3 py-2">
                   {gallery.map((item) => {
-                    const selected = !previewB64 && activeItem?.id === item.id;
+                    const selected =
+                      (browsingDuringBusy || !previewB64) &&
+                      activeItem?.id === item.id;
                     return (
                       <button
                         key={item.id}
@@ -5835,12 +5990,15 @@ export default function App() {
                         aria-pressed={selected}
                         title={selected ? t.clearPreview : item.fileName}
                         onClick={() => {
-                          setPreviewB64(null);
                           if (selected) {
                             setActiveItem(null);
+                            setBrowseWhileBusy(false);
+                            if (!isBusy) setPreviewB64(null);
                             return;
                           }
                           setActiveItem(item);
+                          setBrowseWhileBusy(isBusy);
+                          if (!isBusy) setPreviewB64(null);
                           if (mode === "inpaint") openInInpaint(item);
                         }}
                         className={`relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg border transition ${
