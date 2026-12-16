@@ -7242,7 +7242,7 @@ export default function App() {
             className="inline-flex shrink-0 items-center gap-1.5 text-zinc-400 transition hover:text-zinc-200"
             title={serverStatus.error ?? t.settings}
           >
-            {serverStatus.state === "starting" || unloadingModel ? (
+            {serverStatus.state === "starting" ? (
               <Loader2 className="h-3 w-3 animate-spin text-amber-400" />
             ) : (
               <span
@@ -7257,14 +7257,12 @@ export default function App() {
               className={
                 serverStatus.state === "error" || serverStatus.state === "stopped"
                   ? "text-red-300"
-                  : serverStatus.state === "starting" || unloadingModel
+                  : serverStatus.state === "starting"
                   ? "text-amber-300"
                   : "text-zinc-400"
               }
             >
-              {unloadingModel
-                ? t.unloadingModel
-                : serverStatus.state === "ready"
+              {serverStatus.state === "ready"
                 ? t.engineReady
                 : serverStatus.state === "starting"
                 ? t.engineBooting
