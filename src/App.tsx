@@ -4001,6 +4001,10 @@ export default function App() {
   const metaBarShowsGenerating = isBusy && !browseWhileBusy;
   const metaBarActionsEnabled =
     metaBarIsItem && Boolean(activeItem) && !metaBarShowsGenerating;
+  // The sidebar already shows the queue strip in non-refine workbenches;
+  // keep the footer count only where that strip is hidden (Gallery / Refine).
+  const showFooterQueue =
+    genQueue.length > 0 && (mode === "gallery" || mode === "refine");
 
   return (
     <div className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]">
@@ -4701,18 +4705,6 @@ export default function App() {
               ref={sidebarScrollRef}
               className="flex-1 space-y-3.5 overflow-y-auto p-3.5"
             >
-              {errorMsg && (
-                <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">
-                  <span className="flex-1 break-words">{errorMsg}</span>
-                  <button
-                    onClick={() => setErrorMsg(null)}
-                    className="shrink-0 text-red-400 hover:text-red-200"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
               {/* CREATE / IMG2IMG -> PROMPT & DRAFT TAB (also shown in INPAINT) */}
               {(((mode === "create" || mode === "img2img") &&
                 createTab === "prompt") ||
@@ -6171,12 +6163,6 @@ export default function App() {
                     </p>
                   </div>
 
-                  {refineNote && (
-                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-                      {refineNote}
-                    </div>
-                  )}
-
                   <label className="flex cursor-pointer items-center justify-between rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
                     <span className="flex items-center gap-2 text-xs text-zinc-200">
                       <ScanFace className="h-4 w-4 text-emerald-400" />
@@ -6416,11 +6402,6 @@ export default function App() {
                   >
                     <Plus className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{t.addToQueue}</span>
-                    {genQueue.length > 0 && (
-                      <span className="rounded-full bg-white/20 px-1.5 py-0.2 font-mono text-2xs">
-                        {genQueue.length}
-                      </span>
-                    )}
                   </button>
                   <button
                     type="button"
@@ -6613,8 +6594,6 @@ export default function App() {
               invertMask={inpaintInvertMask}
               maskFeather={inpaintMaskFeather}
               onPaddingChange={setInpaintPadding}
-              onInvertMaskChange={setInpaintInvertMask}
-              onMaskFeatherChange={setInpaintMaskFeather}
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
                 setInpaintBaseDataUrl(dataUrl);
@@ -7024,31 +7003,6 @@ export default function App() {
                       <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
                       {t.aiControlling}
                     </span>
-                    {mcpActivity.model && (
-                      <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-sm text-zinc-200">
-                        {mcpActivity.model}
-                      </span>
-                    )}
-                    {mcpActivity.width && mcpActivity.height && (
-                      <span className="font-mono text-sm text-zinc-400">
-                        {mcpActivity.width}×{mcpActivity.height}
-                      </span>
-                    )}
-                    {mcpActivity.hires && (
-                      <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-xs text-indigo-200">
-                        Hires
-                      </span>
-                    )}
-                    {mcpActivity.faceFix && (
-                      <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-xs text-emerald-200">
-                        Face Fix
-                      </span>
-                    )}
-                    {mcpActivity.handFix && (
-                      <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-xs text-amber-200">
-                        Hand Fix
-                      </span>
-                    )}
                     {(mcpActivity.loras ?? []).map((ln) => (
                       <span
                         key={ln}
@@ -7261,7 +7215,7 @@ export default function App() {
               </div>
             )}
 
-          {genQueue.length > 0 && (
+          {showFooterQueue && (
             <>
               <span className="h-3 w-px shrink-0 bg-white/10" />
               <span className="inline-flex shrink-0 items-center gap-1 font-mono text-indigo-300 tabular-nums">
@@ -7275,7 +7229,7 @@ export default function App() {
             errorMsg ||
             applyNotice ||
             refineNote ||
-            genQueue.length > 0 ||
+            showFooterQueue ||
             updateStatus === "downloading" ||
             updateStatus === "installing") && (
             <span className="h-3 w-px shrink-0 bg-white/10" />

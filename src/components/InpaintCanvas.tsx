@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Contrast,
   Eraser,
   Expand,
   Paintbrush,
@@ -33,8 +32,6 @@ interface Props {
   invertMask: boolean;
   maskFeather: number;
   onPaddingChange: (p: OutpaintPadding) => void;
-  onInvertMaskChange: (v: boolean) => void;
-  onMaskFeatherChange: (v: number) => void;
   onUploadImage: (dataUrl: string, width: number, height: number) => void;
   onExportChange: (payload: InpaintExportPayload) => void;
 }
@@ -48,8 +45,6 @@ export function InpaintCanvas({
   invertMask,
   maskFeather,
   onPaddingChange,
-  onInvertMaskChange,
-  onMaskFeatherChange,
   onUploadImage,
   onExportChange,
 }: Props) {
@@ -725,18 +720,6 @@ export function InpaintCanvas({
           <div className="mx-1 h-4 w-px bg-white/10" />
 
           <button
-            onClick={() => onInvertMaskChange(!invertMask)}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ${
-              invertMask
-                ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40"
-                : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-            }`}
-            title={t.invertMaskHint}
-          >
-            <Contrast className="h-3.5 w-3.5" /> {t.invertMask}
-          </button>
-
-          <button
             onClick={() => setShowExpandBar((v) => !v)}
             className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ${
               showExpandBar || hasExpansion
@@ -805,7 +788,7 @@ export function InpaintCanvas({
         </div>
       </div>
 
-      {/* Collapsible Outpainting Expansion + Mask Feather Bar */}
+      {/* Collapsible Outpainting Expansion Bar */}
       {(showExpandBar || hasExpansion) && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/8 bg-[#0f1117] px-4 py-2 text-sm">
           <div className="flex flex-wrap items-center gap-2">
@@ -872,20 +855,6 @@ export function InpaintCanvas({
                 </button>
               )}
             </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <span className="text-zinc-400">{t.maskFeather}</span>
-            <input
-              type="range"
-              min={0}
-              max={48}
-              step={2}
-              value={maskFeather}
-              onChange={(e) => onMaskFeatherChange(Number(e.target.value))}
-              className="h-1 w-20 cursor-pointer"
-            />
-            <span className="w-8 font-mono text-zinc-300">{maskFeather}px</span>
           </div>
         </div>
       )}

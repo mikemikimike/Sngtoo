@@ -733,12 +733,6 @@ export function SettingsModal({
                       <h3 className="text-sm font-semibold text-zinc-100">
                         {t.appUpdatesTitle}
                       </h3>
-                      <div className="mt-0.5 text-xs text-zinc-500">
-                        {t.currentVersion}:{" "}
-                        <span className="font-mono text-zinc-300">
-                          {cleanVersion(appVersion || "0.2.0")}
-                        </span>
-                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       {updateStatus === "available" && updateInfo && (
