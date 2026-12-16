@@ -771,12 +771,15 @@ export default function App() {
   } | null>(null);
   const [mcpItemIds, setMcpItemIds] = useState<Set<string>>(() => new Set());
   // Prompt is collapsed by default; remember which prompt the user expanded so
-  // a new AI prompt collapses again automatically.
+  // a new AI prompt (or a new session) collapses again automatically.
   const [expandedMcpPrompt, setExpandedMcpPrompt] = useState<string | null>(null);
   const mcpRunning = Boolean(mcpActivity?.active);
+  const mcpPromptExpanded = Boolean(
+    mcpActivity?.prompt && expandedMcpPrompt === mcpActivity.prompt
+  );
   useEffect(() => {
-    if (!mcpRunning) setExpandedMcpPrompt(null);
-  }, [mcpRunning]);
+    setExpandedMcpPrompt(null);
+  }, [mcpRunning, mcpActivity?.prompt]);
   const isBusy = Boolean(
     activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
   );
@@ -7013,11 +7016,7 @@ export default function App() {
             ))}
 
           {/* Live AI Agent Control Bar (appears whenever an AI drives Sngtoo via MCP) */}
-          {mcpRunning && mcpActivity && (() => {
-            const promptExpanded = Boolean(
-              mcpActivity.prompt && expandedMcpPrompt === mcpActivity.prompt
-            );
-            return (
+          {mcpRunning && mcpActivity && (
               <div className="shrink-0 border-t border-violet-500/30 bg-gradient-to-r from-violet-950/60 via-[#151324] to-[#12141a] px-4 py-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
@@ -7070,17 +7069,19 @@ export default function App() {
                               : (mcpActivity.prompt ?? null)
                           )
                         }
-                        aria-expanded={promptExpanded}
+                        aria-expanded={mcpPromptExpanded}
+                        aria-controls="mcp-ai-prompt"
                         className="inline-flex items-center gap-1 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-sm text-violet-200 hover:bg-violet-500/25"
                       >
-                        {promptExpanded ? (
+                        {mcpPromptExpanded ? (
                           <ChevronUp className="h-3.5 w-3.5" />
                         ) : (
                           <ChevronDown className="h-3.5 w-3.5" />
                         )}
-                        {promptExpanded ? t.hideAiPrompt : t.showAiPrompt}
+                        {mcpPromptExpanded ? t.hideAiPrompt : t.showAiPrompt}
                       </button>
                       <button
+                        type="button"
                         onClick={() => {
                           promptNeedsFitRef.current = true;
                           setPrompt(mcpActivity.prompt ?? "");
@@ -7092,14 +7093,16 @@ export default function App() {
                     </div>
                   )}
                 </div>
-                {promptExpanded && (
-                  <div className="mt-1.5 max-h-32 overflow-y-auto rounded-md border border-white/8 bg-black/30 px-2.5 py-1.5 font-mono text-sm whitespace-pre-wrap text-zinc-200">
+                {mcpPromptExpanded && (
+                  <div
+                    id="mcp-ai-prompt"
+                    className="mt-1.5 max-h-32 overflow-x-hidden overflow-y-auto rounded-md border border-white/8 bg-black/30 px-2.5 py-1.5 font-mono text-sm break-words whitespace-pre-wrap text-zinc-200"
+                  >
                     {mcpActivity.prompt}
                   </div>
                 )}
               </div>
-            );
-          })()}
+          )}
         </main>
       </div>
 
