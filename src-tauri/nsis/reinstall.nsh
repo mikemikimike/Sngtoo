@@ -88,6 +88,8 @@ Function PageReinstall
   ReadRegStr $ExistingUninstallKeyValue SHCTX "${UNINSTKEY}" ""
   ReadRegStr $ExistingUninstallString SHCTX "${UNINSTKEY}" "UninstallString"
   ${IfThen} "$ExistingUninstallKeyValue$ExistingUninstallString" == "" ${|} Abort ${|}
+  ; Clear any stale WiX key if the user uninstalled a coexisting MSI and clicked Back
+  StrCpy $WixUninstallKey ""
 
   ; Compare this installer version with the existing installation
   ; and modify the messages presented to the user accordingly
@@ -133,11 +135,12 @@ Function PageReinstall
     !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$ChooseHowToInstallText"
   ; Downgrading
   ${ElseIf} $VersionCompareResult = -1
-    StrCpy $ReinstallMessage "$(newerVersionInstalled)"
     !if "${ALLOWDOWNGRADES}" == "true"
+      StrCpy $ReinstallMessage "A newer version of ${PRODUCTNAME} is already installed. Select the operation you want to perform and click Next to continue."
       StrCpy $ReinstallFirstOptionText "Overwrite existing installation (do not uninstall)"
       StrCpy $ReinstallSecondOptionText "$(uninstallBeforeInstalling)"
     !else
+      StrCpy $ReinstallMessage "$(newerVersionInstalled)"
       StrCpy $ReinstallFirstOptionText "$(uninstallBeforeInstalling)"
       StrCpy $ReinstallSecondOptionText "$(dontUninstallDowngrade)"
     !endif
@@ -257,8 +260,6 @@ Function PageLeaveReinstall
     ${Else}
       Call GetPreviousInstallLocation
       ReadRegStr $UninstallCommand SHCTX "${UNINSTKEY}" "UninstallString"
-      ${IfThen} $UpdateMode = 1 ${|} StrCpy $UninstallCommand "$UninstallCommand /UPDATE" ${|} ; append /UPDATE
-      ${IfThen} $PassiveMode = 1 ${|} StrCpy $UninstallCommand "$UninstallCommand /P" ${|} ; append /P
       StrCpy $UninstallCommand "$UninstallCommand _?=$PreviousInstallDir" ; append uninstall directory
       ExecWait '$UninstallCommand' $UninstallExitCode
     ${EndIf}
@@ -267,21 +268,31 @@ Function PageLeaveReinstall
 
     ${IfThen} ${Errors} ${|} StrCpy $UninstallExitCode 2 ${|} ; ExecWait failed, set fake exit code
 
+    ; For NSIS uninstalls, also verify the main binary was actually removed.
+    ; Skip this check for WiX MSI uninstalls since a coexisting NSIS install may occupy $INSTDIR.
+    ${If} $UninstallExitCode = 0
+    ${AndIf} $WixUninstallKey == ""
+    ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      StrCpy $UninstallExitCode 2
+    ${EndIf}
+
     ${If} $UninstallExitCode <> 0
-    ${OrIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      ; User cancelled wix uninstaller? return to select un/reinstall page
+      ; User cancelled wix uninstaller? return to select un/reinstall page (or quit in passive mode)
       ${If} $WixUninstallKey != ""
       ${AndIf} $UninstallExitCode = 1602
+        ${IfThen} $PassiveMode = 1 ${|} Quit ${|}
         Abort
       ${EndIf}
 
-      ; User cancelled NSIS uninstaller? return to select un/reinstall page
+      ; User cancelled NSIS uninstaller? return to select un/reinstall page (or quit in passive mode)
       ${If} $UninstallExitCode = 1
+        ${IfThen} $PassiveMode = 1 ${|} Quit ${|}
         Abort
       ${EndIf}
 
-      ; Other errors? show generic error message and return to select un/reinstall page
+      ; Other errors? show generic error message and return to select un/reinstall page (or quit in passive mode)
       MessageBox MB_ICONEXCLAMATION "$(unableToUninstall)"
+      ${IfThen} $PassiveMode = 1 ${|} Quit ${|}
       Abort
     ${EndIf}
 
