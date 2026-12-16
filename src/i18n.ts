@@ -92,6 +92,8 @@ export interface TranslationDict {
   randomSeed: string;
   batch: string;
   livePreview: string;
+  viewLivePreview: string;
+  generatingBadge: string;
   previewProj: string;
   previewTae: string;
   previewOff: string;
@@ -407,6 +409,8 @@ const en: TranslationDict = {
   randomSeed: "Random seed",
   batch: "Batch",
   livePreview: "Live Preview",
+  viewLivePreview: "Back to live preview",
+  generatingBadge: "Generating",
   previewProj: "Fast (proj)",
   previewTae: "TAESD (Fast HD)",
   previewOff: "Off",
@@ -710,6 +714,8 @@ const zhTW: TranslationDict = {
   randomSeed: "隨機生成",
   batch: "張數",
   livePreview: "即時預覽",
+  viewLivePreview: "回到即時預覽",
+  generatingBadge: "生成中",
   previewProj: "快速（proj）",
   previewTae: "TAESD（快速高清）",
   previewOff: "關閉",
@@ -1013,6 +1019,8 @@ const ja: TranslationDict = {
   randomSeed: "ランダム",
   batch: "枚数",
   livePreview: "プレビュー",
+  viewLivePreview: "ライブプレビューに戻る",
+  generatingBadge: "生成中",
   previewProj: "高速 (proj)",
   previewTae: "TAESD (高速・高画質)",
   previewOff: "オフ",
