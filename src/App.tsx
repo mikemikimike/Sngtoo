@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -130,10 +131,8 @@ function handlePromptWeightShortcut(
   );
   if (!next) return;
   e.preventDefault();
-  onChange(next.value);
-  requestAnimationFrame(() => {
-    el.setSelectionRange(next.selStart, next.selEnd);
-  });
+  flushSync(() => onChange(next.value));
+  el.setSelectionRange(next.selStart, next.selEnd);
 }
 
 function formatStatusStage(raw: string): string {

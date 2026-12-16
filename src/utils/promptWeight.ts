@@ -110,6 +110,8 @@ function findEnclosingGroup(
 
 function stepWeight(weight: number, delta: number): number {
   const stepped = Math.round((weight + delta) * 100) / 100;
+  if (weight < 0) return Math.min(0, stepped);
+  if (weight === 0) return Math.max(0, stepped);
   return Math.max(MIN_PROMPT_WEIGHT, stepped);
 }
 
@@ -137,7 +139,8 @@ function replaceGroup(
  * Adjusts the prompt weight of the selected text by `delta`.
  * - Plain text becomes `(text:1.05)` / `(text:0.95)`.
  * - Existing `(text:weight)` groups are stepped up/down in place.
- * - A selection inside an explicit weighted group adjusts that group.
+ * - A selection inside an explicit weighted group adjusts that group, unless
+ *   a nearer unweighted parenthesis only partially contains the selection.
  * - A weight of 1 removes the wrapper again.
  * Returns null when there is no non-whitespace selection to adjust.
  */
