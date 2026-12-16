@@ -71,11 +71,8 @@ jobs:
           if (Test-Path "README.md") { Copy-Item "README.md" "$stage/README.md" }
           Compress-Archive -Path "$stage/*" -DestinationPath "release-assets/Sngtoo-$tag-windows-x64-portable.zip" -Force
 
-          # Windows installers (NSIS .exe and MSI .msi) + updater .sig files
+          # Windows installer (NSIS .exe) + updater .sig file
           Get-ChildItem "src-tauri/target/release/bundle/nsis/*" -Include "*.exe","*.sig" -ErrorAction SilentlyContinue | ForEach-Object {
-            Copy-Item $_.FullName "release-assets/"
-          }
-          Get-ChildItem "src-tauri/target/release/bundle/msi/*" -Include "*.msi","*.sig" -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item $_.FullName "release-assets/"
           }
 
@@ -126,7 +123,7 @@ jobs:
             Lightweight native desktop studio & embedded local MCP server for [`stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp).
 
             ### Downloads (Windows x64)
-            - **Installer (`.exe` / `.msi`)** — standard Windows installer.
+            - **Installer (`.exe`)** — standard Windows installer (overwrites existing installs in place by default).
             - **Portable (`.zip`)** — unzip and run `sngtoo.exe` directly.
 
             ### Engine Setup
