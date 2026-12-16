@@ -1,6 +1,9 @@
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +35,8 @@ pub fn read_sngtoo_document(path: &Path) -> Result<SngtooFilePayload, String> {
     }
     let raw = std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
-    let data: Value = serde_json::from_str(&raw)
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let data: Value = serde_json::from_str(trimmed)
         .map_err(|e| format!("Invalid .sngtoo file ({}): {}", path.display(), e))?;
     if !data.is_object() {
         return Err("Invalid .sngtoo file: root must be a JSON object".to_string());
@@ -63,18 +67,22 @@ pub fn write_sngtoo_document(path: &Path, data: &Value) -> Result<SngtooFilePayl
     let serialized =
         serde_json::to_string_pretty(data).map_err(|e| format!("Serialize error: {}", e))?;
 
-    // Write via sibling temp file then replace for crash-safe saves
+    // Write via unique sibling temp file then replace for crash-safe saves
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_name = format!(
-        ".{}.tmp-{}",
+        ".{}.tmp-{}-{}",
         target
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("sngtoo"),
-        std::process::id()
+        std::process::id(),
+        seq
     );
     let tmp_path = target.with_file_name(tmp_name);
-    std::fs::write(&tmp_path, serialized.as_bytes())
-        .map_err(|e| format!("Failed to write {}: {}", target.display(), e))?;
+    if let Err(e) = std::fs::write(&tmp_path, serialized.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Failed to write {}: {}", target.display(), e));
+    }
     if let Err(rename_err) = std::fs::rename(&tmp_path, &target) {
         let _ = std::fs::remove_file(&tmp_path);
         std::fs::write(&target, serialized.as_bytes()).map_err(|e| {
@@ -165,15 +173,22 @@ mod win_dialog {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    fn build_filter() -> Vec<u16> {
-        // Double-NUL terminated filter pairs for Win32 GetOpenFileNameW / GetSaveFileNameW
+    fn build_filter(save: bool) -> Vec<u16> {
+        // Double-NUL terminated filter pairs for Win32 GetOpenFileNameW / GetSaveFileNameW.
+        // For Save, restrict to *.sngtoo so OFN_OVERWRITEPROMPT always validates the exact
+        // `.sngtoo` path that write_sngtoo_document will write.
         let mut out: Vec<u16> = Vec::new();
-        for part in [
-            "Sngtoo File (*.sngtoo)",
-            "*.sngtoo",
-            "All Files (*.*)",
-            "*.*",
-        ] {
+        let parts: &[&str] = if save {
+            &["Sngtoo File (*.sngtoo)", "*.sngtoo"]
+        } else {
+            &[
+                "Sngtoo File (*.sngtoo)",
+                "*.sngtoo",
+                "All Files (*.*)",
+                "*.*",
+            ]
+        };
+        for part in parts {
             out.extend(OsStr::new(part).encode_wide());
             out.push(0);
         }
@@ -201,7 +216,7 @@ mod win_dialog {
         default_dir: Option<String>,
         title: &str,
     ) -> Result<Option<String>, String> {
-        let filter = build_filter();
+        let filter = build_filter(save);
         let def_ext = to_wide_null("sngtoo");
         let title_w = to_wide_null(title);
         let init_dir_w = default_dir

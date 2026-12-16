@@ -186,7 +186,13 @@ function fileNameFromPath(path: string): string {
 
 function parentDirFromPath(path: string): string | null {
   const idx = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
-  return idx > 0 ? path.slice(0, idx) : null;
+  if (idx <= 0) return null;
+  if (idx === 2 && path[1] === ":") return path.slice(0, 3);
+  return path.slice(0, idx);
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
 
 const CONTROL_TYPES = [
@@ -548,10 +554,11 @@ export default function App() {
     future: EditorSnapshot[];
   } | null>(null);
   const savedDocKeyRef = useRef<string | null>(null);
-  const bootSettledRef = useRef(false);
+  const bootBaselinePendingRef = useRef(false);
   const isApplyingHistoryRef = useRef(false);
   const historyTimerRef = useRef<number | null>(null);
-  const pendingLaunchFileRef = useRef<string | null>(null);
+  const docDialogOpenRef = useRef(false);
+  const [pendingLaunchFile, setPendingLaunchFile] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [isDocDirty, setIsDocDirty] = useState(false);
@@ -892,12 +899,24 @@ export default function App() {
       );
 
       const { models, upscalers, controlNets } = buildSmartModels(cat);
+      const curSnap = latestSnapshotRef.current;
+      const curHistory = historyRef.current;
+      const isUntouchedBoot =
+        !curHistory ||
+        (curHistory.past.length === 0 &&
+          latestSnapshotKeyRef.current === curHistory.presentKey);
+      if (isUntouchedBoot) {
+        bootBaselinePendingRef.current = true;
+      }
+
       if (controlNets.length > 0) {
-        setControlNetId((prev) => {
-          if (prev && controlNets.some((c) => c.id === prev)) return prev;
+        if (
+          !curSnap.controlNetId ||
+          !controlNets.some((c) => c.id === curSnap.controlNetId)
+        ) {
           const union = controlNets.find((c) => c.isUnion);
-          return (union ?? controlNets[0]).id;
-        });
+          setControlNetId((union ?? controlNets[0]).id);
+        }
       }
       const animeSharp = upscalers.find(
         (u) => u.model && u.name.toLowerCase().includes("animesharp")
@@ -911,22 +930,25 @@ export default function App() {
         );
       }
 
-      setSelectedModelKey((prev) => {
-        if (prev && models.some((m) => m.key === prev)) return prev;
+      if (
+        !curSnap.selectedModelKey ||
+        !models.some((m) => m.key === curSnap.selectedModelKey)
+      ) {
         const preferred =
           models.find((m) => m.family === "anima") ??
           models.find((m) => m.family === "sdxl") ??
           models[0];
         if (preferred) {
+          setSelectedModelKey(preferred.key);
           setSteps(preferred.defaults.steps);
           setCfgScale(preferred.defaults.cfgScale);
           setSamplingMethod(preferred.defaults.samplingMethod);
           setScheduler(preferred.defaults.scheduler);
           setClipSkip(preferred.defaults.clipSkip);
-          return preferred.key;
+        } else {
+          setSelectedModelKey("");
         }
-        return "";
-      });
+      }
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -945,6 +967,13 @@ export default function App() {
       .getConfig()
       .then((c) => {
         if (!alive) return;
+        const h = historyRef.current;
+        if (
+          !h ||
+          (h.past.length === 0 && latestSnapshotKeyRef.current === h.presentKey)
+        ) {
+          bootBaselinePendingRef.current = true;
+        }
         setConfig(c);
         setVaeTiling(Boolean(c.vaeTiling));
       })
@@ -960,7 +989,7 @@ export default function App() {
       .getLaunchFile()
       .then((launchPath) => {
         if (!alive || !launchPath) return;
-        pendingLaunchFileRef.current = launchPath;
+        setPendingLaunchFile(launchPath);
       })
       .catch(() => {});
 
@@ -1247,6 +1276,7 @@ export default function App() {
         setErrorMsg(String(e));
         clearInterval(timer);
         setActiveJobId(null);
+        setPreviewB64(null);
       } finally {
         inFlight = false;
       }
@@ -1703,8 +1733,11 @@ export default function App() {
     );
   }, []);
 
-  const applySnapshot = useCallback((rawSnap: EditorSnapshot) => {
+  const applySnapshot = useCallback((rawSnap: EditorSnapshot, precomputedKey?: string) => {
     const snap = cloneSnapshot(rawSnap);
+    const key = precomputedKey ?? JSON.stringify(snap);
+    latestSnapshotRef.current = snap;
+    latestSnapshotKeyRef.current = key;
     isApplyingHistoryRef.current = true;
     promptNeedsFitRef.current = true;
     setSelectedModelKey(snap.selectedModelKey);
@@ -1755,8 +1788,8 @@ export default function App() {
         future: [],
       };
       savedDocKeyRef.current = key;
-      bootSettledRef.current = true;
-      applySnapshot(cloned);
+      bootBaselinePendingRef.current = false;
+      applySnapshot(cloned, key);
       syncHistoryFlags(key);
     },
     [applySnapshot, syncHistoryFlags]
@@ -1785,20 +1818,14 @@ export default function App() {
       return;
     }
 
-    // While initial boot catalog/config defaults are still populating and the user
-    // hasn't started editing, treat the settled state as the clean document baseline.
-    if (!bootSettledRef.current) {
-      if (catalog && selectedModelKey) {
-        bootSettledRef.current = true;
-      }
-      if (!prompt.trim() && historyRef.current.past.length === 0) {
-        historyRef.current.present = snap;
-        historyRef.current.presentKey = key;
-        savedDocKeyRef.current = key;
-        syncHistoryFlags(key);
-        return;
-      }
-      bootSettledRef.current = true;
+    // Initial config/catalog boot defaults settle into a clean untouched baseline
+    if (bootBaselinePendingRef.current) {
+      bootBaselinePendingRef.current = false;
+      historyRef.current.present = snap;
+      historyRef.current.presentKey = key;
+      savedDocKeyRef.current = key;
+      syncHistoryFlags(key);
+      return;
     }
 
     if (key === historyRef.current.presentKey) {
@@ -1863,19 +1890,20 @@ export default function App() {
     if (latestKey !== h.presentKey) {
       // Uncommitted edit in debounce window: push it to future and restore present
       h.future = [...h.future, latestSnap];
-      applySnapshot(h.present);
+      applySnapshot(h.present, h.presentKey);
       syncHistoryFlags(h.presentKey);
       return;
     }
     if (h.past.length === 0) return;
 
     const prev = h.past[h.past.length - 1];
+    const prevKey = JSON.stringify(prev);
     h.past = h.past.slice(0, -1);
     h.future = [...h.future, h.present];
     h.present = prev;
-    h.presentKey = JSON.stringify(prev);
-    applySnapshot(prev);
-    syncHistoryFlags(h.presentKey);
+    h.presentKey = prevKey;
+    applySnapshot(prev, prevKey);
+    syncHistoryFlags(prevKey);
   }, [applySnapshot, syncHistoryFlags]);
 
   const handleRedo = useCallback(() => {
@@ -1886,6 +1914,7 @@ export default function App() {
       historyTimerRef.current = null;
     }
     const next = h.future[h.future.length - 1];
+    const nextKey = JSON.stringify(next);
     h.future = h.future.slice(0, -1);
     const nextPast = [...h.past, h.present];
     if (nextPast.length > MAX_EDITOR_HISTORY) {
@@ -1893,9 +1922,9 @@ export default function App() {
     }
     h.past = nextPast;
     h.present = next;
-    h.presentKey = JSON.stringify(next);
-    applySnapshot(next);
-    syncHistoryFlags(h.presentKey);
+    h.presentKey = nextKey;
+    applySnapshot(next, nextKey);
+    syncHistoryFlags(nextKey);
   }, [applySnapshot, syncHistoryFlags]);
 
   const buildSngtooDocument = useCallback((): SngtooDocument => {
@@ -1989,11 +2018,34 @@ export default function App() {
       inpaintInvertMask: false,
       inpaintMaskFeather: 8,
     };
-    resetHistoryTo(nextSnap);
+    // Keep previous state on undo stack so an accidental Ctrl+N is recoverable via Ctrl+Z
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    const cloned = cloneSnapshot(nextSnap);
+    const nextKey = JSON.stringify(cloned);
+    const h = historyRef.current;
+    if (h && latestSnapshotKeyRef.current !== nextKey) {
+      const prevSnap = cloneSnapshot(latestSnapshotRef.current);
+      const nextPast = [...h.past, prevSnap];
+      if (nextPast.length > MAX_EDITOR_HISTORY) nextPast.shift();
+      h.past = nextPast;
+      h.present = cloned;
+      h.presentKey = nextKey;
+      h.future = [];
+      savedDocKeyRef.current = nextKey;
+      applySnapshot(cloned, nextKey);
+      syncHistoryFlags(nextKey);
+    } else {
+      resetHistoryTo(cloned);
+    }
     showApplyFeedback(t.docCreated);
   }, [
     parsedCatalog.models,
     config?.vaeTiling,
+    applySnapshot,
+    syncHistoryFlags,
     resetHistoryTo,
     showApplyFeedback,
     t.docCreated,
@@ -2007,24 +2059,28 @@ export default function App() {
         const d = loaded.data;
         const cur = latestSnapshotRef.current;
 
-        // Resolve model by exact key first, then fuzzy label/fileId match
+        // Resolve model by exact key first, then exact label, then substring match
         let resolvedModelKey = cur.selectedModelKey;
+        let matchedModel = false;
         let modelMissingName: string | null = null;
         if (typeof d.modelKey === "string" && d.modelKey) {
           const exact = parsedCatalog.models.find((m) => m.key === d.modelKey);
-          if (exact) resolvedModelKey = exact.key;
+          if (exact) {
+            resolvedModelKey = exact.key;
+            matchedModel = true;
+          }
         }
         if (
-          resolvedModelKey === cur.selectedModelKey &&
+          !matchedModel &&
           typeof d.modelName === "string" &&
           d.modelName.trim()
         ) {
           const hint = d.modelName.trim().toLowerCase();
-          const hit = parsedCatalog.models.find(
-            (m) =>
-              m.label.toLowerCase() === hint ||
+          const hit =
+            parsedCatalog.models.find((m) => m.label.toLowerCase() === hint) ??
+            parsedCatalog.models.find((m) =>
               `${m.label} ${m.fileId} ${m.key}`.toLowerCase().includes(hint)
-          );
+            );
           if (hit) {
             resolvedModelKey = hit.key;
           } else if (parsedCatalog.models.length > 0) {
@@ -2037,12 +2093,13 @@ export default function App() {
         const resolvedLoras: LoraSelection[] = rawLoras
           .filter(
             (l): l is LoraSelection =>
-              Boolean(l) &&
+              isPlainObject(l) &&
               typeof l.path === "string" &&
+              l.path.trim().length > 0 &&
               typeof l.multiplier === "number"
           )
           .map((l) => {
-            const norm = l.path.replace(/\\/g, "/").toLowerCase();
+            const norm = l.path.trim().replace(/\\/g, "/").toLowerCase();
             const hit = parsedCatalog.loras.find((c) => {
               const pth = (c.path || "").replace(/\\/g, "/").toLowerCase();
               const disp = (c.display_path || "").replace(/\\/g, "/").toLowerCase();
@@ -2053,41 +2110,38 @@ export default function App() {
                 disp.endsWith(norm)
               );
             });
-            return { path: hit?.path ?? l.path, multiplier: l.multiplier };
+            return { path: hit?.path ?? l.path.trim(), multiplier: l.multiplier };
           });
 
-        const nextHires: HiresOptions =
-          d.hires && typeof d.hires === "object"
-            ? { ...cur.hires, ...(d.hires as Partial<HiresOptions>) }
-            : {
-                ...cur.hires,
-                enabled:
-                  typeof d.hiresEnabled === "boolean"
-                    ? d.hiresEnabled
-                    : cur.hires.enabled,
-              };
+        const nextHires: HiresOptions = isPlainObject(d.hires)
+          ? { ...cur.hires, ...(d.hires as Partial<HiresOptions>) }
+          : {
+              ...cur.hires,
+              enabled:
+                typeof d.hiresEnabled === "boolean"
+                  ? d.hiresEnabled
+                  : cur.hires.enabled,
+            };
 
-        const nextFaceFix: DetailerOptions =
-          d.faceFix && typeof d.faceFix === "object"
-            ? { ...cur.faceFix, ...(d.faceFix as Partial<DetailerOptions>) }
-            : {
-                ...cur.faceFix,
-                enabled:
-                  typeof d.faceFixEnabled === "boolean"
-                    ? d.faceFixEnabled
-                    : cur.faceFix.enabled,
-              };
+        const nextFaceFix: DetailerOptions = isPlainObject(d.faceFix)
+          ? { ...cur.faceFix, ...(d.faceFix as Partial<DetailerOptions>) }
+          : {
+              ...cur.faceFix,
+              enabled:
+                typeof d.faceFixEnabled === "boolean"
+                  ? d.faceFixEnabled
+                  : cur.faceFix.enabled,
+            };
 
-        const nextHandFix: DetailerOptions =
-          d.handFix && typeof d.handFix === "object"
-            ? { ...cur.handFix, ...(d.handFix as Partial<DetailerOptions>) }
-            : {
-                ...cur.handFix,
-                enabled:
-                  typeof d.handFixEnabled === "boolean"
-                    ? d.handFixEnabled
-                    : cur.handFix.enabled,
-              };
+        const nextHandFix: DetailerOptions = isPlainObject(d.handFix)
+          ? { ...cur.handFix, ...(d.handFix as Partial<DetailerOptions>) }
+          : {
+              ...cur.handFix,
+              enabled:
+                typeof d.handFixEnabled === "boolean"
+                  ? d.handFixEnabled
+                  : cur.handFix.enabled,
+            };
 
         const rawCircular =
           d.circularMode === "none" ||
@@ -2107,10 +2161,13 @@ export default function App() {
 
         const nextSnap: EditorSnapshot = {
           selectedModelKey: resolvedModelKey,
-          slotOverrides:
-            d.slotOverrides && typeof d.slotOverrides === "object"
-              ? { ...(d.slotOverrides as Record<string, string>) }
-              : {},
+          slotOverrides: isPlainObject(d.slotOverrides)
+            ? Object.fromEntries(
+                Object.entries(d.slotOverrides).filter(
+                  (entry): entry is [string, string] => typeof entry[1] === "string"
+                )
+              )
+            : {},
           prompt: typeof d.prompt === "string" ? d.prompt : "",
           negativePrompt:
             typeof d.negativePrompt === "string"
@@ -2229,7 +2286,9 @@ export default function App() {
   );
 
   const handleOpenDocument = useCallback(async () => {
+    if (docDialogOpenRef.current) return;
     setShowFileMenu(false);
+    docDialogOpenRef.current = true;
     try {
       const defaultDir = docPath
         ? parentDirFromPath(docPath)
@@ -2239,13 +2298,16 @@ export default function App() {
       await openSngtooFromPath(picked);
     } catch (e) {
       setErrorMsg(String(e));
+    } finally {
+      docDialogOpenRef.current = false;
     }
   }, [docPath, config?.outputDir, openSngtooFromPath]);
 
   const handleSaveDocument = useCallback(
     async (saveAs = false) => {
-      if (savingDoc) return;
+      if (savingDoc || docDialogOpenRef.current) return;
       setShowFileMenu(false);
+      docDialogOpenRef.current = true;
       setSavingDoc(true);
       try {
         let targetPath = saveAs ? null : docPath;
@@ -2257,17 +2319,19 @@ export default function App() {
           targetPath = await api.pickSngtooSavePath(defaultName, defaultDir);
           if (!targetPath) return;
         }
+        const savedKey = latestSnapshotKeyRef.current;
         const payload = buildSngtooDocument();
         const saved = await api.writeSngtooFile(targetPath, payload);
         setDocPath(saved.path);
         setDocFileName(saved.fileName);
         pushRecentFile(saved.path);
-        savedDocKeyRef.current = latestSnapshotKeyRef.current;
+        savedDocKeyRef.current = savedKey;
         syncHistoryFlags(latestSnapshotKeyRef.current);
         showApplyFeedback(t.docSaved.replace("{name}", saved.fileName));
       } catch (e) {
         setErrorMsg(String(e));
       } finally {
+        docDialogOpenRef.current = false;
         setSavingDoc(false);
       }
     },
@@ -2286,14 +2350,17 @@ export default function App() {
 
   // Open a .sngtoo file passed via OS launch argument once catalog is ready
   useEffect(() => {
-    if (!catalog || !pendingLaunchFileRef.current) return;
-    const launchPath = pendingLaunchFileRef.current;
-    pendingLaunchFileRef.current = null;
+    if (!catalog || !pendingLaunchFile) return;
+    const launchPath = pendingLaunchFile;
+    setPendingLaunchFile(null);
     void openSngtooFromPath(launchPath);
-  }, [catalog, openSngtooFromPath]);
+  }, [catalog, pendingLaunchFile, openSngtooFromPath]);
 
   // Open a .sngtoo file dropped onto the window from Windows Explorer
+  const openSngtooFromPathRef = useRef(openSngtooFromPath);
+  openSngtooFromPathRef.current = openSngtooFromPath;
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | null = null;
     getCurrentWindow()
       .onDragDropEvent((event) => {
@@ -2302,22 +2369,28 @@ export default function App() {
           p.toLowerCase().endsWith(".sngtoo")
         );
         if (sngtooPath) {
-          void openSngtooFromPath(sngtooPath);
+          void openSngtooFromPathRef.current(sngtooPath);
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       })
       .catch(() => {});
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
-  }, [openSngtooFromPath]);
+  }, []);
 
   // Global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
+      if (e.isComposing) return;
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
       const key = e.key.toLowerCase();
       const modalOpen =
         showSettings || showMcp || showUpdateModal || lightboxOpen;

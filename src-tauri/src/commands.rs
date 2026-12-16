@@ -937,13 +937,15 @@ pub async fn pick_sngtoo_open_path(
     state: State<'_, AppState>,
     default_dir: Option<String>,
 ) -> Result<Option<String>, String> {
-    let fallback_dir = default_dir.or_else(|| {
-        state
-            .config
-            .try_lock()
-            .ok()
-            .map(|c| c.output_dir.clone())
-    });
+    let fallback_dir = default_dir
+        .filter(|d| !d.trim().is_empty())
+        .or_else(|| {
+            state
+                .config
+                .try_lock()
+                .ok()
+                .map(|c| c.output_dir.clone())
+        });
     #[cfg(windows)]
     let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     #[cfg(not(windows))]
@@ -961,13 +963,15 @@ pub async fn pick_sngtoo_save_path(
     default_name: Option<String>,
     default_dir: Option<String>,
 ) -> Result<Option<String>, String> {
-    let fallback_dir = default_dir.or_else(|| {
-        state
-            .config
-            .try_lock()
-            .ok()
-            .map(|c| c.output_dir.clone())
-    });
+    let fallback_dir = default_dir
+        .filter(|d| !d.trim().is_empty())
+        .or_else(|| {
+            state
+                .config
+                .try_lock()
+                .ok()
+                .map(|c| c.output_dir.clone())
+        });
     #[cfg(windows)]
     let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     #[cfg(not(windows))]
