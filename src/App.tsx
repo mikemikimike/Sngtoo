@@ -525,6 +525,14 @@ export default function App() {
   const isBusy = Boolean(
     activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
   );
+  const browseWhileBusyRef = useRef(false);
+  useEffect(() => {
+    browseWhileBusyRef.current = browseWhileBusy;
+  }, [browseWhileBusy]);
+  // Clear the browse override as soon as generation / refinement stops
+  useEffect(() => {
+    if (!isBusy) setBrowseWhileBusy(false);
+  }, [isBusy]);
 
   // Modals
   const [showSettings, setShowSettings] = useState(false);
@@ -1212,15 +1220,17 @@ export default function App() {
           setJobProgress(null);
           setJobStage("");
           setPreviewB64(null);
-          setBrowseWhileBusy(false);
 
+          // If the user chose to keep viewing another image while the job ran,
+          // don't yank the viewport back to the new result.
+          const keepBrowsing = browseWhileBusyRef.current;
           let finalItems = res.savedItems;
           if (finalItems.length > 0) {
             setGallery((prev) => {
               const ids = new Set(prev.map((x) => x.id));
               return [...finalItems.filter((x) => !ids.has(x.id)), ...prev];
             });
-            setActiveItem(finalItems[0]);
+            if (!keepBrowsing) setActiveItem(finalItems[0]);
 
             // Optional post-generation Face / Hand Fix pass
             if (willRefine && det) {
@@ -1266,7 +1276,7 @@ export default function App() {
                     ...refinedList,
                     ...prev.filter((g) => !removedPaths.has(g.filePath)),
                   ]);
-                  if (refinedList.length > 0) {
+                  if (refinedList.length > 0 && !browseWhileBusyRef.current) {
                     setActiveItem(refinedList[0]);
                   }
                 }
@@ -1276,7 +1286,7 @@ export default function App() {
           } else {
             const g = await api.listGallery();
             setGallery(g);
-            if (g[0]) setActiveItem(g[0]);
+            if (g[0] && !browseWhileBusyRef.current) setActiveItem(g[0]);
           }
         } else if (st === "failed" || st === "cancelled") {
           clearInterval(timer);
@@ -3014,35 +3024,66 @@ export default function App() {
     : null;
 
   const inpaintMetaMode = mode === "inpaint";
+  const round64 = (v: number) => Math.max(256, Math.round(v / 64) * 64);
+  const mcpWidth = mcpRunning ? mcpActivity?.width : undefined;
+  const mcpHeight = mcpRunning ? mcpActivity?.height : undefined;
+  const mcpSteps = mcpRunning ? mcpActivity?.totalSteps : undefined;
   const generatingMetaBar: MetaBarInfo = {
-    modelLabel: currentModel?.label ?? "",
-    width:
-      inpaintMetaMode && inpaintExportDims ? inpaintExportDims.w : width,
-    height:
-      inpaintMetaMode && inpaintExportDims ? inpaintExportDims.h : height,
-    steps,
+    modelLabel:
+      (mcpRunning ? mcpActivity?.model : undefined) ||
+      currentModel?.label ||
+      "",
+    width: mcpWidth
+      ? mcpWidth
+      : inpaintMetaMode && inpaintExportDims
+      ? round64(inpaintExportDims.w)
+      : width,
+    height: mcpHeight
+      ? mcpHeight
+      : inpaintMetaMode && inpaintExportDims
+      ? round64(inpaintExportDims.h)
+      : height,
+    steps: mcpSteps && mcpSteps > 0 ? mcpSteps : steps,
     cfgScale,
     samplingMethod,
     seed,
-    hiresScale: !inpaintMetaMode && hires.enabled ? hires.scale : null,
+    hiresScale: mcpRunning
+      ? mcpActivity?.hires
+        ? hires.scale
+        : null
+      : !inpaintMetaMode && hires.enabled
+      ? hires.scale
+      : null,
     facesFixed: 0,
-    faceOn: !inpaintMetaMode && faceFix.enabled,
+    faceOn: mcpRunning
+      ? Boolean(mcpActivity?.faceFix)
+      : !inpaintMetaMode && faceFix.enabled,
     handsFixed: 0,
-    handOn: !inpaintMetaMode && handFix.enabled,
+    handOn: mcpRunning
+      ? Boolean(mcpActivity?.handFix)
+      : !inpaintMetaMode && handFix.enabled,
     vaeTiling,
     circularMode: inpaintMetaMode ? "none" : circularMode,
-    controlType: controlEnabled ? controlType : null,
+    controlType: mode === "img2img" && controlEnabled ? controlType : null,
     upscaledWith: null,
   };
 
+  // While busy: browsing shows the selected item; refine / detailer passes show
+  // the item being worked on; otherwise show the active job's own settings.
+  const busyUsesItemMeta =
+    browseWhileBusy ||
+    ((refineBusy || Boolean(postProcessStage)) && Boolean(itemMetaBar));
   const metaBar: MetaBarInfo | null = isBusy
-    ? browseWhileBusy
-      ? itemMetaBar
+    ? busyUsesItemMeta
+      ? itemMetaBar ?? generatingMetaBar
       : generatingMetaBar
     : !previewB64
     ? itemMetaBar
     : null;
   const metaBarIsItem = Boolean(itemMetaBar) && metaBar === itemMetaBar;
+  const metaBarShowsGenerating = isBusy && !browseWhileBusy;
+  const metaBarActionsEnabled =
+    metaBarIsItem && Boolean(activeItem) && !metaBarShowsGenerating;
 
   return (
     <div className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]">
@@ -5561,9 +5602,15 @@ export default function App() {
               resultImageSrc={
                 activeItem ? convertFileSrc(activeItem.filePath) : null
               }
-              livePreviewB64={(mcpRunning ? mcpActivity?.previewB64 : null) || previewB64}
+              livePreviewB64={
+                browsingDuringBusy
+                  ? null
+                  : (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64
+              }
               isBusy={isBusy}
               mcpRunning={mcpRunning}
+              browsingDuringBusy={browsingDuringBusy}
+              onReturnToLivePreview={() => setBrowseWhileBusy(false)}
             />
           ) : mode === "inpaint" ? (
             /* Inpaint & Outpaint Interactive Canvas */
@@ -5740,7 +5787,7 @@ export default function App() {
                 <span className="font-medium text-zinc-200">
                   {metaBar.modelLabel}
                 </span>
-                {!metaBarIsItem && (
+                {metaBarShowsGenerating && (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
                     <Loader2 className="h-3 w-3 animate-spin" />
                     {t.generatingBadge}
@@ -5798,7 +5845,7 @@ export default function App() {
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {metaBarIsItem && activeItem && (
+                {metaBarActionsEnabled && activeItem && (
                   <div ref={applyMenuRef} className="relative inline-flex items-stretch">
                     <button
                       type="button"
@@ -5932,7 +5979,7 @@ export default function App() {
                 <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-3 py-2">
                   {gallery.map((item) => {
                     const selected =
-                      (browseWhileBusy || !previewB64) &&
+                      (browsingDuringBusy || !previewB64) &&
                       activeItem?.id === item.id;
                     return (
                       <button
