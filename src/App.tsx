@@ -1111,7 +1111,7 @@ export default function App() {
             return [...freshItems.filter((x) => !ids.has(x.id)), ...prev];
           });
           setPreviewB64(null);
-          setActiveItem(freshItems[0]);
+          if (!browseWhileBusyRef.current) setActiveItem(freshItems[0]);
         }
         if (p.error) {
           setErrorMsg(`MCP Agent error: ${p.error}`);
@@ -1637,7 +1637,7 @@ export default function App() {
       });
       setGallery((prev) => [res.item, ...prev]);
       setPreviewB64(null);
-      setActiveItem(res.item);
+      if (!browseWhileBusyRef.current) setActiveItem(res.item);
       const summary = [
         refineFace ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}` : "",
         refineHand ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}` : "",
@@ -3068,14 +3068,16 @@ export default function App() {
     upscaledWith: null,
   };
 
-  // While busy: browsing shows the selected item; refine / detailer passes show
-  // the item being worked on; otherwise show the active job's own settings.
-  const busyUsesItemMeta =
-    browseWhileBusy ||
-    ((refineBusy || Boolean(postProcessStage)) && Boolean(itemMetaBar));
+  // While busy: browsing shows the selected item (if it has metadata);
+  // refine / detailer passes show the item being worked on; otherwise show
+  // the active job's own settings.
+  const busyShowsItemPass =
+    (refineBusy || Boolean(postProcessStage)) && Boolean(itemMetaBar);
   const metaBar: MetaBarInfo | null = isBusy
-    ? busyUsesItemMeta
-      ? itemMetaBar ?? generatingMetaBar
+    ? browseWhileBusy
+      ? itemMetaBar
+      : busyShowsItemPass
+      ? itemMetaBar
       : generatingMetaBar
     : !previewB64
     ? itemMetaBar
