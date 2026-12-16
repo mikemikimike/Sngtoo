@@ -37,6 +37,17 @@ export interface TranslationDict {
   redoAction: string;
   saveShortcutHint: string;
   unsavedChanges: string;
+  fileMenu: string;
+  documentTabs: string;
+  closeTab: string;
+  reopenClosed: string;
+  saving: string;
+  allChangesSaved: string;
+  closeConfirmTitle: string;
+  closeConfirmMessage: string;
+  closeConfirmSave: string;
+  closeConfirmDiscard: string;
+  closeConfirmCancel: string;
   components: string;
   llmTextEncoder: string;
   vae: string;
@@ -356,6 +367,17 @@ const en: TranslationDict = {
   redoAction: "Redo (Ctrl+Y)",
   saveShortcutHint: "Save (Ctrl+S)",
   unsavedChanges: "Unsaved changes",
+  fileMenu: "File",
+  documentTabs: "Document tabs",
+  closeTab: "Close tab",
+  reopenClosed: "Reopen closed tab",
+  saving: "Saving...",
+  allChangesSaved: "All changes saved",
+  closeConfirmTitle: "Save changes?",
+  closeConfirmMessage: "Do you want to save the changes to \"{name}\" before closing?",
+  closeConfirmSave: "Save",
+  closeConfirmDiscard: "Don't Save",
+  closeConfirmCancel: "Cancel",
   components: "Components",
   llmTextEncoder: "LLM / Text Encoder",
   vae: "VAE",
@@ -661,6 +683,17 @@ const zhTW: TranslationDict = {
   redoAction: "重做 (Ctrl+Y)",
   saveShortcutHint: "儲存 (Ctrl+S)",
   unsavedChanges: "有未儲存的變更",
+  fileMenu: "檔案",
+  documentTabs: "文件分頁",
+  closeTab: "關閉分頁",
+  reopenClosed: "重新開啟關閉的分頁",
+  saving: "儲存中...",
+  allChangesSaved: "所有變更皆已儲存",
+  closeConfirmTitle: "要儲存變更嗎？",
+  closeConfirmMessage: "關閉前要儲存對「{name}」的變更嗎？",
+  closeConfirmSave: "儲存",
+  closeConfirmDiscard: "不要儲存",
+  closeConfirmCancel: "取消",
   components: "元件配置",
   llmTextEncoder: "LLM / 文字編碼器",
   vae: "VAE",
@@ -966,6 +999,17 @@ const ja: TranslationDict = {
   redoAction: "やり直す (Ctrl+Y)",
   saveShortcutHint: "保存 (Ctrl+S)",
   unsavedChanges: "未保存の変更があります",
+  fileMenu: "ファイル",
+  documentTabs: "ドキュメントタブ",
+  closeTab: "タブを閉じる",
+  reopenClosed: "閉じたタブを再度開く",
+  saving: "保存中...",
+  allChangesSaved: "すべての変更を保存しました",
+  closeConfirmTitle: "変更を保存しますか？",
+  closeConfirmMessage: "閉じる前に「{name}」への変更を保存しますか？",
+  closeConfirmSave: "保存",
+  closeConfirmDiscard: "保存しない",
+  closeConfirmCancel: "キャンセル",
   components: "コンポーネント",
   llmTextEncoder: "LLM / テキストエンコーダー",
   vae: "VAE",
