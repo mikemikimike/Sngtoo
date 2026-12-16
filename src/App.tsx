@@ -254,16 +254,15 @@ export default function App() {
       return false;
     }
   });
+  useEffect(() => {
+    try {
+      localStorage.setItem("sngtoo.filmstripCollapsed", String(filmstripCollapsed));
+    } catch {
+      // ignore storage errors
+    }
+  }, [filmstripCollapsed]);
   const toggleFilmstrip = useCallback(() => {
-    setFilmstripCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("sngtoo.filmstripCollapsed", String(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
+    setFilmstripCollapsed((prev) => !prev);
   }, []);
 
   // Model & Components
@@ -1552,6 +1551,12 @@ export default function App() {
   }, [activeItem?.id, mode]);
 
   useEffect(() => {
+    if (!activeItem && lightboxOpen) {
+      setLightboxOpen(false);
+    }
+  }, [activeItem, lightboxOpen]);
+
+  useEffect(() => {
     return () => {
       if (applyNoticeTimerRef.current !== null) {
         window.clearTimeout(applyNoticeTimerRef.current);
@@ -1845,13 +1850,8 @@ export default function App() {
   const handleDelete = async (item: GalleryItem) => {
     try {
       await api.deleteGalleryItem(item.filePath);
-      setGallery((prev) => {
-        const next = prev.filter((x) => x.id !== item.id);
-        if (activeItem?.id === item.id) {
-          setActiveItem(lightboxOpen ? next[0] ?? null : null);
-        }
-        return next;
-      });
+      setGallery((prev) => prev.filter((x) => x.id !== item.id));
+      setActiveItem((cur) => (cur?.id === item.id ? null : cur));
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -4288,7 +4288,9 @@ export default function App() {
                 setDraftCanvasDataUrl(null);
               }}
               onLoadFromActiveGallery={
-                activeItem ? () => sendToImg2Img(activeItem) : null
+                activeItem || gallery[0]
+                  ? () => sendToImg2Img((activeItem ?? gallery[0])!)
+                  : null
               }
               onDraftExport={setDraftCanvasDataUrl}
               controlPreviewUrl={
@@ -4359,7 +4361,7 @@ export default function App() {
                   />
 
                   {/* Hover Action Bar */}
-                  <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100">
+                  <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100 focus-within:opacity-100">
                     <button
                       onClick={() => setLightboxOpen(true)}
                       className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
@@ -4605,7 +4607,7 @@ export default function App() {
                     ({gallery.length})
                   </span>
                 </button>
-                {activeItem && (
+                {activeItem && mode !== "inpaint" && (
                   <button
                     type="button"
                     onClick={() => setActiveItem(null)}
