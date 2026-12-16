@@ -11,6 +11,8 @@ import type {
   RefineRequest,
   RefineResponse,
   ServerStatus,
+  SngtooDocument,
+  SngtooFilePayload,
 } from "./types";
 
 export const api = {
@@ -42,4 +44,18 @@ export const api = {
     invoke<void>("delete_gallery_item", { filePath }),
   openOutputFolder: () => invoke<void>("open_output_folder"),
   revealFile: (filePath: string) => invoke<void>("reveal_file", { filePath }),
+  getLaunchFile: () => invoke<string | null>("get_launch_file"),
+  pickSngtooOpenPath: (defaultDir?: string | null) =>
+    invoke<string | null>("pick_sngtoo_open_path", {
+      defaultDir: defaultDir ?? null,
+    }),
+  pickSngtooSavePath: (defaultName?: string | null, defaultDir?: string | null) =>
+    invoke<string | null>("pick_sngtoo_save_path", {
+      defaultName: defaultName ?? null,
+      defaultDir: defaultDir ?? null,
+    }),
+  readSngtooFile: (path: string) =>
+    invoke<SngtooFilePayload>("read_sngtoo_file", { path }),
+  writeSngtooFile: (path: string, data: SngtooDocument) =>
+    invoke<SngtooFilePayload>("write_sngtoo_file", { path, data }),
 };

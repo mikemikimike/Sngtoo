@@ -595,20 +595,27 @@ export function InpaintCanvas({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+      if (e.isComposing) return;
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        e.key.toLowerCase() === "z" &&
+        !e.shiftKey
+      ) {
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA") return;
         if (undoStackRef.current.length > 0) {
           e.preventDefault();
+          e.stopImmediatePropagation();
           handleUndo();
         }
       }
     };
     window.addEventListener("paste", onPaste);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("paste", onPaste);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [handleFile, handleUndo]);
 

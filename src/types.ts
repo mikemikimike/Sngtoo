@@ -23,6 +23,52 @@ export interface PromptPreset {
   seed?: number;
 }
 
+export interface SngtooDocument {
+  format: "sngtoo";
+  version: 1;
+  savedAt?: string;
+  mode?: "create" | "img2img" | "inpaint" | "refine";
+  modelName: string;
+  modelKey?: string;
+  family?: string;
+  slotOverrides?: Record<string, string>;
+  prompt: string;
+  negativePrompt: string;
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  samplingMethod: string;
+  scheduler: string;
+  clipSkip: number;
+  seed: number;
+  batchCount: number;
+  hires: HiresOptions;
+  faceFix: DetailerOptions;
+  handFix: DetailerOptions;
+  loras: LoraSelection[];
+  vaeTiling: boolean;
+  circularMode: CircularMode;
+  img2imgStrength?: number;
+  useInitImage?: boolean;
+  controlEnabled?: boolean;
+  controlNetId?: string;
+  controlType?: string;
+  controlStrength?: number;
+  controlPreprocessor?: string;
+  cannyLow?: number;
+  cannyHigh?: number;
+  inpaintStrength?: number;
+  inpaintInvertMask?: boolean;
+  inpaintMaskFeather?: number;
+}
+
+export interface SngtooFilePayload {
+  path: string;
+  fileName: string;
+  data: Partial<SngtooDocument> & Record<string, unknown>;
+}
+
 export interface AppConfig {
   engineDir: string;
   modelDirs: string[];

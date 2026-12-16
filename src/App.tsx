@@ -16,6 +16,8 @@ import {
   Copy,
   Dices,
   Download,
+  FilePlus2,
+  FileText,
   FolderOpen,
   Grid2x2,
   Hand,
@@ -33,8 +35,10 @@ import {
   Plug,
   Plus,
   Power,
+  Redo2,
   RefreshCw,
   RotateCcw,
+  Save,
   ScanFace,
   Search,
   Settings,
@@ -42,6 +46,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Undo2,
   Upload,
   Wand2,
   X,
@@ -89,6 +94,7 @@ import {
   type PromptPreset,
   type ServerStatus,
   type SmartModelOption,
+  type SngtooDocument,
 } from "./types";
 
 function formatStatusStage(raw: string): string {
@@ -121,6 +127,72 @@ interface QueuedGeneration {
   id: string;
   req: GenerateRequest;
   detailer: { faceFix: DetailerOptions; handFix: DetailerOptions } | null;
+}
+
+interface EditorSnapshot {
+  selectedModelKey: string;
+  slotOverrides: Record<string, string>;
+  prompt: string;
+  negativePrompt: string;
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  samplingMethod: string;
+  scheduler: string;
+  clipSkip: number;
+  seed: number;
+  batchCount: number;
+  hires: HiresOptions;
+  faceFix: DetailerOptions;
+  handFix: DetailerOptions;
+  selectedLoras: LoraSelection[];
+  vaeTiling: boolean;
+  circularMode: CircularMode;
+  strength: number;
+  useInitImage: boolean;
+  controlEnabled: boolean;
+  controlNetId: string;
+  controlType: string;
+  controlStrength: number;
+  controlPreprocessor: ControlPreprocessor;
+  cannyLow: number;
+  cannyHigh: number;
+  inpaintStrength: number;
+  inpaintInvertMask: boolean;
+  inpaintMaskFeather: number;
+}
+
+const MAX_EDITOR_HISTORY = 100;
+const HISTORY_DEBOUNCE_MS = 350;
+const RECENT_FILES_KEY = "sngtoo.recentFiles";
+const MAX_RECENT_FILES = 6;
+
+function cloneSnapshot(s: EditorSnapshot): EditorSnapshot {
+  return {
+    ...s,
+    slotOverrides: { ...s.slotOverrides },
+    hires: { ...s.hires },
+    faceFix: { ...s.faceFix },
+    handFix: { ...s.handFix },
+    selectedLoras: s.selectedLoras.map((l) => ({ ...l })),
+  };
+}
+
+function fileNameFromPath(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+function parentDirFromPath(path: string): string | null {
+  const idx = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  if (idx <= 0) return null;
+  if (idx === 2 && path[1] === ":") return path.slice(0, 3);
+  return path.slice(0, idx);
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
 
 const CONTROL_TYPES = [
@@ -428,6 +500,9 @@ export default function App() {
   } | null>(null);
   const [mcpItemIds, setMcpItemIds] = useState<Set<string>>(() => new Set());
   const mcpRunning = Boolean(mcpActivity?.active);
+  const isBusy = Boolean(
+    activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
+  );
 
   // Modals
   const [showSettings, setShowSettings] = useState(false);
@@ -435,7 +510,58 @@ export default function App() {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showApplyMenu, setShowApplyMenu] = useState(false);
   const [showPromptHelp, setShowPromptHelp] = useState(false);
+  const [showFileMenu, setShowFileMenu] = useState(false);
   const promptHelpRef = useRef<HTMLDivElement | null>(null);
+  const fileMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Active .sngtoo workspace document & undo/redo editing history
+  const [docPath, setDocPath] = useState<string | null>(null);
+  const [docFileName, setDocFileName] = useState<string | null>(null);
+  const [savingDoc, setSavingDoc] = useState(false);
+  const [recentFiles, setRecentFiles] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(RECENT_FILES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === "string");
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+  const pushRecentFile = useCallback((path: string) => {
+    setRecentFiles((prev) => {
+      const norm = path.toLowerCase();
+      const next = [path, ...prev.filter((p) => p.toLowerCase() !== norm)].slice(
+        0,
+        MAX_RECENT_FILES
+      );
+      try {
+        localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  const historyRef = useRef<{
+    past: EditorSnapshot[];
+    present: EditorSnapshot;
+    presentKey: string;
+    future: EditorSnapshot[];
+  } | null>(null);
+  const savedDocKeyRef = useRef<string | null>(null);
+  const bootBaselinePendingRef = useRef(false);
+  const isApplyingHistoryRef = useRef(false);
+  const historyTimerRef = useRef<number | null>(null);
+  const docDialogOpenRef = useRef(false);
+  const [pendingLaunchFile, setPendingLaunchFile] = useState<string | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [isDocDirty, setIsDocDirty] = useState(false);
   const [genQueue, setGenQueue] = useState<QueuedGeneration[]>([]);
   const [showQueueList, setShowQueueList] = useState(false);
   const submittingRef = useRef(false);
@@ -773,12 +899,24 @@ export default function App() {
       );
 
       const { models, upscalers, controlNets } = buildSmartModels(cat);
+      const curSnap = latestSnapshotRef.current;
+      const curHistory = historyRef.current;
+      const isUntouchedBoot =
+        !curHistory ||
+        (curHistory.past.length === 0 &&
+          latestSnapshotKeyRef.current === curHistory.presentKey);
+      if (isUntouchedBoot) {
+        bootBaselinePendingRef.current = true;
+      }
+
       if (controlNets.length > 0) {
-        setControlNetId((prev) => {
-          if (prev && controlNets.some((c) => c.id === prev)) return prev;
+        if (
+          !curSnap.controlNetId ||
+          !controlNets.some((c) => c.id === curSnap.controlNetId)
+        ) {
           const union = controlNets.find((c) => c.isUnion);
-          return (union ?? controlNets[0]).id;
-        });
+          setControlNetId((union ?? controlNets[0]).id);
+        }
       }
       const animeSharp = upscalers.find(
         (u) => u.model && u.name.toLowerCase().includes("animesharp")
@@ -792,22 +930,25 @@ export default function App() {
         );
       }
 
-      setSelectedModelKey((prev) => {
-        if (prev && models.some((m) => m.key === prev)) return prev;
+      if (
+        !curSnap.selectedModelKey ||
+        !models.some((m) => m.key === curSnap.selectedModelKey)
+      ) {
         const preferred =
           models.find((m) => m.family === "anima") ??
           models.find((m) => m.family === "sdxl") ??
           models[0];
         if (preferred) {
+          setSelectedModelKey(preferred.key);
           setSteps(preferred.defaults.steps);
           setCfgScale(preferred.defaults.cfgScale);
           setSamplingMethod(preferred.defaults.samplingMethod);
           setScheduler(preferred.defaults.scheduler);
           setClipSkip(preferred.defaults.clipSkip);
-          return preferred.key;
+        } else {
+          setSelectedModelKey("");
         }
-        return "";
-      });
+      }
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -826,6 +967,13 @@ export default function App() {
       .getConfig()
       .then((c) => {
         if (!alive) return;
+        const h = historyRef.current;
+        if (
+          !h ||
+          (h.past.length === 0 && latestSnapshotKeyRef.current === h.presentKey)
+        ) {
+          bootBaselinePendingRef.current = true;
+        }
         setConfig(c);
         setVaeTiling(Boolean(c.vaeTiling));
       })
@@ -835,6 +983,13 @@ export default function App() {
       .then((g) => {
         if (!alive) return;
         setGallery(g);
+      })
+      .catch(() => {});
+    api
+      .getLaunchFile()
+      .then((launchPath) => {
+        if (!alive || !launchPath) return;
+        setPendingLaunchFile(launchPath);
       })
       .catch(() => {});
 
@@ -925,6 +1080,7 @@ export default function App() {
             const ids = new Set(prev.map((x) => x.id));
             return [...freshItems.filter((x) => !ids.has(x.id)), ...prev];
           });
+          setPreviewB64(null);
           setActiveItem(freshItems[0]);
         }
         if (p.error) {
@@ -973,6 +1129,7 @@ export default function App() {
     let alive = true;
     let inFlight = false;
     let fetchedLoadedOnce = false;
+    let sawPreview = false;
     const timer = setInterval(async () => {
       if (inFlight) return;
       inFlight = true;
@@ -1001,8 +1158,10 @@ export default function App() {
 
         if (raw.preview) {
           if (typeof raw.preview === "string" && raw.preview.length > 32) {
+            sawPreview = true;
             setPreviewB64(raw.preview);
           } else if (typeof raw.preview === "object" && raw.preview.b64_json) {
+            sawPreview = true;
             setPreviewB64(raw.preview.b64_json);
           }
         }
@@ -1102,7 +1261,12 @@ export default function App() {
           setActiveJobId(null);
           setJobProgress(null);
           setJobStage("");
-          setPreviewB64(null);
+          if (st === "cancelled" && sawPreview) {
+            // Keep the last live preview frame visible instead of falling back to the previous image
+            setActiveItem(null);
+          } else {
+            setPreviewB64(null);
+          }
           if (st === "failed") {
             setErrorMsg(raw.error?.message ?? "Generation failed");
           }
@@ -1112,6 +1276,7 @@ export default function App() {
         setErrorMsg(String(e));
         clearInterval(timer);
         setActiveJobId(null);
+        setPreviewB64(null);
       } finally {
         inFlight = false;
       }
@@ -1436,6 +1601,7 @@ export default function App() {
         upscaleTileSize: 128,
       });
       setGallery((prev) => [res.item, ...prev]);
+      setPreviewB64(null);
       setActiveItem(res.item);
       const summary = [
         refineFace ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}` : "",
@@ -1462,26 +1628,835 @@ export default function App() {
     }
   };
 
+  const showApplyFeedback = useCallback((text: string, warn = false) => {
+    setApplyNotice({ text, warn });
+    if (applyNoticeTimerRef.current !== null) {
+      window.clearTimeout(applyNoticeTimerRef.current);
+    }
+    applyNoticeTimerRef.current = window.setTimeout(() => {
+      setApplyNotice(null);
+      applyNoticeTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  // Editing history snapshot of all document settings
+  const currentSnapshot = useMemo<EditorSnapshot>(
+    () => ({
+      selectedModelKey,
+      slotOverrides,
+      prompt,
+      negativePrompt,
+      width,
+      height,
+      steps,
+      cfgScale,
+      samplingMethod,
+      scheduler,
+      clipSkip,
+      seed,
+      batchCount,
+      hires,
+      faceFix,
+      handFix,
+      selectedLoras,
+      vaeTiling,
+      circularMode,
+      strength,
+      useInitImage,
+      controlEnabled,
+      controlNetId,
+      controlType,
+      controlStrength,
+      controlPreprocessor,
+      cannyLow,
+      cannyHigh,
+      inpaintStrength,
+      inpaintInvertMask,
+      inpaintMaskFeather,
+    }),
+    [
+      selectedModelKey,
+      slotOverrides,
+      prompt,
+      negativePrompt,
+      width,
+      height,
+      steps,
+      cfgScale,
+      samplingMethod,
+      scheduler,
+      clipSkip,
+      seed,
+      batchCount,
+      hires,
+      faceFix,
+      handFix,
+      selectedLoras,
+      vaeTiling,
+      circularMode,
+      strength,
+      useInitImage,
+      controlEnabled,
+      controlNetId,
+      controlType,
+      controlStrength,
+      controlPreprocessor,
+      cannyLow,
+      cannyHigh,
+      inpaintStrength,
+      inpaintInvertMask,
+      inpaintMaskFeather,
+    ]
+  );
+
+  const currentSnapshotKey = useMemo(
+    () => JSON.stringify(currentSnapshot),
+    [currentSnapshot]
+  );
+  const latestSnapshotRef = useRef<EditorSnapshot>(currentSnapshot);
+  const latestSnapshotKeyRef = useRef<string>(currentSnapshotKey);
+  latestSnapshotRef.current = currentSnapshot;
+  latestSnapshotKeyRef.current = currentSnapshotKey;
+
+  const syncHistoryFlags = useCallback((activeKey: string) => {
+    const h = historyRef.current;
+    if (!h) {
+      setCanUndo(false);
+      setCanRedo(false);
+      setIsDocDirty(false);
+      return;
+    }
+    setCanUndo(h.past.length > 0 || activeKey !== h.presentKey);
+    setCanRedo(h.future.length > 0);
+    setIsDocDirty(
+      savedDocKeyRef.current !== null && activeKey !== savedDocKeyRef.current
+    );
+  }, []);
+
+  const applySnapshot = useCallback((rawSnap: EditorSnapshot, precomputedKey?: string) => {
+    const snap = cloneSnapshot(rawSnap);
+    const key = precomputedKey ?? JSON.stringify(snap);
+    latestSnapshotRef.current = snap;
+    latestSnapshotKeyRef.current = key;
+    isApplyingHistoryRef.current = true;
+    promptNeedsFitRef.current = true;
+    setSelectedModelKey(snap.selectedModelKey);
+    setSlotOverrides(snap.slotOverrides);
+    setPrompt(snap.prompt);
+    setNegativePrompt(snap.negativePrompt);
+    setWidth(snap.width);
+    setHeight(snap.height);
+    setSteps(snap.steps);
+    setCfgScale(snap.cfgScale);
+    setSamplingMethod(snap.samplingMethod);
+    setScheduler(snap.scheduler);
+    setClipSkip(snap.clipSkip);
+    setSeed(snap.seed);
+    setBatchCount(snap.batchCount);
+    setHires(snap.hires);
+    setFaceFix(snap.faceFix);
+    setHandFix(snap.handFix);
+    setSelectedLoras(snap.selectedLoras);
+    setVaeTiling(snap.vaeTiling);
+    setCircularMode(snap.circularMode);
+    setStrength(snap.strength);
+    setUseInitImage(snap.useInitImage);
+    setControlEnabled(snap.controlEnabled);
+    setControlNetId(snap.controlNetId);
+    setControlType(snap.controlType);
+    setControlStrength(snap.controlStrength);
+    setControlPreprocessor(snap.controlPreprocessor);
+    setCannyLow(snap.cannyLow);
+    setCannyHigh(snap.cannyHigh);
+    setInpaintStrength(snap.inpaintStrength);
+    setInpaintInvertMask(snap.inpaintInvertMask);
+    setInpaintMaskFeather(snap.inpaintMaskFeather);
+  }, []);
+
+  const resetHistoryTo = useCallback(
+    (snap: EditorSnapshot) => {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+        historyTimerRef.current = null;
+      }
+      const cloned = cloneSnapshot(snap);
+      const key = JSON.stringify(cloned);
+      historyRef.current = {
+        past: [],
+        present: cloned,
+        presentKey: key,
+        future: [],
+      };
+      savedDocKeyRef.current = key;
+      bootBaselinePendingRef.current = false;
+      applySnapshot(cloned, key);
+      syncHistoryFlags(key);
+    },
+    [applySnapshot, syncHistoryFlags]
+  );
+
+  // Track edits in debounced undo/redo history
+  useEffect(() => {
+    const snap = cloneSnapshot(currentSnapshot);
+    const key = currentSnapshotKey;
+
+    if (!historyRef.current) {
+      historyRef.current = {
+        past: [],
+        present: snap,
+        presentKey: key,
+        future: [],
+      };
+      savedDocKeyRef.current = key;
+      syncHistoryFlags(key);
+      return;
+    }
+
+    if (isApplyingHistoryRef.current) {
+      isApplyingHistoryRef.current = false;
+      syncHistoryFlags(key);
+      return;
+    }
+
+    // Initial config/catalog boot defaults settle into a clean untouched baseline
+    if (bootBaselinePendingRef.current) {
+      bootBaselinePendingRef.current = false;
+      historyRef.current.present = snap;
+      historyRef.current.presentKey = key;
+      savedDocKeyRef.current = key;
+      syncHistoryFlags(key);
+      return;
+    }
+
+    if (key === historyRef.current.presentKey) {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+        historyTimerRef.current = null;
+      }
+      syncHistoryFlags(key);
+      return;
+    }
+
+    // User made a new edit: clear redo stack immediately and update dirty/undo flags
+    historyRef.current.future = [];
+    syncHistoryFlags(key);
+
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+    }
+    historyTimerRef.current = window.setTimeout(() => {
+      historyTimerRef.current = null;
+      const h = historyRef.current;
+      if (!h) return;
+      const latestKey = latestSnapshotKeyRef.current;
+      if (latestKey === h.presentKey) return;
+      const nextPast = [...h.past, h.present];
+      if (nextPast.length > MAX_EDITOR_HISTORY) {
+        nextPast.shift();
+      }
+      h.past = nextPast;
+      h.present = cloneSnapshot(latestSnapshotRef.current);
+      h.presentKey = latestKey;
+      h.future = [];
+      syncHistoryFlags(latestKey);
+    }, HISTORY_DEBOUNCE_MS);
+  }, [
+    currentSnapshot,
+    currentSnapshotKey,
+    catalog,
+    selectedModelKey,
+    prompt,
+    syncHistoryFlags,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    const h = historyRef.current;
+    if (!h) return;
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    const latestKey = latestSnapshotKeyRef.current;
+    const latestSnap = cloneSnapshot(latestSnapshotRef.current);
+
+    if (latestKey !== h.presentKey) {
+      // Uncommitted edit in debounce window: push it to future and restore present
+      h.future = [...h.future, latestSnap];
+      applySnapshot(h.present, h.presentKey);
+      syncHistoryFlags(h.presentKey);
+      return;
+    }
+    if (h.past.length === 0) return;
+
+    const prev = h.past[h.past.length - 1];
+    const prevKey = JSON.stringify(prev);
+    h.past = h.past.slice(0, -1);
+    h.future = [...h.future, h.present];
+    h.present = prev;
+    h.presentKey = prevKey;
+    applySnapshot(prev, prevKey);
+    syncHistoryFlags(prevKey);
+  }, [applySnapshot, syncHistoryFlags]);
+
+  const handleRedo = useCallback(() => {
+    const h = historyRef.current;
+    if (!h || h.future.length === 0) return;
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    const next = h.future[h.future.length - 1];
+    const nextKey = JSON.stringify(next);
+    h.future = h.future.slice(0, -1);
+    const nextPast = [...h.past, h.present];
+    if (nextPast.length > MAX_EDITOR_HISTORY) {
+      nextPast.shift();
+    }
+    h.past = nextPast;
+    h.present = next;
+    h.presentKey = nextKey;
+    applySnapshot(next, nextKey);
+    syncHistoryFlags(nextKey);
+  }, [applySnapshot, syncHistoryFlags]);
+
+  const buildSngtooDocument = useCallback((): SngtooDocument => {
+    const snap = latestSnapshotRef.current;
+    const model = parsedCatalog.models.find(
+      (m) => m.key === snap.selectedModelKey
+    );
+    return {
+      format: "sngtoo",
+      version: 1,
+      savedAt: new Date().toISOString(),
+      mode: mode === "gallery" ? "create" : mode,
+      modelName: model?.label ?? "",
+      modelKey: snap.selectedModelKey,
+      family: model?.family ?? "any",
+      slotOverrides: { ...snap.slotOverrides },
+      prompt: snap.prompt,
+      negativePrompt: snap.negativePrompt,
+      width: snap.width,
+      height: snap.height,
+      steps: snap.steps,
+      cfgScale: snap.cfgScale,
+      samplingMethod: snap.samplingMethod,
+      scheduler: snap.scheduler,
+      clipSkip: snap.clipSkip,
+      seed: snap.seed,
+      batchCount: snap.batchCount,
+      hires: { ...snap.hires },
+      faceFix: { ...snap.faceFix },
+      handFix: { ...snap.handFix },
+      loras: snap.selectedLoras.map((l) => ({ ...l })),
+      vaeTiling: snap.vaeTiling,
+      circularMode: snap.circularMode,
+      img2imgStrength: snap.strength,
+      useInitImage: snap.useInitImage,
+      controlEnabled: snap.controlEnabled,
+      controlNetId: snap.controlNetId,
+      controlType: snap.controlType,
+      controlStrength: snap.controlStrength,
+      controlPreprocessor: snap.controlPreprocessor,
+      cannyLow: snap.cannyLow,
+      cannyHigh: snap.cannyHigh,
+      inpaintStrength: snap.inpaintStrength,
+      inpaintInvertMask: snap.inpaintInvertMask,
+      inpaintMaskFeather: snap.inpaintMaskFeather,
+    };
+  }, [parsedCatalog.models, mode]);
+
+  const handleNewDocument = useCallback(() => {
+    setShowFileMenu(false);
+    setDocPath(null);
+    setDocFileName(null);
+    const cur = latestSnapshotRef.current;
+    const model =
+      parsedCatalog.models.find((m) => m.key === cur.selectedModelKey) ??
+      parsedCatalog.models[0];
+    const nextSnap: EditorSnapshot = {
+      ...cloneSnapshot(cur),
+      selectedModelKey: model?.key ?? cur.selectedModelKey,
+      slotOverrides: {},
+      prompt: "",
+      negativePrompt:
+        "lowres, bad anatomy, bad hands, worst quality, low quality, blurry",
+      width: 832,
+      height: 1216,
+      steps: model?.defaults.steps ?? 24,
+      cfgScale: model?.defaults.cfgScale ?? 4.5,
+      samplingMethod: model?.defaults.samplingMethod ?? "euler",
+      scheduler: model?.defaults.scheduler ?? "discrete",
+      clipSkip: model?.defaults.clipSkip ?? -1,
+      seed: -1,
+      batchCount: 1,
+      hires: {
+        ...cur.hires,
+        enabled: false,
+        scale: 1.5,
+        steps: 14,
+        denoisingStrength: 0.45,
+      },
+      faceFix: { ...cur.faceFix, enabled: false, promptOverride: "" },
+      handFix: { ...cur.handFix, enabled: false, promptOverride: "" },
+      selectedLoras: [],
+      vaeTiling: Boolean(config?.vaeTiling),
+      circularMode: "none",
+      strength: 0.65,
+      useInitImage: true,
+      controlEnabled: false,
+      controlStrength: 0.85,
+      controlPreprocessor: "none",
+      inpaintStrength: 0.75,
+      inpaintInvertMask: false,
+      inpaintMaskFeather: 8,
+    };
+    // Keep previous state on undo stack so an accidental Ctrl+N is recoverable via Ctrl+Z
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    const cloned = cloneSnapshot(nextSnap);
+    const nextKey = JSON.stringify(cloned);
+    const h = historyRef.current;
+    if (h && latestSnapshotKeyRef.current !== nextKey) {
+      const prevSnap = cloneSnapshot(latestSnapshotRef.current);
+      const nextPast = [...h.past, prevSnap];
+      if (nextPast.length > MAX_EDITOR_HISTORY) nextPast.shift();
+      h.past = nextPast;
+      h.present = cloned;
+      h.presentKey = nextKey;
+      h.future = [];
+      savedDocKeyRef.current = nextKey;
+      applySnapshot(cloned, nextKey);
+      syncHistoryFlags(nextKey);
+    } else {
+      resetHistoryTo(cloned);
+    }
+    showApplyFeedback(t.docCreated);
+  }, [
+    parsedCatalog.models,
+    config?.vaeTiling,
+    applySnapshot,
+    syncHistoryFlags,
+    resetHistoryTo,
+    showApplyFeedback,
+    t.docCreated,
+  ]);
+
+  const openSngtooFromPath = useCallback(
+    async (path: string) => {
+      try {
+        setShowFileMenu(false);
+        const loaded = await api.readSngtooFile(path);
+        const d = loaded.data;
+        const cur = latestSnapshotRef.current;
+
+        // Resolve model by exact key first, then exact label, then substring match
+        let resolvedModelKey = cur.selectedModelKey;
+        let matchedModel = false;
+        let modelMissingName: string | null = null;
+        if (typeof d.modelKey === "string" && d.modelKey) {
+          const exact = parsedCatalog.models.find((m) => m.key === d.modelKey);
+          if (exact) {
+            resolvedModelKey = exact.key;
+            matchedModel = true;
+          }
+        }
+        if (
+          !matchedModel &&
+          typeof d.modelName === "string" &&
+          d.modelName.trim()
+        ) {
+          const hint = d.modelName.trim().toLowerCase();
+          const hit =
+            parsedCatalog.models.find((m) => m.label.toLowerCase() === hint) ??
+            parsedCatalog.models.find((m) =>
+              `${m.label} ${m.fileId} ${m.key}`.toLowerCase().includes(hint)
+            );
+          if (hit) {
+            resolvedModelKey = hit.key;
+          } else if (parsedCatalog.models.length > 0) {
+            modelMissingName = d.modelName.trim();
+          }
+        }
+
+        // Resolve LoRAs against local catalog paths
+        const rawLoras = Array.isArray(d.loras) ? d.loras : [];
+        const resolvedLoras: LoraSelection[] = rawLoras
+          .filter(
+            (l): l is LoraSelection =>
+              isPlainObject(l) &&
+              typeof l.path === "string" &&
+              l.path.trim().length > 0 &&
+              typeof l.multiplier === "number"
+          )
+          .map((l) => {
+            const norm = l.path.trim().replace(/\\/g, "/").toLowerCase();
+            const hit = parsedCatalog.loras.find((c) => {
+              const pth = (c.path || "").replace(/\\/g, "/").toLowerCase();
+              const disp = (c.display_path || "").replace(/\\/g, "/").toLowerCase();
+              return (
+                pth === norm ||
+                disp === norm ||
+                pth.endsWith(norm) ||
+                disp.endsWith(norm)
+              );
+            });
+            return { path: hit?.path ?? l.path.trim(), multiplier: l.multiplier };
+          });
+
+        const nextHires: HiresOptions = isPlainObject(d.hires)
+          ? { ...cur.hires, ...(d.hires as Partial<HiresOptions>) }
+          : {
+              ...cur.hires,
+              enabled:
+                typeof d.hiresEnabled === "boolean"
+                  ? d.hiresEnabled
+                  : cur.hires.enabled,
+            };
+
+        const nextFaceFix: DetailerOptions = isPlainObject(d.faceFix)
+          ? { ...cur.faceFix, ...(d.faceFix as Partial<DetailerOptions>) }
+          : {
+              ...cur.faceFix,
+              enabled:
+                typeof d.faceFixEnabled === "boolean"
+                  ? d.faceFixEnabled
+                  : cur.faceFix.enabled,
+            };
+
+        const nextHandFix: DetailerOptions = isPlainObject(d.handFix)
+          ? { ...cur.handFix, ...(d.handFix as Partial<DetailerOptions>) }
+          : {
+              ...cur.handFix,
+              enabled:
+                typeof d.handFixEnabled === "boolean"
+                  ? d.handFixEnabled
+                  : cur.handFix.enabled,
+            };
+
+        const rawCircular =
+          d.circularMode === "none" ||
+          d.circularMode === "both" ||
+          d.circularMode === "x" ||
+          d.circularMode === "y"
+            ? d.circularMode
+            : cur.circularMode;
+
+        const rawPrep =
+          d.controlPreprocessor === "none" ||
+          d.controlPreprocessor === "canny" ||
+          d.controlPreprocessor === "invert_lineart" ||
+          d.controlPreprocessor === "scribble"
+            ? (d.controlPreprocessor as ControlPreprocessor)
+            : cur.controlPreprocessor;
+
+        const nextSnap: EditorSnapshot = {
+          selectedModelKey: resolvedModelKey,
+          slotOverrides: isPlainObject(d.slotOverrides)
+            ? Object.fromEntries(
+                Object.entries(d.slotOverrides).filter(
+                  (entry): entry is [string, string] => typeof entry[1] === "string"
+                )
+              )
+            : {},
+          prompt: typeof d.prompt === "string" ? d.prompt : "",
+          negativePrompt:
+            typeof d.negativePrompt === "string"
+              ? d.negativePrompt
+              : cur.negativePrompt,
+          width:
+            typeof d.width === "number" && d.width >= 64 ? d.width : cur.width,
+          height:
+            typeof d.height === "number" && d.height >= 64
+              ? d.height
+              : cur.height,
+          steps:
+            typeof d.steps === "number" && d.steps >= 1 ? d.steps : cur.steps,
+          cfgScale: typeof d.cfgScale === "number" ? d.cfgScale : cur.cfgScale,
+          samplingMethod:
+            typeof d.samplingMethod === "string" && d.samplingMethod
+              ? d.samplingMethod
+              : cur.samplingMethod,
+          scheduler:
+            typeof d.scheduler === "string" && d.scheduler
+              ? d.scheduler
+              : cur.scheduler,
+          clipSkip: typeof d.clipSkip === "number" ? d.clipSkip : cur.clipSkip,
+          seed: typeof d.seed === "number" ? d.seed : -1,
+          batchCount:
+            typeof d.batchCount === "number" && d.batchCount >= 1
+              ? d.batchCount
+              : 1,
+          hires: nextHires,
+          faceFix: nextFaceFix,
+          handFix: nextHandFix,
+          selectedLoras: resolvedLoras,
+          vaeTiling:
+            typeof d.vaeTiling === "boolean" ? d.vaeTiling : cur.vaeTiling,
+          circularMode: rawCircular,
+          strength:
+            typeof d.img2imgStrength === "number"
+              ? d.img2imgStrength
+              : cur.strength,
+          useInitImage:
+            typeof d.useInitImage === "boolean"
+              ? d.useInitImage
+              : cur.useInitImage,
+          controlEnabled:
+            typeof d.controlEnabled === "boolean"
+              ? d.controlEnabled
+              : cur.controlEnabled,
+          controlNetId:
+            typeof d.controlNetId === "string" && d.controlNetId
+              ? d.controlNetId
+              : cur.controlNetId,
+          controlType:
+            typeof d.controlType === "string" && d.controlType
+              ? d.controlType
+              : cur.controlType,
+          controlStrength:
+            typeof d.controlStrength === "number"
+              ? d.controlStrength
+              : cur.controlStrength,
+          controlPreprocessor: rawPrep,
+          cannyLow: typeof d.cannyLow === "number" ? d.cannyLow : cur.cannyLow,
+          cannyHigh:
+            typeof d.cannyHigh === "number" ? d.cannyHigh : cur.cannyHigh,
+          inpaintStrength:
+            typeof d.inpaintStrength === "number"
+              ? d.inpaintStrength
+              : cur.inpaintStrength,
+          inpaintInvertMask:
+            typeof d.inpaintInvertMask === "boolean"
+              ? d.inpaintInvertMask
+              : cur.inpaintInvertMask,
+          inpaintMaskFeather:
+            typeof d.inpaintMaskFeather === "number"
+              ? d.inpaintMaskFeather
+              : cur.inpaintMaskFeather,
+        };
+
+        if (
+          d.mode === "create" ||
+          d.mode === "img2img" ||
+          d.mode === "inpaint" ||
+          d.mode === "refine"
+        ) {
+          setMode(d.mode);
+        } else if (mode === "gallery") {
+          setMode("create");
+        }
+
+        setDocPath(loaded.path);
+        setDocFileName(loaded.fileName);
+        pushRecentFile(loaded.path);
+        resetHistoryTo(nextSnap);
+
+        if (modelMissingName) {
+          showApplyFeedback(
+            t.applyModelMissing.replace("{model}", modelMissingName),
+            true
+          );
+        } else {
+          showApplyFeedback(t.docOpened.replace("{name}", loaded.fileName));
+        }
+      } catch (e) {
+        setErrorMsg(String(e));
+      }
+    },
+    [
+      parsedCatalog.models,
+      parsedCatalog.loras,
+      mode,
+      pushRecentFile,
+      resetHistoryTo,
+      showApplyFeedback,
+      t.applyModelMissing,
+      t.docOpened,
+    ]
+  );
+
+  const handleOpenDocument = useCallback(async () => {
+    if (docDialogOpenRef.current) return;
+    setShowFileMenu(false);
+    docDialogOpenRef.current = true;
+    try {
+      const defaultDir = docPath
+        ? parentDirFromPath(docPath)
+        : config?.outputDir ?? null;
+      const picked = await api.pickSngtooOpenPath(defaultDir);
+      if (!picked) return;
+      await openSngtooFromPath(picked);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      docDialogOpenRef.current = false;
+    }
+  }, [docPath, config?.outputDir, openSngtooFromPath]);
+
+  const handleSaveDocument = useCallback(
+    async (saveAs = false) => {
+      if (savingDoc || docDialogOpenRef.current) return;
+      setShowFileMenu(false);
+      docDialogOpenRef.current = true;
+      setSavingDoc(true);
+      try {
+        let targetPath = saveAs ? null : docPath;
+        if (!targetPath) {
+          const defaultDir = docPath
+            ? parentDirFromPath(docPath)
+            : config?.outputDir ?? null;
+          const defaultName = docFileName ?? "Untitled.sngtoo";
+          targetPath = await api.pickSngtooSavePath(defaultName, defaultDir);
+          if (!targetPath) return;
+        }
+        const savedKey = latestSnapshotKeyRef.current;
+        const payload = buildSngtooDocument();
+        const saved = await api.writeSngtooFile(targetPath, payload);
+        setDocPath(saved.path);
+        setDocFileName(saved.fileName);
+        pushRecentFile(saved.path);
+        savedDocKeyRef.current = savedKey;
+        syncHistoryFlags(latestSnapshotKeyRef.current);
+        showApplyFeedback(t.docSaved.replace("{name}", saved.fileName));
+      } catch (e) {
+        setErrorMsg(String(e));
+      } finally {
+        docDialogOpenRef.current = false;
+        setSavingDoc(false);
+      }
+    },
+    [
+      savingDoc,
+      docPath,
+      docFileName,
+      config?.outputDir,
+      buildSngtooDocument,
+      pushRecentFile,
+      syncHistoryFlags,
+      showApplyFeedback,
+      t.docSaved,
+    ]
+  );
+
+  // Open a .sngtoo file passed via OS launch argument once catalog is ready
+  useEffect(() => {
+    if (!catalog || !pendingLaunchFile) return;
+    const launchPath = pendingLaunchFile;
+    setPendingLaunchFile(null);
+    void openSngtooFromPath(launchPath);
+  }, [catalog, pendingLaunchFile, openSngtooFromPath]);
+
+  // Open a .sngtoo file dropped onto the window from Windows Explorer
+  const openSngtooFromPathRef = useRef(openSngtooFromPath);
+  openSngtooFromPathRef.current = openSngtooFromPath;
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    getCurrentWindow()
+      .onDragDropEvent((event) => {
+        if (event.payload.type !== "drop") return;
+        const sngtooPath = event.payload.paths.find((p) =>
+          p.toLowerCase().endsWith(".sngtoo")
+        );
+        if (sngtooPath) {
+          void openSngtooFromPathRef.current(sngtooPath);
+        }
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      if (e.isComposing) return;
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+      const key = e.key.toLowerCase();
+      const modalOpen =
+        showSettings || showMcp || showUpdateModal || lightboxOpen;
+
+      if (mod && e.key === "Enter") {
+        if (modalOpen) return;
         e.preventDefault();
         if (mode === "create" || mode === "img2img" || mode === "inpaint") {
           handleGenerate();
         }
+      } else if (mod && key === "s") {
+        if (modalOpen) return;
+        e.preventDefault();
+        void handleSaveDocument(e.shiftKey);
+      } else if (mod && key === "o") {
+        if (modalOpen) return;
+        e.preventDefault();
+        void handleOpenDocument();
+      } else if (mod && key === "n") {
+        if (modalOpen) return;
+        e.preventDefault();
+        handleNewDocument();
+      } else if (mod && key === "z" && !e.shiftKey) {
+        if (modalOpen || e.defaultPrevented) return;
+        const target = e.target as HTMLElement | null;
+        const isPromptField =
+          target === promptTextareaRef.current ||
+          target === negativeTextareaRef.current;
+        const inOtherField =
+          !isPromptField &&
+          (target?.tagName === "INPUT" ||
+            target?.tagName === "TEXTAREA" ||
+            target?.tagName === "SELECT" ||
+            target?.isContentEditable);
+        if (inOtherField) return;
+        e.preventDefault();
+        handleUndo();
+      } else if (mod && (key === "y" || (key === "z" && e.shiftKey))) {
+        if (modalOpen || e.defaultPrevented) return;
+        const target = e.target as HTMLElement | null;
+        const isPromptField =
+          target === promptTextareaRef.current ||
+          target === negativeTextareaRef.current;
+        const inOtherField =
+          !isPromptField &&
+          (target?.tagName === "INPUT" ||
+            target?.tagName === "TEXTAREA" ||
+            target?.tagName === "SELECT" ||
+            target?.isContentEditable);
+        if (inOtherField) return;
+        e.preventDefault();
+        handleRedo();
       } else if (e.key === "Escape") {
         const hadPopover =
           showComponents ||
           showPresets ||
           showMcp ||
           showApplyMenu ||
-          showPromptHelp;
+          showPromptHelp ||
+          showFileMenu;
         setShowComponents(false);
         setShowPresets(false);
         setShowMcp(false);
         setShowApplyMenu(false);
         setShowPromptHelp(false);
+        setShowFileMenu(false);
 
         const target = e.target as HTMLElement | null;
         const inField =
@@ -1495,10 +2470,12 @@ export default function App() {
           !showSettings &&
           !showUpdateModal &&
           !inField &&
-          activeItem &&
+          !isBusy &&
+          (activeItem || previewB64) &&
           mode !== "gallery"
         ) {
           setActiveItem(null);
+          setPreviewB64(null);
         }
       }
     };
@@ -1506,8 +2483,15 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [
     handleGenerate,
+    handleSaveDocument,
+    handleOpenDocument,
+    handleNewDocument,
+    handleUndo,
+    handleRedo,
     mode,
     activeItem,
+    previewB64,
+    isBusy,
     lightboxOpen,
     showSettings,
     showUpdateModal,
@@ -1516,7 +2500,22 @@ export default function App() {
     showMcp,
     showApplyMenu,
     showPromptHelp,
+    showFileMenu,
   ]);
+
+  useEffect(() => {
+    if (!showFileMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        fileMenuRef.current &&
+        !fileMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowFileMenu(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [showFileMenu]);
 
   useEffect(() => {
     if (!showApplyMenu) return;
@@ -1614,17 +2613,6 @@ export default function App() {
     } catch (e) {
       setErrorMsg(String(e));
     }
-  };
-
-  const showApplyFeedback = (text: string, warn = false) => {
-    setApplyNotice({ text, warn });
-    if (applyNoticeTimerRef.current !== null) {
-      window.clearTimeout(applyNoticeTimerRef.current);
-    }
-    applyNoticeTimerRef.current = window.setTimeout(() => {
-      setApplyNotice(null);
-      applyNoticeTimerRef.current = null;
-    }, 3200);
   };
 
   const applyImageSettings = (
@@ -1917,9 +2905,6 @@ export default function App() {
 
   const activeEnhanceCount =
     (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
-  const isBusy = Boolean(
-    activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
-  );
 
   useEffect(() => {
     if (serverStatus.state !== "ready") {
@@ -1992,6 +2977,182 @@ export default function App() {
           <span className="pointer-events-none text-xs font-semibold tracking-tight text-zinc-100">
             Sngtoo
           </span>
+        </div>
+
+        {/* Active .sngtoo Document Pill + File Menu + Undo/Redo/Save */}
+        <div className="flex h-full items-center gap-1 border-l border-white/8 pl-2">
+          <div ref={fileMenuRef} className="relative flex items-center">
+            <button
+              type="button"
+              onClick={() => {
+                setShowFileMenu((v) => !v);
+                setShowPresets(false);
+                setShowComponents(false);
+                setShowPromptHelp(false);
+              }}
+              aria-haspopup="menu"
+              aria-expanded={showFileMenu}
+              title={
+                docPath
+                  ? `${docPath}${isDocDirty ? ` (${t.unsavedChanges})` : ""}`
+                  : `${t.untitledDoc}${isDocDirty ? ` (${t.unsavedChanges})` : ""}`
+              }
+              className={`inline-flex h-6 max-w-[240px] items-center gap-1.5 rounded-md px-2 text-xs transition ${
+                showFileMenu
+                  ? "bg-white/10 text-white"
+                  : "text-zinc-300 hover:bg-white/6 hover:text-white"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-400/90" />
+              <span
+                className={`truncate ${
+                  docPath ? "font-medium text-zinc-100" : "italic text-zinc-300"
+                }`}
+              >
+                {docFileName ?? t.untitledDoc}
+              </span>
+              {isDocDirty && (
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
+                  title={t.unsavedChanges}
+                />
+              )}
+              <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
+            </button>
+
+            {showFileMenu && (
+              <div
+                role="menu"
+                className="absolute top-full left-0 z-50 mt-1 w-64 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleNewDocument}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <FilePlus2 className="h-3.5 w-3.5 text-zinc-400" />
+                    {t.docNew}
+                  </span>
+                  <span className="font-mono text-2xs text-zinc-500">Ctrl+N</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleOpenDocument()}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <FolderOpen className="h-3.5 w-3.5 text-zinc-400" />
+                    {t.docOpen}
+                  </span>
+                  <span className="font-mono text-2xs text-zinc-500">Ctrl+O</span>
+                </button>
+                <div className="my-1 border-t border-white/8" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={savingDoc}
+                  onClick={() => void handleSaveDocument(false)}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Save className="h-3.5 w-3.5 text-indigo-300" />
+                    {t.docSave}
+                  </span>
+                  <span className="font-mono text-2xs text-zinc-500">Ctrl+S</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={savingDoc}
+                  onClick={() => void handleSaveDocument(true)}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Save className="h-3.5 w-3.5 text-zinc-400" />
+                    {t.docSaveAs}
+                  </span>
+                  <span className="font-mono text-2xs text-zinc-500">
+                    Ctrl+Shift+S
+                  </span>
+                </button>
+                {docPath && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowFileMenu(false);
+                      void api.revealFile(docPath);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/8 hover:text-white"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-zinc-400" />
+                    {t.showInExplorer}
+                  </button>
+                )}
+                {recentFiles.length > 0 && (
+                  <>
+                    <div className="my-1 border-t border-white/8" />
+                    <div className="px-2.5 py-1 text-2xs font-medium tracking-wide text-zinc-500">
+                      {t.docRecent}
+                    </div>
+                    {recentFiles.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        role="menuitem"
+                        title={p}
+                        onClick={() => void openSngtooFromPath(p)}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1 text-left text-xs text-zinc-300 hover:bg-white/8 hover:text-white"
+                      >
+                        <FileText className="h-3 w-3 shrink-0 text-zinc-500" />
+                        <span className="truncate">{fileNameFromPath(p)}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <span className="mx-0.5 h-3.5 w-px bg-white/8" />
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={!canUndo}
+            title={t.undoAction}
+            aria-label={t.undoAction}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={!canRedo}
+            title={t.redoAction}
+            aria-label={t.redoAction}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSaveDocument(false)}
+            disabled={savingDoc}
+            title={t.saveShortcutHint}
+            aria-label={t.saveShortcutHint}
+            className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition disabled:opacity-40 ${
+              isDocDirty
+                ? "text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200"
+                : "text-zinc-400 hover:bg-white/8 hover:text-white"
+            }`}
+          >
+            <Save className="h-3.5 w-3.5" />
+          </button>
         </div>
 
         {/* Uninterrupted drag region */}
@@ -4250,16 +5411,25 @@ export default function App() {
                 activeId={activeItem?.id ?? null}
                 t={t}
                 onOpen={(item) => {
+                  setPreviewB64(null);
                   setActiveItem(item);
                   setMode("create");
                 }}
                 onApplySettings={(item) => {
+                  setPreviewB64(null);
                   setActiveItem(item);
                   applyImageSettings(item, "all");
                 }}
-                onSendToImg2Img={(item) => sendToImg2Img(item)}
-                onOpenInInpaint={(item) => openInInpaint(item)}
+                onSendToImg2Img={(item) => {
+                  setPreviewB64(null);
+                  sendToImg2Img(item);
+                }}
+                onOpenInInpaint={(item) => {
+                  setPreviewB64(null);
+                  openInInpaint(item);
+                }}
                 onRefine={(item) => {
+                  setPreviewB64(null);
                   setActiveItem(item);
                   setMode("refine");
                 }}
@@ -4303,7 +5473,7 @@ export default function App() {
               resultImageSrc={
                 activeItem ? convertFileSrc(activeItem.filePath) : null
               }
-              livePreviewB64={mcpActivity?.previewB64 || previewB64}
+              livePreviewB64={(mcpRunning ? mcpActivity?.previewB64 : null) || previewB64}
               isBusy={isBusy}
               mcpRunning={mcpRunning}
             />
@@ -4339,17 +5509,38 @@ export default function App() {
           ) : (
             /* Create & Refine Image Viewport */
             <div className="relative flex min-h-0 flex-1 items-center justify-center p-5">
-              {isBusy && (mcpActivity?.previewB64 || previewB64) ? (
-                <img
-                  src={(() => {
-                    const p = mcpActivity?.previewB64 || previewB64 || "";
-                    return p.startsWith("data:")
-                      ? p
-                      : `data:image/png;base64,${p}`;
-                  })()}
-                  alt="Live preview"
-                  className="h-full w-full object-contain drop-shadow-2xl"
-                />
+              {(mcpRunning ? mcpActivity?.previewB64 : null) || previewB64 ? (
+                <div className="group relative flex h-full w-full items-center justify-center">
+                  <img
+                    src={(() => {
+                      const p =
+                        (mcpRunning ? mcpActivity?.previewB64 : null) ||
+                        previewB64 ||
+                        "";
+                      return p.startsWith("data:")
+                        ? p
+                        : `data:image/png;base64,${p}`;
+                    })()}
+                    alt="Live preview"
+                    className="h-full w-full object-contain drop-shadow-2xl"
+                  />
+                  {!isBusy && previewB64 && (
+                    <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100 focus-within:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewB64(null);
+                          setActiveItem(null);
+                        }}
+                        className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
+                        title={t.clearPreview}
+                        aria-label={t.clearPreview}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
               ) : activeItem ? (
                 <div className="group relative flex h-full w-full items-center justify-center">
                   <img
@@ -4444,7 +5635,7 @@ export default function App() {
           )}
 
           {/* Compact Metadata Bar */}
-          {mode !== "gallery" && activeItem?.meta && !isBusy && (
+          {mode !== "gallery" && activeItem?.meta && !isBusy && !previewB64 && (
             <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 py-1.5 text-sm text-zinc-400">
               <div className="flex items-center gap-2 truncate">
                 <span className="font-medium text-zinc-200">
@@ -4607,10 +5798,13 @@ export default function App() {
                     ({gallery.length})
                   </span>
                 </button>
-                {activeItem && mode !== "inpaint" && (
+                {(activeItem || (!isBusy && previewB64)) && mode !== "inpaint" && (
                   <button
                     type="button"
-                    onClick={() => setActiveItem(null)}
+                    onClick={() => {
+                      setActiveItem(null);
+                      setPreviewB64(null);
+                    }}
                     title={t.clearPreview}
                     className="mr-2 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-zinc-400 transition hover:bg-white/8 hover:text-zinc-200"
                   >
@@ -4633,7 +5827,7 @@ export default function App() {
                 </button>
                 <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-3 py-2">
                   {gallery.map((item) => {
-                    const selected = activeItem?.id === item.id;
+                    const selected = !previewB64 && activeItem?.id === item.id;
                     return (
                       <button
                         key={item.id}
@@ -4641,6 +5835,7 @@ export default function App() {
                         aria-pressed={selected}
                         title={selected ? t.clearPreview : item.fileName}
                         onClick={() => {
+                          setPreviewB64(null);
                           if (selected) {
                             setActiveItem(null);
                             return;
