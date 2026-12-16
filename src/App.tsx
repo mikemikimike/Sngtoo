@@ -182,10 +182,191 @@ interface EditorSnapshot {
   inpaintMaskFeather: number;
 }
 
+interface TabHistory {
+  past: EditorSnapshot[];
+  present: EditorSnapshot;
+  presentKey: string;
+  future: EditorSnapshot[];
+}
+
+interface TabCursorState {
+  start: number;
+  end: number;
+  scrollTop: number;
+  focused: boolean;
+}
+
+interface DocumentTab {
+  id: string;
+  path: string | null;
+  fileName: string | null;
+  savedKey: string | null;
+  history: TabHistory | null;
+  currentKey: string | null;
+  mode: WorkspaceMode;
+  createTab: CreateTab;
+  sidebarScrollTop: number;
+  promptCursor: TabCursorState | null;
+  negativeCursor: TabCursorState | null;
+}
+
+interface DocumentTabMeta {
+  id: string;
+  path: string | null;
+  fileName: string | null;
+  dirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+interface ClosedTabEntry {
+  path: string | null;
+  fileName: string | null;
+  mode: WorkspaceMode;
+  createTab: CreateTab;
+  dirty: boolean;
+  draft?: EditorSnapshot;
+}
+
+interface PersistedSessionTab {
+  path: string | null;
+  fileName?: string | null;
+  mode: WorkspaceMode;
+  createTab?: CreateTab;
+  dirty?: boolean;
+  draft?: EditorSnapshot;
+}
+
+interface PersistedSession {
+  version: 1;
+  tabs: PersistedSessionTab[];
+  activeIndex: number;
+}
+
 const MAX_EDITOR_HISTORY = 100;
 const HISTORY_DEBOUNCE_MS = 350;
 const RECENT_FILES_KEY = "sngtoo.recentFiles";
 const MAX_RECENT_FILES = 6;
+const SESSION_STORAGE_KEY = "sngtoo.session";
+const RESTORED_DIRTY_KEY = "__restored_dirty__";
+const MAX_CLOSED_TABS = 20;
+let nextDocumentTabSeq = 1;
+
+function createDocumentTabId(): string {
+  return `tab-${Date.now()}-${nextDocumentTabSeq++}`;
+}
+
+function createDocumentTab(init: Partial<DocumentTab> = {}): DocumentTab {
+  const history = init.history ?? null;
+  return {
+    id: init.id ?? createDocumentTabId(),
+    path: init.path ?? null,
+    fileName: init.fileName ?? null,
+    savedKey: init.savedKey ?? null,
+    history,
+    currentKey: init.currentKey ?? history?.presentKey ?? null,
+    mode: init.mode ?? "create",
+    createTab: init.createTab ?? "prompt",
+    sidebarScrollTop: init.sidebarScrollTop ?? 0,
+    promptCursor: init.promptCursor ?? null,
+    negativeCursor: init.negativeCursor ?? null,
+  };
+}
+
+function normalizeFilePath(path: string): string {
+  return path.replace(/\\/g, "/").toLowerCase();
+}
+
+function isWorkspaceMode(v: unknown): v is WorkspaceMode {
+  return (
+    v === "create" ||
+    v === "img2img" ||
+    v === "inpaint" ||
+    v === "refine" ||
+    v === "gallery"
+  );
+}
+
+function isCreateTab(v: unknown): v is CreateTab {
+  return v === "prompt" || v === "params" || v === "enhance";
+}
+
+function loadPersistedSession(): PersistedSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed) || parsed.version !== 1) return null;
+    if (!Array.isArray(parsed.tabs) || parsed.tabs.length === 0) return null;
+    const tabs: PersistedSessionTab[] = [];
+    for (const item of parsed.tabs) {
+      if (!isPlainObject(item)) continue;
+      const path = typeof item.path === "string" && item.path ? item.path : null;
+      const draft = isPlainObject(item.draft)
+        ? (item.draft as unknown as EditorSnapshot)
+        : undefined;
+      if (!path && !draft) continue;
+      tabs.push({
+        path,
+        fileName: typeof item.fileName === "string" ? item.fileName : null,
+        mode: isWorkspaceMode(item.mode) ? item.mode : "create",
+        createTab: isCreateTab(item.createTab) ? item.createTab : "prompt",
+        dirty: Boolean(item.dirty),
+        draft,
+      });
+    }
+    if (tabs.length === 0) return null;
+    return {
+      version: 1,
+      tabs,
+      activeIndex:
+        typeof parsed.activeIndex === "number" && Number.isFinite(parsed.activeIndex)
+          ? Math.max(0, Math.floor(parsed.activeIndex))
+          : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function makeTabHistory(snap: EditorSnapshot): TabHistory {
+  const cloned = cloneSnapshot(snap);
+  const key = JSON.stringify(cloned);
+  return {
+    past: [],
+    present: cloned,
+    presentKey: key,
+    future: [],
+  };
+}
+
+function captureCursorState(
+  el: HTMLTextAreaElement | null
+): TabCursorState | null {
+  if (!el) return null;
+  return {
+    start: el.selectionStart,
+    end: el.selectionEnd,
+    scrollTop: el.scrollTop,
+    focused: document.activeElement === el,
+  };
+}
+
+function restoreCursorState(
+  el: HTMLTextAreaElement | null,
+  state: TabCursorState | null
+) {
+  if (!el || !state) return;
+  try {
+    el.setSelectionRange(state.start, state.end);
+  } catch {
+    // ignore unsupported selection state
+  }
+  el.scrollTop = state.scrollTop;
+  if (state.focused) {
+    el.focus({ preventScroll: true });
+  }
+}
 
 function cloneSnapshot(s: EditorSnapshot): EditorSnapshot {
   return {
@@ -544,10 +725,42 @@ export default function App() {
   const promptHelpRef = useRef<HTMLDivElement | null>(null);
   const fileMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // Active .sngtoo workspace document & undo/redo editing history
-  const [docPath, setDocPath] = useState<string | null>(null);
-  const [docFileName, setDocFileName] = useState<string | null>(null);
+  // Open .sngtoo workspace documents (tabs) & per-tab undo/redo editing history
+  const initialTabRef = useRef<DocumentTab | null>(null);
+  if (!initialTabRef.current) {
+    initialTabRef.current = createDocumentTab();
+  }
+  const initialTab = initialTabRef.current;
+  const tabsRef = useRef<DocumentTab[]>([initialTab]);
+  const activeTabIdRef = useRef<string>(initialTab.id);
+  const [activeTabId, setActiveTabId] = useState<string>(initialTab.id);
+  const [tabs, setTabs] = useState<DocumentTabMeta[]>(() => [
+    {
+      id: initialTab.id,
+      path: null,
+      fileName: null,
+      dirty: false,
+      canUndo: false,
+      canRedo: false,
+    },
+  ]);
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  const closedTabsRef = useRef<ClosedTabEntry[]>([]);
+  const [closeConfirmTabId, setCloseConfirmTabId] = useState<string | null>(
+    null
+  );
   const [savingDoc, setSavingDoc] = useState(false);
+  const savingDocRef = useRef(false);
+  const pendingSessionRef = useRef<PersistedSession | null>(null);
+  const sessionLoadedRef = useRef(false);
+  if (!sessionLoadedRef.current) {
+    sessionLoadedRef.current = true;
+    pendingSessionRef.current = loadPersistedSession();
+  }
+  const sessionRestoreStartedRef = useRef(false);
+  const [sessionRestoreDone, setSessionRestoreDone] = useState(false);
+  const sessionRestoreDoneRef = useRef(false);
+  sessionRestoreDoneRef.current = sessionRestoreDone;
   const [recentFiles, setRecentFiles] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(RECENT_FILES_KEY);
@@ -577,15 +790,10 @@ export default function App() {
       return next;
     });
   }, []);
-  const historyRef = useRef<{
-    past: EditorSnapshot[];
-    present: EditorSnapshot;
-    presentKey: string;
-    future: EditorSnapshot[];
-  } | null>(null);
-  const savedDocKeyRef = useRef<string | null>(null);
   const bootBaselinePendingRef = useRef(false);
+  const initialCatalogLoadRef = useRef(true);
   const isApplyingHistoryRef = useRef(false);
+  const [historyApplySeq, setHistoryApplySeq] = useState(0);
   const historyTimerRef = useRef<number | null>(null);
   const docDialogOpenRef = useRef(false);
   const [pendingLaunchFile, setPendingLaunchFile] = useState<string | null>(null);
@@ -597,6 +805,17 @@ export default function App() {
   const submittingRef = useRef(false);
   const saveIntermediateRef = useRef(false);
   saveIntermediateRef.current = Boolean(config?.saveIntermediateImages);
+  const modeRef = useRef<WorkspaceMode>(mode);
+  modeRef.current = mode;
+  const createTabRef = useRef<CreateTab>(createTab);
+  createTabRef.current = createTab;
+  const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeTabMeta = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
+  const docPath = activeTabMeta?.path ?? null;
+  const getActiveTab = useCallback((): DocumentTab | null => {
+    const id = activeTabIdRef.current;
+    return tabsRef.current.find((tab) => tab.id === id) ?? tabsRef.current[0] ?? null;
+  }, []);
 
   // Resizable control sidebar (persisted; wider default so controls breathe)
   const DEFAULT_SIDEBAR_WIDTH = 480;
@@ -930,13 +1149,16 @@ export default function App() {
 
       const { models, upscalers, controlNets } = buildSmartModels(cat);
       const curSnap = latestSnapshotRef.current;
-      const curHistory = historyRef.current;
-      const isUntouchedBoot =
-        !curHistory ||
-        (curHistory.past.length === 0 &&
-          latestSnapshotKeyRef.current === curHistory.presentKey);
-      if (isUntouchedBoot) {
-        bootBaselinePendingRef.current = true;
+      if (initialCatalogLoadRef.current) {
+        initialCatalogLoadRef.current = false;
+        const curHistory = getActiveTab()?.history ?? null;
+        const isUntouchedBoot =
+          !curHistory ||
+          (curHistory.past.length === 0 &&
+            latestSnapshotKeyRef.current === curHistory.presentKey);
+        if (isUntouchedBoot) {
+          bootBaselinePendingRef.current = true;
+        }
       }
 
       if (controlNets.length > 0) {
@@ -982,7 +1204,7 @@ export default function App() {
     } catch (e) {
       setErrorMsg(String(e));
     }
-  }, []);
+  }, [getActiveTab]);
 
   // Boot
   useEffect(() => {
@@ -997,7 +1219,7 @@ export default function App() {
       .getConfig()
       .then((c) => {
         if (!alive) return;
-        const h = historyRef.current;
+        const h = getActiveTab()?.history ?? null;
         if (
           !h ||
           (h.past.length === 0 && latestSnapshotKeyRef.current === h.presentKey)
@@ -1053,7 +1275,7 @@ export default function App() {
       clearTimeout(updateTimer);
       clearInterval(timer);
     };
-  }, [loadCatalogAndGallery, handleCheckUpdate]);
+  }, [loadCatalogAndGallery, handleCheckUpdate, getActiveTab]);
 
   // Listen for live AI Agent MCP activity
   useEffect(() => {
@@ -1753,19 +1975,34 @@ export default function App() {
   latestSnapshotRef.current = currentSnapshot;
   latestSnapshotKeyRef.current = currentSnapshotKey;
 
-  const syncHistoryFlags = useCallback((activeKey: string) => {
-    const h = historyRef.current;
-    if (!h) {
-      setCanUndo(false);
-      setCanRedo(false);
-      setIsDocDirty(false);
-      return;
-    }
-    setCanUndo(h.past.length > 0 || activeKey !== h.presentKey);
-    setCanRedo(h.future.length > 0);
-    setIsDocDirty(
-      savedDocKeyRef.current !== null && activeKey !== savedDocKeyRef.current
-    );
+  const syncHistoryFlags = useCallback((activeKey?: string) => {
+    const activeId = activeTabIdRef.current;
+    const metas: DocumentTabMeta[] = tabsRef.current.map((tab) => {
+      const isActive = tab.id === activeId;
+      const key =
+        isActive && activeKey !== undefined
+          ? activeKey
+          : tab.currentKey ?? tab.history?.presentKey ?? null;
+      const h = tab.history;
+      const canUndo = h
+        ? h.past.length > 0 || (key !== null && key !== h.presentKey)
+        : false;
+      const canRedo = h ? h.future.length > 0 : false;
+      const dirty = tab.savedKey !== null && key !== tab.savedKey;
+      return {
+        id: tab.id,
+        path: tab.path,
+        fileName: tab.fileName,
+        dirty,
+        canUndo,
+        canRedo,
+      };
+    });
+    setTabs(metas);
+    const active = metas.find((meta) => meta.id === activeId) ?? null;
+    setCanUndo(active?.canUndo ?? false);
+    setCanRedo(active?.canRedo ?? false);
+    setIsDocDirty(active?.dirty ?? false);
   }, []);
 
   const applySnapshot = useCallback((rawSnap: EditorSnapshot, precomputedKey?: string) => {
@@ -1806,46 +2043,149 @@ export default function App() {
     setInpaintStrength(snap.inpaintStrength);
     setInpaintInvertMask(snap.inpaintInvertMask);
     setInpaintMaskFeather(snap.inpaintMaskFeather);
+    setHistoryApplySeq((n) => n + 1);
   }, []);
 
-  const resetHistoryTo = useCallback(
-    (snap: EditorSnapshot) => {
-      if (historyTimerRef.current !== null) {
-        window.clearTimeout(historyTimerRef.current);
-        historyTimerRef.current = null;
+  const captureTabUi = useCallback((tab: DocumentTab) => {
+    tab.mode = modeRef.current;
+    tab.createTab = createTabRef.current;
+    if (sidebarScrollRef.current) {
+      tab.sidebarScrollTop = sidebarScrollRef.current.scrollTop;
+    }
+    tab.promptCursor = captureCursorState(promptTextareaRef.current);
+    tab.negativeCursor = captureCursorState(negativeTextareaRef.current);
+  }, []);
+
+  const restoreTabUi = useCallback((tab: DocumentTab) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (activeTabIdRef.current !== tab.id) return;
+        if (sidebarScrollRef.current) {
+          sidebarScrollRef.current.scrollTop = tab.sidebarScrollTop;
+        }
+        restoreCursorState(promptTextareaRef.current, tab.promptCursor);
+        restoreCursorState(negativeTextareaRef.current, tab.negativeCursor);
+      });
+    });
+  }, []);
+
+  const flushActiveHistory = useCallback(() => {
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    const tab = getActiveTab();
+    if (!tab) return;
+    captureTabUi(tab);
+    const h = tab.history;
+    if (h) {
+      const latestKey = latestSnapshotKeyRef.current;
+      tab.currentKey = latestKey;
+      if (!isApplyingHistoryRef.current && latestKey !== h.presentKey) {
+        const nextPast = [...h.past, cloneSnapshot(h.present)];
+        if (nextPast.length > MAX_EDITOR_HISTORY) {
+          nextPast.shift();
+        }
+        h.past = nextPast;
+        h.present = cloneSnapshot(latestSnapshotRef.current);
+        h.presentKey = latestKey;
+        h.future = [];
       }
-      const cloned = cloneSnapshot(snap);
-      const key = JSON.stringify(cloned);
-      historyRef.current = {
-        past: [],
-        present: cloned,
-        presentKey: key,
-        future: [],
-      };
-      savedDocKeyRef.current = key;
+    }
+    isApplyingHistoryRef.current = false;
+    bootBaselinePendingRef.current = false;
+    syncHistoryFlags();
+  }, [captureTabUi, getActiveTab, syncHistoryFlags]);
+
+  const loadTabIntoEditor = useCallback(
+    (tab: DocumentTab) => {
+      if (!tab.history) return;
+      isApplyingHistoryRef.current = true;
       bootBaselinePendingRef.current = false;
-      applySnapshot(cloned, key);
-      syncHistoryFlags(key);
+      setMode(tab.mode);
+      setCreateTab(tab.createTab);
+      applySnapshot(tab.history.present, tab.history.presentKey);
+      tab.currentKey = tab.history.presentKey;
+      syncHistoryFlags(tab.history.presentKey);
+      restoreTabUi(tab);
     },
-    [applySnapshot, syncHistoryFlags]
+    [applySnapshot, restoreTabUi, syncHistoryFlags]
   );
 
-  // Track edits in debounced undo/redo history
+  const switchToTab = useCallback(
+    (tabId: string) => {
+      if (tabId === activeTabIdRef.current) return;
+      const target = tabsRef.current.find((tab) => tab.id === tabId);
+      if (!target) return;
+      flushActiveHistory();
+      activeTabIdRef.current = tabId;
+      setActiveTabId(tabId);
+      loadTabIntoEditor(target);
+    },
+    [flushActiveHistory, loadTabIntoEditor]
+  );
+
+  const appendAndActivateTab = useCallback(
+    (tab: DocumentTab) => {
+      flushActiveHistory();
+      tabsRef.current = [...tabsRef.current, tab];
+      activeTabIdRef.current = tab.id;
+      setActiveTabId(tab.id);
+      loadTabIntoEditor(tab);
+    },
+    [flushActiveHistory, loadTabIntoEditor]
+  );
+
+  const cycleTab = useCallback(
+    (delta: number) => {
+      const list = tabsRef.current;
+      if (list.length < 2) return;
+      const idx = list.findIndex((tab) => tab.id === activeTabIdRef.current);
+      if (idx < 0) return;
+      const next = list[(idx + delta + list.length) % list.length];
+      if (next) switchToTab(next.id);
+    },
+    [switchToTab]
+  );
+
+  const reorderTabs = useCallback(
+    (fromId: string, toId: string) => {
+      if (fromId === toId) return;
+      const list = tabsRef.current;
+      const fromIdx = list.findIndex((tab) => tab.id === fromId);
+      const toIdx = list.findIndex((tab) => tab.id === toId);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const next = [...list];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      tabsRef.current = next;
+      syncHistoryFlags();
+    },
+    [syncHistoryFlags]
+  );
+
+  // Track edits in debounced undo/redo history for the active tab
   useEffect(() => {
     const snap = cloneSnapshot(currentSnapshot);
     const key = currentSnapshotKey;
+    const tab = getActiveTab();
+    if (!tab) return;
 
-    if (!historyRef.current) {
-      historyRef.current = {
+    if (!tab.history) {
+      tab.history = {
         past: [],
         present: snap,
         presentKey: key,
         future: [],
       };
-      savedDocKeyRef.current = key;
+      tab.savedKey = key;
+      tab.currentKey = key;
       syncHistoryFlags(key);
       return;
     }
+
+    const h = tab.history;
+    tab.currentKey = key;
 
     if (isApplyingHistoryRef.current) {
       isApplyingHistoryRef.current = false;
@@ -1856,14 +2196,15 @@ export default function App() {
     // Initial config/catalog boot defaults settle into a clean untouched baseline
     if (bootBaselinePendingRef.current) {
       bootBaselinePendingRef.current = false;
-      historyRef.current.present = snap;
-      historyRef.current.presentKey = key;
-      savedDocKeyRef.current = key;
+      h.present = snap;
+      h.presentKey = key;
+      tab.savedKey = key;
+      tab.currentKey = key;
       syncHistoryFlags(key);
       return;
     }
 
-    if (key === historyRef.current.presentKey) {
+    if (key === h.presentKey) {
       if (historyTimerRef.current !== null) {
         window.clearTimeout(historyTimerRef.current);
         historyTimerRef.current = null;
@@ -1873,7 +2214,7 @@ export default function App() {
     }
 
     // User made a new edit: clear redo stack immediately and update dirty/undo flags
-    historyRef.current.future = [];
+    h.future = [];
     syncHistoryFlags(key);
 
     if (historyTimerRef.current !== null) {
@@ -1881,19 +2222,25 @@ export default function App() {
     }
     historyTimerRef.current = window.setTimeout(() => {
       historyTimerRef.current = null;
-      const h = historyRef.current;
-      if (!h) return;
+      const currentTab = tabsRef.current.find((item) => item.id === tab.id);
+      const currentHistory = currentTab?.history;
+      if (!currentTab || !currentHistory) return;
       const latestKey = latestSnapshotKeyRef.current;
-      if (latestKey === h.presentKey) return;
-      const nextPast = [...h.past, h.present];
+      if (latestKey === currentHistory.presentKey) return;
+      const nextPast = [...currentHistory.past, currentHistory.present];
       if (nextPast.length > MAX_EDITOR_HISTORY) {
         nextPast.shift();
       }
-      h.past = nextPast;
-      h.present = cloneSnapshot(latestSnapshotRef.current);
-      h.presentKey = latestKey;
-      h.future = [];
-      syncHistoryFlags(latestKey);
+      currentHistory.past = nextPast;
+      currentHistory.present = cloneSnapshot(latestSnapshotRef.current);
+      currentHistory.presentKey = latestKey;
+      currentHistory.future = [];
+      currentTab.currentKey = latestKey;
+      if (activeTabIdRef.current === currentTab.id) {
+        syncHistoryFlags(latestKey);
+      } else {
+        syncHistoryFlags();
+      }
     }, HISTORY_DEBOUNCE_MS);
   }, [
     currentSnapshot,
@@ -1901,6 +2248,8 @@ export default function App() {
     catalog,
     selectedModelKey,
     prompt,
+    historyApplySeq,
+    getActiveTab,
     syncHistoryFlags,
   ]);
 
@@ -1913,8 +2262,9 @@ export default function App() {
   }, []);
 
   const handleUndo = useCallback(() => {
-    const h = historyRef.current;
-    if (!h) return;
+    const tab = getActiveTab();
+    const h = tab?.history;
+    if (!tab || !h) return;
     if (historyTimerRef.current !== null) {
       window.clearTimeout(historyTimerRef.current);
       historyTimerRef.current = null;
@@ -1925,6 +2275,7 @@ export default function App() {
     if (latestKey !== h.presentKey) {
       // Uncommitted edit in debounce window: push it to future and restore present
       h.future = [...h.future, latestSnap];
+      tab.currentKey = h.presentKey;
       applySnapshot(h.present, h.presentKey);
       syncHistoryFlags(h.presentKey);
       return;
@@ -1937,13 +2288,15 @@ export default function App() {
     h.future = [...h.future, h.present];
     h.present = prev;
     h.presentKey = prevKey;
+    tab.currentKey = prevKey;
     applySnapshot(prev, prevKey);
     syncHistoryFlags(prevKey);
-  }, [applySnapshot, syncHistoryFlags]);
+  }, [applySnapshot, getActiveTab, syncHistoryFlags]);
 
   const handleRedo = useCallback(() => {
-    const h = historyRef.current;
-    if (!h || h.future.length === 0) return;
+    const tab = getActiveTab();
+    const h = tab?.history;
+    if (!tab || !h || h.future.length === 0) return;
     if (historyTimerRef.current !== null) {
       window.clearTimeout(historyTimerRef.current);
       historyTimerRef.current = null;
@@ -1958,20 +2311,23 @@ export default function App() {
     h.past = nextPast;
     h.present = next;
     h.presentKey = nextKey;
+    tab.currentKey = nextKey;
     applySnapshot(next, nextKey);
     syncHistoryFlags(nextKey);
-  }, [applySnapshot, syncHistoryFlags]);
+  }, [applySnapshot, getActiveTab, syncHistoryFlags]);
 
-  const buildSngtooDocument = useCallback((): SngtooDocument => {
-    const snap = latestSnapshotRef.current;
-    const model = parsedCatalog.models.find(
-      (m) => m.key === snap.selectedModelKey
-    );
-    return {
-      format: "sngtoo",
-      version: 1,
-      savedAt: new Date().toISOString(),
-      mode: mode === "gallery" ? "create" : mode,
+  const buildSngtooDocument = useCallback(
+    (snapArg?: EditorSnapshot, modeArg?: WorkspaceMode): SngtooDocument => {
+      const snap = snapArg ?? latestSnapshotRef.current;
+      const docMode = modeArg ?? modeRef.current;
+      const model = parsedCatalog.models.find(
+        (m) => m.key === snap.selectedModelKey
+      );
+      return {
+        format: "sngtoo",
+        version: 1,
+        savedAt: new Date().toISOString(),
+        mode: docMode === "gallery" ? "create" : docMode,
       modelName: model?.label ?? "",
       modelKey: snap.selectedModelKey,
       family: model?.family ?? "any",
@@ -2002,21 +2358,20 @@ export default function App() {
       controlPreprocessor: snap.controlPreprocessor,
       cannyLow: snap.cannyLow,
       cannyHigh: snap.cannyHigh,
-      inpaintStrength: snap.inpaintStrength,
-      inpaintInvertMask: snap.inpaintInvertMask,
-      inpaintMaskFeather: snap.inpaintMaskFeather,
-    };
-  }, [parsedCatalog.models, mode]);
+        inpaintStrength: snap.inpaintStrength,
+        inpaintInvertMask: snap.inpaintInvertMask,
+        inpaintMaskFeather: snap.inpaintMaskFeather,
+      };
+    },
+    [parsedCatalog.models]
+  );
 
-  const handleNewDocument = useCallback(() => {
-    setShowFileMenu(false);
-    setDocPath(null);
-    setDocFileName(null);
+  const buildBlankSnapshot = useCallback((): EditorSnapshot => {
     const cur = latestSnapshotRef.current;
     const model =
       parsedCatalog.models.find((m) => m.key === cur.selectedModelKey) ??
       parsedCatalog.models[0];
-    const nextSnap: EditorSnapshot = {
+    return {
       ...cloneSnapshot(cur),
       selectedModelKey: model?.key ?? cur.selectedModelKey,
       slotOverrides: {},
@@ -2053,47 +2408,37 @@ export default function App() {
       inpaintInvertMask: false,
       inpaintMaskFeather: 8,
     };
-    // Keep previous state on undo stack so an accidental Ctrl+N is recoverable via Ctrl+Z
-    if (historyTimerRef.current !== null) {
-      window.clearTimeout(historyTimerRef.current);
-      historyTimerRef.current = null;
-    }
-    const cloned = cloneSnapshot(nextSnap);
-    const nextKey = JSON.stringify(cloned);
-    const h = historyRef.current;
-    if (h && latestSnapshotKeyRef.current !== nextKey) {
-      const prevSnap = cloneSnapshot(latestSnapshotRef.current);
-      const nextPast = [...h.past, prevSnap];
-      if (nextPast.length > MAX_EDITOR_HISTORY) nextPast.shift();
-      h.past = nextPast;
-      h.present = cloned;
-      h.presentKey = nextKey;
-      h.future = [];
-      savedDocKeyRef.current = nextKey;
-      applySnapshot(cloned, nextKey);
-      syncHistoryFlags(nextKey);
-    } else {
-      resetHistoryTo(cloned);
-    }
+  }, [parsedCatalog.models, config?.vaeTiling]);
+
+  const handleNewDocument = useCallback(() => {
+    setShowFileMenu(false);
+    const nextSnap = buildBlankSnapshot();
+    const history = makeTabHistory(nextSnap);
+    const tab = createDocumentTab({
+      mode: "create",
+      createTab: "prompt",
+      history,
+      savedKey: history.presentKey,
+      currentKey: history.presentKey,
+    });
+    appendAndActivateTab(tab);
     showApplyFeedback(t.docCreated);
   }, [
-    parsedCatalog.models,
-    config?.vaeTiling,
-    applySnapshot,
-    syncHistoryFlags,
-    resetHistoryTo,
+    buildBlankSnapshot,
+    appendAndActivateTab,
     showApplyFeedback,
     t.docCreated,
   ]);
 
-  const openSngtooFromPath = useCallback(
-    async (path: string) => {
-      try {
-        setShowFileMenu(false);
-        const loaded = await api.readSngtooFile(path);
-        const d = loaded.data;
-        const cur = latestSnapshotRef.current;
-
+  const buildSnapshotFromDocument = useCallback(
+    (
+      d: Partial<SngtooDocument> & Record<string, unknown>,
+      cur: EditorSnapshot
+    ): {
+      snapshot: EditorSnapshot;
+      docMode: WorkspaceMode;
+      modelMissingName: string | null;
+    } => {
         // Resolve model by exact key first, then exact label, then substring match
         let resolvedModelKey = cur.selectedModelKey;
         let matchedModel = false;
@@ -2280,21 +2625,62 @@ export default function App() {
               : cur.inpaintMaskFeather,
         };
 
+        let docMode: WorkspaceMode = modeRef.current;
         if (
           d.mode === "create" ||
           d.mode === "img2img" ||
           d.mode === "inpaint" ||
           d.mode === "refine"
         ) {
-          setMode(d.mode);
-        } else if (mode === "gallery") {
-          setMode("create");
+          docMode = d.mode;
+        } else if (docMode === "gallery") {
+          docMode = "create";
         }
 
-        setDocPath(loaded.path);
-        setDocFileName(loaded.fileName);
+        return {
+          snapshot: nextSnap,
+          docMode,
+          modelMissingName,
+        };
+      },
+    [parsedCatalog.models, parsedCatalog.loras]
+  );
+
+  const openSngtooFromPath = useCallback(
+    async (path: string) => {
+      try {
+        setShowFileMenu(false);
+        const norm = normalizeFilePath(path);
+        const existing = tabsRef.current.find(
+          (tab) => tab.path && normalizeFilePath(tab.path) === norm
+        );
+        if (existing) {
+          switchToTab(existing.id);
+          return;
+        }
+        const loaded = await api.readSngtooFile(path);
+        const existingAfter = tabsRef.current.find(
+          (tab) =>
+            tab.path && normalizeFilePath(tab.path) === normalizeFilePath(loaded.path)
+        );
+        if (existingAfter) {
+          switchToTab(existingAfter.id);
+          return;
+        }
+        const { snapshot, docMode, modelMissingName } =
+          buildSnapshotFromDocument(loaded.data, latestSnapshotRef.current);
+        const history = makeTabHistory(snapshot);
+        const tab = createDocumentTab({
+          path: loaded.path,
+          fileName: loaded.fileName,
+          history,
+          savedKey: history.presentKey,
+          currentKey: history.presentKey,
+          mode: docMode,
+          createTab: "prompt",
+        });
+        appendAndActivateTab(tab);
         pushRecentFile(loaded.path);
-        resetHistoryTo(nextSnap);
 
         if (modelMissingName) {
           showApplyFeedback(
@@ -2309,12 +2695,11 @@ export default function App() {
       }
     },
     [
-      parsedCatalog.models,
-      parsedCatalog.loras,
-      mode,
+      appendAndActivateTab,
+      buildSnapshotFromDocument,
       pushRecentFile,
-      resetHistoryTo,
       showApplyFeedback,
+      switchToTab,
       t.applyModelMissing,
       t.docOpened,
     ]
@@ -2325,8 +2710,9 @@ export default function App() {
     setShowFileMenu(false);
     docDialogOpenRef.current = true;
     try {
-      const defaultDir = docPath
-        ? parentDirFromPath(docPath)
+      const active = getActiveTab();
+      const defaultDir = active?.path
+        ? parentDirFromPath(active.path)
         : config?.outputDir ?? null;
       const picked = await api.pickSngtooOpenPath(defaultDir);
       if (!picked) return;
@@ -2336,60 +2722,409 @@ export default function App() {
     } finally {
       docDialogOpenRef.current = false;
     }
-  }, [docPath, config?.outputDir, openSngtooFromPath]);
+  }, [config?.outputDir, getActiveTab, openSngtooFromPath]);
 
-  const handleSaveDocument = useCallback(
-    async (saveAs = false) => {
-      if (savingDoc || docDialogOpenRef.current) return;
+  const saveDocumentTab = useCallback(
+    async (tabId: string, saveAs = false): Promise<boolean> => {
+      const tab = tabsRef.current.find((item) => item.id === tabId);
+      if (!tab) return false;
+      if (savingDocRef.current || docDialogOpenRef.current) return false;
       setShowFileMenu(false);
       docDialogOpenRef.current = true;
+      savingDocRef.current = true;
       setSavingDoc(true);
       try {
-        let targetPath = saveAs ? null : docPath;
+        let targetPath = saveAs ? null : tab.path;
         if (!targetPath) {
-          const defaultDir = docPath
-            ? parentDirFromPath(docPath)
+          const defaultDir = tab.path
+            ? parentDirFromPath(tab.path)
             : config?.outputDir ?? null;
-          const defaultName = docFileName ?? "Untitled.sngtoo";
+          const defaultName = tab.fileName ?? "Untitled.sngtoo";
           targetPath = await api.pickSngtooSavePath(defaultName, defaultDir);
-          if (!targetPath) return;
+          if (!targetPath) return false;
         }
-        const savedKey = latestSnapshotKeyRef.current;
-        const payload = buildSngtooDocument();
+        const isActive = tab.id === activeTabIdRef.current;
+        const snap = isActive
+          ? latestSnapshotRef.current
+          : tab.history?.present ?? latestSnapshotRef.current;
+        const savedKey = isActive
+          ? latestSnapshotKeyRef.current
+          : tab.history?.presentKey ?? JSON.stringify(snap);
+        const tabMode = isActive ? modeRef.current : tab.mode;
+        const payload = buildSngtooDocument(snap, tabMode);
         const saved = await api.writeSngtooFile(targetPath, payload);
-        setDocPath(saved.path);
-        setDocFileName(saved.fileName);
+        tab.path = saved.path;
+        tab.fileName = saved.fileName;
+        tab.savedKey = savedKey;
+        if (!isActive && tab.history) {
+          tab.currentKey = tab.history.presentKey;
+        } else if (isActive) {
+          tab.currentKey = latestSnapshotKeyRef.current;
+        }
         pushRecentFile(saved.path);
-        savedDocKeyRef.current = savedKey;
-        syncHistoryFlags(latestSnapshotKeyRef.current);
+        syncHistoryFlags(
+          activeTabIdRef.current === tab.id
+            ? latestSnapshotKeyRef.current
+            : undefined
+        );
         showApplyFeedback(t.docSaved.replace("{name}", saved.fileName));
+        return true;
       } catch (e) {
         setErrorMsg(String(e));
+        return false;
       } finally {
         docDialogOpenRef.current = false;
+        savingDocRef.current = false;
         setSavingDoc(false);
       }
     },
     [
-      savingDoc,
-      docPath,
-      docFileName,
-      config?.outputDir,
       buildSngtooDocument,
+      config?.outputDir,
       pushRecentFile,
-      syncHistoryFlags,
       showApplyFeedback,
+      syncHistoryFlags,
       t.docSaved,
     ]
   );
 
+  const handleSaveDocument = useCallback(
+    (saveAs = false) => saveDocumentTab(activeTabIdRef.current, saveAs),
+    [saveDocumentTab]
+  );
+
+  const closeTabNow = useCallback(
+    (tabId: string) => {
+      const list = tabsRef.current;
+      const idx = list.findIndex((tab) => tab.id === tabId);
+      if (idx < 0) return;
+      const tab = list[idx];
+      const activeId = activeTabIdRef.current;
+      const isActive = tab.id === activeId;
+      if (isActive && historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+        historyTimerRef.current = null;
+      }
+      const currentKey = isActive
+        ? latestSnapshotKeyRef.current
+        : tab.currentKey ?? tab.history?.presentKey ?? null;
+      const dirty = tab.savedKey !== null && currentKey !== tab.savedKey;
+      const draftSnapshot = isActive
+        ? latestSnapshotRef.current
+        : tab.history?.present ?? null;
+      const closed: ClosedTabEntry = {
+        path: tab.path,
+        fileName: tab.fileName,
+        mode: isActive ? modeRef.current : tab.mode,
+        createTab: isActive ? createTabRef.current : tab.createTab,
+        dirty,
+        draft:
+          !tab.path && draftSnapshot
+            ? cloneSnapshot(draftSnapshot)
+            : undefined,
+      };
+      closedTabsRef.current = [...closedTabsRef.current, closed].slice(
+        -MAX_CLOSED_TABS
+      );
+      const remaining = list.filter((item) => item.id !== tabId);
+      if (remaining.length === 0) {
+        const history = makeTabHistory(buildBlankSnapshot());
+        const fresh = createDocumentTab({
+          mode: "create",
+          createTab: "prompt",
+          history,
+          savedKey: history.presentKey,
+          currentKey: history.presentKey,
+        });
+        tabsRef.current = [fresh];
+        activeTabIdRef.current = fresh.id;
+        setActiveTabId(fresh.id);
+        loadTabIntoEditor(fresh);
+        return;
+      }
+      tabsRef.current = remaining;
+      if (isActive) {
+        const nextTab = remaining[Math.min(idx, remaining.length - 1)];
+        activeTabIdRef.current = nextTab.id;
+        setActiveTabId(nextTab.id);
+        loadTabIntoEditor(nextTab);
+      } else {
+        syncHistoryFlags();
+      }
+    },
+    [
+      buildBlankSnapshot,
+      loadTabIntoEditor,
+      syncHistoryFlags,
+    ]
+  );
+
+  const requestCloseTab = useCallback(
+    (tabId: string) => {
+      setShowFileMenu(false);
+      const tab = tabsRef.current.find((item) => item.id === tabId);
+      if (!tab) return;
+      const isActive = tab.id === activeTabIdRef.current;
+      const key = isActive
+        ? latestSnapshotKeyRef.current
+        : tab.currentKey ?? tab.history?.presentKey ?? null;
+      const dirty = tab.savedKey !== null && key !== tab.savedKey;
+      if (dirty) {
+        setCloseConfirmTabId(tabId);
+        return;
+      }
+      closeTabNow(tabId);
+    },
+    [closeTabNow]
+  );
+
+  const reopenClosedTab = useCallback(async () => {
+    const entry = closedTabsRef.current[closedTabsRef.current.length - 1];
+    if (!entry) return;
+    closedTabsRef.current = closedTabsRef.current.slice(0, -1);
+    setShowFileMenu(false);
+    try {
+      if (entry.path) {
+        const norm = normalizeFilePath(entry.path);
+        const existing = tabsRef.current.find(
+          (tab) => tab.path && normalizeFilePath(tab.path) === norm
+        );
+        if (existing) {
+          switchToTab(existing.id);
+          return;
+        }
+        const loaded = await api.readSngtooFile(entry.path);
+        const { snapshot, docMode, modelMissingName } =
+          buildSnapshotFromDocument(loaded.data, latestSnapshotRef.current);
+        const history = makeTabHistory(snapshot);
+        const tab = createDocumentTab({
+          path: loaded.path,
+          fileName: loaded.fileName,
+          history,
+          savedKey: history.presentKey,
+          currentKey: history.presentKey,
+          mode: docMode,
+          createTab: entry.createTab,
+        });
+        appendAndActivateTab(tab);
+        if (modelMissingName) {
+          showApplyFeedback(
+            t.applyModelMissing.replace("{model}", modelMissingName),
+            true
+          );
+        }
+      } else if (entry.draft) {
+        const history = makeTabHistory(entry.draft);
+        const tab = createDocumentTab({
+          path: null,
+          fileName: null,
+          history,
+          savedKey: entry.dirty ? RESTORED_DIRTY_KEY : history.presentKey,
+          currentKey: history.presentKey,
+          mode: entry.mode,
+          createTab: entry.createTab,
+        });
+        appendAndActivateTab(tab);
+      }
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }, [
+    appendAndActivateTab,
+    buildSnapshotFromDocument,
+    showApplyFeedback,
+    switchToTab,
+    t.applyModelMissing,
+  ]);
+
+  const restoreSession = useCallback(
+    async (session: PersistedSession) => {
+      const fallback = latestSnapshotRef.current;
+      const restored: { tab: DocumentTab; index: number }[] = [];
+      for (let i = 0; i < session.tabs.length; i++) {
+        const entry = session.tabs[i];
+        const entryMode = isWorkspaceMode(entry.mode) ? entry.mode : "create";
+        const entryCreateTab = isCreateTab(entry.createTab)
+          ? entry.createTab
+          : "prompt";
+        if (entry.draft) {
+          const raw = entry.draft as unknown as Record<string, unknown>;
+          const docLike: Record<string, unknown> = {
+            ...raw,
+            modelKey: raw.selectedModelKey,
+            loras: raw.selectedLoras,
+            img2imgStrength: raw.strength,
+          };
+          const { snapshot } = buildSnapshotFromDocument(
+            docLike as Partial<SngtooDocument> & Record<string, unknown>,
+            fallback
+          );
+          const history = makeTabHistory(snapshot);
+          const savedKey = entry.dirty ? RESTORED_DIRTY_KEY : history.presentKey;
+          restored.push({
+            index: i,
+            tab: createDocumentTab({
+              path: entry.path ?? null,
+              fileName:
+                entry.fileName ??
+                (entry.path ? fileNameFromPath(entry.path) : null),
+              history,
+              savedKey,
+              currentKey: history.presentKey,
+              mode: entryMode,
+              createTab: entryCreateTab,
+            }),
+          });
+        } else if (entry.path) {
+          try {
+            const loaded = await api.readSngtooFile(entry.path);
+            const { snapshot } = buildSnapshotFromDocument(
+              loaded.data,
+              fallback
+            );
+            const history = makeTabHistory(snapshot);
+            restored.push({
+              index: i,
+              tab: createDocumentTab({
+                path: loaded.path,
+                fileName: loaded.fileName,
+                history,
+                savedKey: history.presentKey,
+                currentKey: history.presentKey,
+                mode: entryMode,
+                createTab: entryCreateTab,
+              }),
+            });
+          } catch {
+            // Missing or unreadable file: skip this tab on restore.
+          }
+        }
+      }
+      if (restored.length === 0) return;
+      const activeNow = getActiveTab();
+      const hasActiveEdits = activeNow
+        ? activeNow.path !== null ||
+          Boolean(
+            activeNow.history &&
+              (activeNow.history.past.length > 0 ||
+                activeNow.history.future.length > 0 ||
+                latestSnapshotKeyRef.current !== activeNow.savedKey)
+          )
+        : false;
+      const chosen =
+        restored.find((entry) => entry.index === session.activeIndex) ??
+        restored[0];
+      if (!hasActiveEdits) {
+        tabsRef.current = restored.map((entry) => entry.tab);
+        activeTabIdRef.current = chosen.tab.id;
+        setActiveTabId(chosen.tab.id);
+        loadTabIntoEditor(chosen.tab);
+      } else {
+        tabsRef.current = [
+          ...tabsRef.current,
+          ...restored.map((entry) => entry.tab),
+        ];
+        syncHistoryFlags();
+      }
+    },
+    [
+      buildSnapshotFromDocument,
+      getActiveTab,
+      loadTabIntoEditor,
+      syncHistoryFlags,
+    ]
+  );
+
+  useEffect(() => {
+    if (!catalog || sessionRestoreStartedRef.current) return;
+    sessionRestoreStartedRef.current = true;
+    const pending = pendingSessionRef.current;
+    pendingSessionRef.current = null;
+    void (async () => {
+      try {
+        if (pending) await restoreSession(pending);
+      } finally {
+        setSessionRestoreDone(true);
+      }
+    })();
+  }, [catalog, restoreSession]);
+
+  const buildPersistedSession = useCallback((): PersistedSession => {
+    const activeId = activeTabIdRef.current;
+    const persistedTabs: PersistedSessionTab[] = tabsRef.current.map((tab) => {
+      const isActive = tab.id === activeId;
+      const currentKey = isActive
+        ? latestSnapshotKeyRef.current
+        : tab.currentKey ?? tab.history?.presentKey ?? null;
+      const dirty = tab.savedKey !== null && currentKey !== tab.savedKey;
+      const snapshot = isActive
+        ? latestSnapshotRef.current
+        : tab.history?.present ?? null;
+      const needsDraft = !tab.path || dirty;
+      return {
+        path: tab.path,
+        fileName: tab.fileName,
+        mode: isActive ? modeRef.current : tab.mode,
+        createTab: isActive ? createTabRef.current : tab.createTab,
+        dirty,
+        ...(needsDraft && snapshot ? { draft: cloneSnapshot(snapshot) } : {}),
+      };
+    });
+    return {
+      version: 1,
+      tabs: persistedTabs,
+      activeIndex: Math.max(
+        0,
+        tabsRef.current.findIndex((tab) => tab.id === activeId)
+      ),
+    };
+  }, []);
+
+  const persistSession = useCallback(() => {
+    try {
+      localStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify(buildPersistedSession())
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [buildPersistedSession]);
+
+  useEffect(() => {
+    if (!sessionRestoreDone) return;
+    const timer = window.setTimeout(() => persistSession(), 300);
+    return () => window.clearTimeout(timer);
+  }, [
+    sessionRestoreDone,
+    currentSnapshotKey,
+    activeTabId,
+    tabs,
+    mode,
+    createTab,
+    persistSession,
+  ]);
+
+  useEffect(() => {
+    const onUnload = () => {
+      if (sessionRestoreDoneRef.current) persistSession();
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, [persistSession]);
+
   // Open a .sngtoo file passed via OS launch argument once catalog is ready
   useEffect(() => {
-    if (!catalog || !pendingLaunchFile) return;
+    if (!catalog || !sessionRestoreDone || !pendingLaunchFile) return;
     const launchPath = pendingLaunchFile;
     setPendingLaunchFile(null);
     void openSngtooFromPath(launchPath);
-  }, [catalog, pendingLaunchFile, openSngtooFromPath]);
+  }, [
+    catalog,
+    sessionRestoreDone,
+    pendingLaunchFile,
+    openSngtooFromPath,
+  ]);
 
   // Open a .sngtoo file dropped onto the window from Windows Explorer
   const openSngtooFromPathRef = useRef(openSngtooFromPath);
@@ -2428,7 +3163,11 @@ export default function App() {
       const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
       const key = e.key.toLowerCase();
       const modalOpen =
-        showSettings || showMcp || showUpdateModal || lightboxOpen;
+        showSettings ||
+        showMcp ||
+        showUpdateModal ||
+        lightboxOpen ||
+        Boolean(closeConfirmTabId);
 
       if (mod && e.key === "Enter") {
         if (modalOpen) return;
@@ -2448,6 +3187,18 @@ export default function App() {
         if (modalOpen) return;
         e.preventDefault();
         handleNewDocument();
+      } else if (mod && key === "w") {
+        if (modalOpen) return;
+        e.preventDefault();
+        requestCloseTab(activeTabIdRef.current);
+      } else if (mod && key === "tab") {
+        if (modalOpen) return;
+        e.preventDefault();
+        cycleTab(e.shiftKey ? -1 : 1);
+      } else if (mod && key === "t" && e.shiftKey) {
+        if (modalOpen) return;
+        e.preventDefault();
+        void reopenClosedTab();
       } else if (mod && key === "z" && !e.shiftKey) {
         if (modalOpen || e.defaultPrevented) return;
         const target = e.target as HTMLElement | null;
@@ -2479,6 +3230,10 @@ export default function App() {
         e.preventDefault();
         handleRedo();
       } else if (e.key === "Escape") {
+        if (closeConfirmTabId) {
+          setCloseConfirmTabId(null);
+          return;
+        }
         const hadPopover =
           showComponents ||
           showPresets ||
@@ -2523,6 +3278,9 @@ export default function App() {
     handleNewDocument,
     handleUndo,
     handleRedo,
+    requestCloseTab,
+    cycleTab,
+    reopenClosedTab,
     mode,
     activeItem,
     previewB64,
@@ -2530,6 +3288,7 @@ export default function App() {
     lightboxOpen,
     showSettings,
     showUpdateModal,
+    closeConfirmTabId,
     showComponents,
     showPresets,
     showMcp,
@@ -3108,9 +3867,9 @@ export default function App() {
           </span>
         </div>
 
-        {/* Active .sngtoo Document Pill + File Menu + Undo/Redo/Save */}
-        <div className="flex h-full items-center gap-1 border-l border-white/8 pl-2">
-          <div ref={fileMenuRef} className="relative flex items-center">
+        {/* File Menu + Document Tabs */}
+        <div className="flex h-full min-w-0 items-center gap-1 border-l border-white/8 pl-2">
+          <div ref={fileMenuRef} className="relative flex shrink-0 items-center">
             <button
               type="button"
               onClick={() => {
@@ -3121,31 +3880,15 @@ export default function App() {
               }}
               aria-haspopup="menu"
               aria-expanded={showFileMenu}
-              title={
-                docPath
-                  ? `${docPath}${isDocDirty ? ` (${t.unsavedChanges})` : ""}`
-                  : `${t.untitledDoc}${isDocDirty ? ` (${t.unsavedChanges})` : ""}`
-              }
-              className={`inline-flex h-6 max-w-[240px] items-center gap-1.5 rounded-md px-2 text-xs transition ${
+              title={t.fileMenu}
+              className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs transition ${
                 showFileMenu
                   ? "bg-white/10 text-white"
                   : "text-zinc-300 hover:bg-white/6 hover:text-white"
               }`}
             >
               <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-400/90" />
-              <span
-                className={`truncate ${
-                  docPath ? "font-medium text-zinc-100" : "italic text-zinc-300"
-                }`}
-              >
-                {docFileName ?? t.untitledDoc}
-              </span>
-              {isDocDirty && (
-                <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
-                  title={t.unsavedChanges}
-                />
-              )}
+              <span className="font-medium">{t.fileMenu}</span>
               <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
             </button>
 
@@ -3177,6 +3920,32 @@ export default function App() {
                     {t.docOpen}
                   </span>
                   <span className="font-mono text-2xs text-zinc-500">Ctrl+O</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => requestCloseTab(activeTabIdRef.current)}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <X className="h-3.5 w-3.5 text-zinc-400" />
+                    {t.closeTab}
+                  </span>
+                  <span className="font-mono text-2xs text-zinc-500">Ctrl+W</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void reopenClosedTab()}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
+                    {t.reopenClosed}
+                  </span>
+                  <span className="font-mono text-2xs text-zinc-500">
+                    Ctrl+Shift+T
+                  </span>
                 </button>
                 <div className="my-1 border-t border-white/8" />
                 <button
@@ -3245,43 +4014,96 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
 
-          <span className="mx-0.5 h-3.5 w-px bg-white/8" />
-
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={!canUndo}
-            title={t.undoAction}
-            aria-label={t.undoAction}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={!canRedo}
-            title={t.redoAction}
-            aria-label={t.redoAction}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSaveDocument(false)}
-            disabled={savingDoc}
-            title={t.saveShortcutHint}
-            aria-label={t.saveShortcutHint}
-            className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition disabled:opacity-40 ${
-              isDocDirty
-                ? "text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200"
-                : "text-zinc-400 hover:bg-white/8 hover:text-white"
-            }`}
-          >
-            <Save className="h-3.5 w-3.5" />
-          </button>
+        {/* Document Tabs */}
+        <div
+          role="tablist"
+          aria-label="Documents"
+          className="flex h-full min-w-0 max-w-[62%] items-center gap-0.5 overflow-x-auto overflow-y-hidden border-l border-white/8 pl-1.5 pr-1"
+        >
+          {tabs.map((tab) => {
+            const selected = tab.id === activeTabId;
+            const label = tab.fileName ?? t.untitledDoc;
+            return (
+              <div
+                key={tab.id}
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                draggable
+                onDragStart={(e) => {
+                  setDraggingTabId(tab.id);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", tab.id);
+                }}
+                onDragEnd={() => setDraggingTabId(null)}
+                onDragOver={(e) => {
+                  if (draggingTabId && draggingTabId !== tab.id) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const from =
+                    e.dataTransfer.getData("text/plain") || draggingTabId;
+                  if (from) reorderTabs(from, tab.id);
+                  setDraggingTabId(null);
+                }}
+                onClick={() => switchToTab(tab.id)}
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    requestCloseTab(tab.id);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    switchToTab(tab.id);
+                  }
+                }}
+                title={`${tab.path ?? t.untitledDoc}${
+                  tab.dirty ? ` (${t.unsavedChanges})` : ""
+                }`}
+                className={`group flex h-[26px] max-w-[180px] shrink-0 cursor-default items-center gap-1.5 rounded-md border px-2 text-xs whitespace-nowrap transition ${
+                  selected
+                    ? "border-indigo-400/40 bg-indigo-500/15 text-zinc-100"
+                    : "border-transparent bg-white/[0.03] text-zinc-400 hover:bg-white/8 hover:text-zinc-200"
+                } ${draggingTabId === tab.id ? "opacity-50" : ""}`}
+              >
+                <FileText
+                  className={`h-3 w-3 shrink-0 ${
+                    tab.path ? "text-indigo-300" : "text-zinc-500"
+                  }`}
+                />
+                <span
+                  className={`truncate ${tab.path ? "font-medium" : "italic"}`}
+                >
+                  {label}
+                </span>
+                {tab.dirty && (
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
+                    title={t.unsavedChanges}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    requestCloseTab(tab.id);
+                  }}
+                  title={t.closeTab}
+                  aria-label={`${t.closeTab}: ${label}`}
+                  className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-zinc-500 transition hover:bg-white/10 hover:text-zinc-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
         </div>
 
         {/* Uninterrupted drag region */}
@@ -3319,6 +4141,75 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Document Toolbar (Undo / Redo / Save / Save As + status) */}
+      <div className="flex h-[30px] shrink-0 select-none items-center gap-1 border-b border-white/8 bg-[#0d0f14] px-3">
+        <button
+          type="button"
+          onClick={handleUndo}
+          disabled={!canUndo}
+          title={t.undoAction}
+          aria-label={t.undoAction}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+        >
+          <Undo2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={handleRedo}
+          disabled={!canRedo}
+          title={t.redoAction}
+          aria-label={t.redoAction}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+        >
+          <Redo2 className="h-3.5 w-3.5" />
+        </button>
+        <span className="mx-0.5 h-3.5 w-px bg-white/8" />
+        <button
+          type="button"
+          onClick={() => void handleSaveDocument(false)}
+          disabled={savingDoc}
+          title={t.saveShortcutHint}
+          aria-label={t.saveShortcutHint}
+          className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs transition disabled:opacity-40 ${
+            isDocDirty
+              ? "text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200"
+              : "text-zinc-400 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Save className="h-3.5 w-3.5" />
+          <span>{t.docSave}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleSaveDocument(true)}
+          disabled={savingDoc}
+          title={`${t.docSaveAs} (Ctrl+Shift+S)`}
+          aria-label={t.docSaveAs}
+          className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:opacity-40"
+        >
+          <Save className="h-3.5 w-3.5" />
+          <span>{t.docSaveAs}</span>
+        </button>
+        <span className="mx-1 h-3.5 w-px bg-white/8" />
+        <span
+          className={`truncate text-xs ${
+            savingDoc
+              ? "text-zinc-400"
+              : isDocDirty
+              ? "text-indigo-300"
+              : "text-zinc-500"
+          }`}
+        >
+          {savingDoc
+            ? t.saving
+            : isDocDirty
+            ? t.unsavedChanges
+            : docPath
+            ? t.allChangesSaved
+            : ""}
+        </span>
+      </div>
 
       {/* Body: Mode Rail + Context Sidebar + Workspace */}
       <div className="flex min-h-0 flex-1">
@@ -3648,7 +4539,10 @@ export default function App() {
             )}
 
             {/* Panel Content */}
-            <div className="flex-1 space-y-3.5 overflow-y-auto p-3.5">
+            <div
+              ref={sidebarScrollRef}
+              className="flex-1 space-y-3.5 overflow-y-auto p-3.5"
+            >
               {errorMsg && (
                 <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">
                   <span className="flex-1 break-words">{errorMsg}</span>
@@ -6240,6 +7134,72 @@ export default function App() {
           </button>
         </div>
       </footer>
+
+      {closeConfirmTabId && (() => {
+        const targetMeta = tabs.find((tab) => tab.id === closeConfirmTabId);
+        const targetName = targetMeta?.fileName ?? t.untitledDoc;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+            onClick={() => {
+              if (!savingDoc) setCloseConfirmTabId(null);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t.closeConfirmTitle}
+              onClick={(e) => e.stopPropagation()}
+              className="w-[380px] rounded-xl border border-white/12 bg-[#161922] p-4 shadow-2xl"
+            >
+              <div className="text-sm font-semibold text-zinc-100">
+                {t.closeConfirmTitle}
+              </div>
+              <div className="mt-2 text-xs leading-relaxed text-zinc-400">
+                {t.closeConfirmMessage.replace("{name}", targetName)}
+              </div>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={savingDoc}
+                  onClick={() => setCloseConfirmTabId(null)}
+                  className="rounded-md px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/8 hover:text-white disabled:opacity-50"
+                >
+                  {t.closeConfirmCancel}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingDoc}
+                  onClick={() => {
+                    const id = closeConfirmTabId;
+                    setCloseConfirmTabId(null);
+                    closeTabNow(id);
+                  }}
+                  className="rounded-md px-3 py-1.5 text-xs text-red-300 transition hover:bg-red-500/20 hover:text-red-200 disabled:opacity-50"
+                >
+                  {t.closeConfirmDiscard}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingDoc}
+                  onClick={() => {
+                    const id = closeConfirmTabId;
+                    void saveDocumentTab(id, false).then((ok) => {
+                      if (ok) {
+                        setCloseConfirmTabId(null);
+                        closeTabNow(id);
+                      }
+                    });
+                  }}
+                  className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
+                >
+                  {savingDoc ? t.saving : t.closeConfirmSave}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {showSettings && config && (
         <SettingsModal
