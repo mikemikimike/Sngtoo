@@ -38,6 +38,7 @@ export interface TranslationDict {
   saveShortcutHint: string;
   unsavedChanges: string;
   fileMenu: string;
+  documentTabs: string;
   closeTab: string;
   reopenClosed: string;
   saving: string;
@@ -367,6 +368,7 @@ const en: TranslationDict = {
   saveShortcutHint: "Save (Ctrl+S)",
   unsavedChanges: "Unsaved changes",
   fileMenu: "File",
+  documentTabs: "Document tabs",
   closeTab: "Close tab",
   reopenClosed: "Reopen closed tab",
   saving: "Saving...",
@@ -682,6 +684,7 @@ const zhTW: TranslationDict = {
   saveShortcutHint: "儲存 (Ctrl+S)",
   unsavedChanges: "有未儲存的變更",
   fileMenu: "檔案",
+  documentTabs: "文件分頁",
   closeTab: "關閉分頁",
   reopenClosed: "重新開啟關閉的分頁",
   saving: "儲存中...",
@@ -997,6 +1000,7 @@ const ja: TranslationDict = {
   saveShortcutHint: "保存 (Ctrl+S)",
   unsavedChanges: "未保存の変更があります",
   fileMenu: "ファイル",
+  documentTabs: "ドキュメントタブ",
   closeTab: "タブを閉じる",
   reopenClosed: "閉じたタブを再度開く",
   saving: "保存中...",

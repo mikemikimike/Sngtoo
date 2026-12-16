@@ -196,6 +196,22 @@ interface TabCursorState {
   focused: boolean;
 }
 
+interface TabAttachments {
+  draftSourceMode: DraftSourceMode;
+  uploadedDraftUrl: string | null;
+  draftCanvasDataUrl: string | null;
+  controlUseSeparate: boolean;
+  separateControlUrl: string | null;
+  processedControlUrl: string | null;
+  refImages: string[];
+  inpaintBaseSrc: string | null;
+  inpaintBaseDataUrl: string | null;
+  inpaintMaskDataUrl: string | null;
+  inpaintPadding: OutpaintPadding;
+  inpaintHasExpansion: boolean;
+  inpaintExportDims: { w: number; h: number } | null;
+}
+
 interface DocumentTab {
   id: string;
   path: string | null;
@@ -208,6 +224,7 @@ interface DocumentTab {
   sidebarScrollTop: number;
   promptCursor: TabCursorState | null;
   negativeCursor: TabCursorState | null;
+  attachments: TabAttachments;
 }
 
 interface DocumentTabMeta {
@@ -256,6 +273,35 @@ function createDocumentTabId(): string {
   return `tab-${Date.now()}-${nextDocumentTabSeq++}`;
 }
 
+function createDefaultAttachments(): TabAttachments {
+  return {
+    draftSourceMode: "image",
+    uploadedDraftUrl: null,
+    draftCanvasDataUrl: null,
+    controlUseSeparate: false,
+    separateControlUrl: null,
+    processedControlUrl: null,
+    refImages: [],
+    inpaintBaseSrc: null,
+    inpaintBaseDataUrl: null,
+    inpaintMaskDataUrl: null,
+    inpaintPadding: { top: 0, bottom: 0, left: 0, right: 0 },
+    inpaintHasExpansion: false,
+    inpaintExportDims: null,
+  };
+}
+
+function cloneAttachments(att: TabAttachments): TabAttachments {
+  return {
+    ...att,
+    refImages: [...att.refImages],
+    inpaintPadding: { ...att.inpaintPadding },
+    inpaintExportDims: att.inpaintExportDims
+      ? { ...att.inpaintExportDims }
+      : null,
+  };
+}
+
 function createDocumentTab(init: Partial<DocumentTab> = {}): DocumentTab {
   const history = init.history ?? null;
   return {
@@ -270,11 +316,17 @@ function createDocumentTab(init: Partial<DocumentTab> = {}): DocumentTab {
     sidebarScrollTop: init.sidebarScrollTop ?? 0,
     promptCursor: init.promptCursor ?? null,
     negativeCursor: init.negativeCursor ?? null,
+    attachments: init.attachments
+      ? cloneAttachments(init.attachments)
+      : createDefaultAttachments(),
   };
 }
 
 function normalizeFilePath(path: string): string {
-  return path.replace(/\\/g, "/").toLowerCase();
+  const normalized = path.replace(/\\/g, "/");
+  return /^[a-zA-Z]:\//.test(normalized)
+    ? normalized.toLowerCase()
+    : normalized;
 }
 
 function isWorkspaceMode(v: unknown): v is WorkspaceMode {
@@ -627,6 +679,22 @@ export default function App() {
     w: number;
     h: number;
   } | null>(null);
+  const attachmentsRef = useRef<TabAttachments>(createDefaultAttachments());
+  attachmentsRef.current = {
+    draftSourceMode,
+    uploadedDraftUrl,
+    draftCanvasDataUrl,
+    controlUseSeparate,
+    separateControlUrl,
+    processedControlUrl,
+    refImages,
+    inpaintBaseSrc,
+    inpaintBaseDataUrl,
+    inpaintMaskDataUrl,
+    inpaintPadding,
+    inpaintHasExpansion,
+    inpaintExportDims,
+  };
 
   // Optional Enhance passes (Create mode)
   const [hires, setHires] = useState<HiresOptions>({
@@ -745,6 +813,11 @@ export default function App() {
     },
   ]);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  const draggingTabIdRef = useRef<string | null>(null);
+  const setDraggingTab = useCallback((id: string | null) => {
+    draggingTabIdRef.current = id;
+    setDraggingTabId(id);
+  }, []);
   const closedTabsRef = useRef<ClosedTabEntry[]>([]);
   const [closeConfirmTabId, setCloseConfirmTabId] = useState<string | null>(
     null
@@ -1219,12 +1292,17 @@ export default function App() {
       .getConfig()
       .then((c) => {
         if (!alive) return;
-        const h = getActiveTab()?.history ?? null;
-        if (
-          !h ||
-          (h.past.length === 0 && latestSnapshotKeyRef.current === h.presentKey)
-        ) {
-          bootBaselinePendingRef.current = true;
+        if (!sessionRestoreStartedRef.current) {
+          const activeTab = getActiveTab();
+          const h = activeTab?.history ?? null;
+          if (
+            !activeTab?.path &&
+            (!h ||
+              (h.past.length === 0 &&
+                latestSnapshotKeyRef.current === h.presentKey))
+          ) {
+            bootBaselinePendingRef.current = true;
+          }
         }
         setConfig(c);
         setVaeTiling(Boolean(c.vaeTiling));
@@ -2046,6 +2124,23 @@ export default function App() {
     setHistoryApplySeq((n) => n + 1);
   }, []);
 
+  const applyAttachments = useCallback((att: TabAttachments) => {
+    const next = cloneAttachments(att);
+    setDraftSourceMode(next.draftSourceMode);
+    setUploadedDraftUrl(next.uploadedDraftUrl);
+    setDraftCanvasDataUrl(next.draftCanvasDataUrl);
+    setControlUseSeparate(next.controlUseSeparate);
+    setSeparateControlUrl(next.separateControlUrl);
+    setProcessedControlUrl(next.processedControlUrl);
+    setRefImages(next.refImages);
+    setInpaintBaseSrc(next.inpaintBaseSrc);
+    setInpaintBaseDataUrl(next.inpaintBaseDataUrl);
+    setInpaintMaskDataUrl(next.inpaintMaskDataUrl);
+    setInpaintPadding(next.inpaintPadding);
+    setInpaintHasExpansion(next.inpaintHasExpansion);
+    setInpaintExportDims(next.inpaintExportDims);
+  }, []);
+
   const captureTabUi = useCallback((tab: DocumentTab) => {
     tab.mode = modeRef.current;
     tab.createTab = createTabRef.current;
@@ -2054,6 +2149,7 @@ export default function App() {
     }
     tab.promptCursor = captureCursorState(promptTextareaRef.current);
     tab.negativeCursor = captureCursorState(negativeTextareaRef.current);
+    tab.attachments = cloneAttachments(attachmentsRef.current);
   }, []);
 
   const restoreTabUi = useCallback((tab: DocumentTab) => {
@@ -2104,12 +2200,13 @@ export default function App() {
       bootBaselinePendingRef.current = false;
       setMode(tab.mode);
       setCreateTab(tab.createTab);
+      applyAttachments(tab.attachments);
       applySnapshot(tab.history.present, tab.history.presentKey);
       tab.currentKey = tab.history.presentKey;
       syncHistoryFlags(tab.history.presentKey);
       restoreTabUi(tab);
     },
-    [applySnapshot, restoreTabUi, syncHistoryFlags]
+    [applyAttachments, applySnapshot, restoreTabUi, syncHistoryFlags]
   );
 
   const switchToTab = useCallback(
@@ -2743,30 +2840,28 @@ export default function App() {
           targetPath = await api.pickSngtooSavePath(defaultName, defaultDir);
           if (!targetPath) return false;
         }
-        const isActive = tab.id === activeTabIdRef.current;
-        const snap = isActive
+        const wasActive = tab.id === activeTabIdRef.current;
+        const snap = wasActive
           ? latestSnapshotRef.current
           : tab.history?.present ?? latestSnapshotRef.current;
-        const savedKey = isActive
+        const savedKey = wasActive
           ? latestSnapshotKeyRef.current
           : tab.history?.presentKey ?? JSON.stringify(snap);
-        const tabMode = isActive ? modeRef.current : tab.mode;
+        const tabMode = wasActive ? modeRef.current : tab.mode;
         const payload = buildSngtooDocument(snap, tabMode);
         const saved = await api.writeSngtooFile(targetPath, payload);
         tab.path = saved.path;
         tab.fileName = saved.fileName;
         tab.savedKey = savedKey;
-        if (!isActive && tab.history) {
-          tab.currentKey = tab.history.presentKey;
-        } else if (isActive) {
+        const stillActive = tab.id === activeTabIdRef.current;
+        if (stillActive) {
           tab.currentKey = latestSnapshotKeyRef.current;
+          syncHistoryFlags(latestSnapshotKeyRef.current);
+        } else {
+          tab.currentKey = tab.history?.presentKey ?? savedKey;
+          syncHistoryFlags();
         }
         pushRecentFile(saved.path);
-        syncHistoryFlags(
-          activeTabIdRef.current === tab.id
-            ? latestSnapshotKeyRef.current
-            : undefined
-        );
         showApplyFeedback(t.docSaved.replace("{name}", saved.fileName));
         return true;
       } catch (e) {
@@ -2819,7 +2914,7 @@ export default function App() {
         createTab: isActive ? createTabRef.current : tab.createTab,
         dirty,
         draft:
-          !tab.path && draftSnapshot
+          (!tab.path || dirty) && draftSnapshot
             ? cloneSnapshot(draftSnapshot)
             : undefined,
       };
@@ -2893,6 +2988,22 @@ export default function App() {
           switchToTab(existing.id);
           return;
         }
+      }
+      if (entry.draft) {
+        const history = makeTabHistory(entry.draft);
+        const tab = createDocumentTab({
+          path: entry.path,
+          fileName:
+            entry.fileName ??
+            (entry.path ? fileNameFromPath(entry.path) : null),
+          history,
+          savedKey: entry.dirty ? RESTORED_DIRTY_KEY : history.presentKey,
+          currentKey: history.presentKey,
+          mode: entry.mode,
+          createTab: entry.createTab,
+        });
+        appendAndActivateTab(tab);
+      } else if (entry.path) {
         const loaded = await api.readSngtooFile(entry.path);
         const { snapshot, docMode, modelMissingName } =
           buildSnapshotFromDocument(loaded.data, latestSnapshotRef.current);
@@ -2913,20 +3024,11 @@ export default function App() {
             true
           );
         }
-      } else if (entry.draft) {
-        const history = makeTabHistory(entry.draft);
-        const tab = createDocumentTab({
-          path: null,
-          fileName: null,
-          history,
-          savedKey: entry.dirty ? RESTORED_DIRTY_KEY : history.presentKey,
-          currentKey: history.presentKey,
-          mode: entry.mode,
-          createTab: entry.createTab,
-        });
-        appendAndActivateTab(tab);
       }
     } catch (e) {
+      closedTabsRef.current = [...closedTabsRef.current, entry].slice(
+        -MAX_CLOSED_TABS
+      );
       setErrorMsg(String(e));
     }
   }, [
@@ -2941,6 +3043,16 @@ export default function App() {
     async (session: PersistedSession) => {
       const fallback = latestSnapshotRef.current;
       const restored: { tab: DocumentTab; index: number }[] = [];
+      const restoredPaths = new Set<string>();
+      let missingModelName: string | null = null;
+      const pushRestored = (index: number, tab: DocumentTab) => {
+        if (tab.path) {
+          const norm = normalizeFilePath(tab.path);
+          if (restoredPaths.has(norm)) return;
+          restoredPaths.add(norm);
+        }
+        restored.push({ index, tab });
+      };
       for (let i = 0; i < session.tabs.length; i++) {
         const entry = session.tabs[i];
         const entryMode = isWorkspaceMode(entry.mode) ? entry.mode : "create";
@@ -2952,18 +3064,25 @@ export default function App() {
           const docLike: Record<string, unknown> = {
             ...raw,
             modelKey: raw.selectedModelKey,
+            modelName:
+              typeof raw.selectedModelKey === "string"
+                ? raw.selectedModelKey
+                : undefined,
             loras: raw.selectedLoras,
             img2imgStrength: raw.strength,
           };
-          const { snapshot } = buildSnapshotFromDocument(
+          const { snapshot, modelMissingName } = buildSnapshotFromDocument(
             docLike as Partial<SngtooDocument> & Record<string, unknown>,
             fallback
           );
+          if (!missingModelName && modelMissingName) {
+            missingModelName = modelMissingName;
+          }
           const history = makeTabHistory(snapshot);
           const savedKey = entry.dirty ? RESTORED_DIRTY_KEY : history.presentKey;
-          restored.push({
-            index: i,
-            tab: createDocumentTab({
+          pushRestored(
+            i,
+            createDocumentTab({
               path: entry.path ?? null,
               fileName:
                 entry.fileName ??
@@ -2973,19 +3092,22 @@ export default function App() {
               currentKey: history.presentKey,
               mode: entryMode,
               createTab: entryCreateTab,
-            }),
-          });
+            })
+          );
         } else if (entry.path) {
           try {
             const loaded = await api.readSngtooFile(entry.path);
-            const { snapshot } = buildSnapshotFromDocument(
+            const { snapshot, modelMissingName } = buildSnapshotFromDocument(
               loaded.data,
               fallback
             );
+            if (!missingModelName && modelMissingName) {
+              missingModelName = modelMissingName;
+            }
             const history = makeTabHistory(snapshot);
-            restored.push({
-              index: i,
-              tab: createDocumentTab({
+            pushRestored(
+              i,
+              createDocumentTab({
                 path: loaded.path,
                 fileName: loaded.fileName,
                 history,
@@ -2993,8 +3115,8 @@ export default function App() {
                 currentKey: history.presentKey,
                 mode: entryMode,
                 createTab: entryCreateTab,
-              }),
-            });
+              })
+            );
           } catch {
             // Missing or unreadable file: skip this tab on restore.
           }
@@ -3002,36 +3124,62 @@ export default function App() {
       }
       if (restored.length === 0) return;
       const activeNow = getActiveTab();
-      const hasActiveEdits = activeNow
-        ? activeNow.path !== null ||
-          Boolean(
-            activeNow.history &&
-              (activeNow.history.past.length > 0 ||
-                activeNow.history.future.length > 0 ||
-                latestSnapshotKeyRef.current !== activeNow.savedKey)
-          )
-        : false;
+      const hasActiveEdits =
+        tabsRef.current.length > 1 ||
+        (activeNow
+          ? activeNow.path !== null ||
+            Boolean(
+              activeNow.history &&
+                (activeNow.history.past.length > 0 ||
+                  activeNow.history.future.length > 0 ||
+                  latestSnapshotKeyRef.current !== activeNow.savedKey)
+            )
+          : false);
       const chosen =
         restored.find((entry) => entry.index === session.activeIndex) ??
         restored[0];
       if (!hasActiveEdits) {
+        bootBaselinePendingRef.current = false;
         tabsRef.current = restored.map((entry) => entry.tab);
         activeTabIdRef.current = chosen.tab.id;
         setActiveTabId(chosen.tab.id);
         loadTabIntoEditor(chosen.tab);
       } else {
-        tabsRef.current = [
-          ...tabsRef.current,
-          ...restored.map((entry) => entry.tab),
-        ];
+        bootBaselinePendingRef.current = false;
+        const existingPaths = new Set(
+          tabsRef.current
+            .filter((tab) => tab.path !== null)
+            .map((tab) => normalizeFilePath(tab.path as string))
+        );
+        const additions = restored.filter((entry) => {
+          if (!entry.tab.path) return true;
+          const norm = normalizeFilePath(entry.tab.path);
+          if (existingPaths.has(norm)) return false;
+          existingPaths.add(norm);
+          return true;
+        });
+        if (additions.length > 0) {
+          tabsRef.current = [
+            ...tabsRef.current,
+            ...additions.map((entry) => entry.tab),
+          ];
+        }
         syncHistoryFlags();
+      }
+      if (missingModelName) {
+        showApplyFeedback(
+          t.applyModelMissing.replace("{model}", missingModelName),
+          true
+        );
       }
     },
     [
       buildSnapshotFromDocument,
       getActiveTab,
       loadTabIntoEditor,
+      showApplyFeedback,
       syncHistoryFlags,
+      t.applyModelMissing,
     ]
   );
 
@@ -3127,8 +3275,6 @@ export default function App() {
   ]);
 
   // Open a .sngtoo file dropped onto the window from Windows Explorer
-  const openSngtooFromPathRef = useRef(openSngtooFromPath);
-  openSngtooFromPathRef.current = openSngtooFromPath;
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -3139,7 +3285,8 @@ export default function App() {
           p.toLowerCase().endsWith(".sngtoo")
         );
         if (sngtooPath) {
-          void openSngtooFromPathRef.current(sngtooPath);
+          // Queue through the same catalog/session gate as launch args.
+          setPendingLaunchFile(sngtooPath);
         }
       })
       .then((fn) => {
@@ -3231,7 +3378,7 @@ export default function App() {
         handleRedo();
       } else if (e.key === "Escape") {
         if (closeConfirmTabId) {
-          setCloseConfirmTabId(null);
+          if (!savingDocRef.current) setCloseConfirmTabId(null);
           return;
         }
         const hadPopover =
@@ -4019,7 +4166,7 @@ export default function App() {
         {/* Document Tabs */}
         <div
           role="tablist"
-          aria-label="Documents"
+          aria-label={t.documentTabs}
           className="flex h-full min-w-0 max-w-[62%] items-center gap-0.5 overflow-x-auto overflow-y-hidden border-l border-white/8 pl-1.5 pr-1"
         >
           {tabs.map((tab) => {
@@ -4033,13 +4180,14 @@ export default function App() {
                 tabIndex={selected ? 0 : -1}
                 draggable
                 onDragStart={(e) => {
-                  setDraggingTabId(tab.id);
+                  setDraggingTab(tab.id);
                   e.dataTransfer.effectAllowed = "move";
                   e.dataTransfer.setData("text/plain", tab.id);
                 }}
-                onDragEnd={() => setDraggingTabId(null)}
+                onDragEnd={() => setDraggingTab(null)}
                 onDragOver={(e) => {
-                  if (draggingTabId && draggingTabId !== tab.id) {
+                  const draggingId = draggingTabIdRef.current;
+                  if (draggingId && draggingId !== tab.id) {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
                   }
@@ -4047,9 +4195,10 @@ export default function App() {
                 onDrop={(e) => {
                   e.preventDefault();
                   const from =
-                    e.dataTransfer.getData("text/plain") || draggingTabId;
+                    e.dataTransfer.getData("text/plain") ||
+                    draggingTabIdRef.current;
                   if (from) reorderTabs(from, tab.id);
-                  setDraggingTabId(null);
+                  setDraggingTab(null);
                 }}
                 onClick={() => switchToTab(tab.id)}
                 onMouseDown={(e) => {
