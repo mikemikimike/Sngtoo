@@ -88,6 +88,7 @@ export interface TranslationDict {
   promptHelpToggleComment: string;
   promptHelpGenerate: string;
   promptHelpWeight: string;
+  promptHelpWeightShortcut: string;
   promptPlaceholderAnima: string;
   promptPlaceholderSdxl: string;
   promptPlaceholderInpaint: string;
@@ -499,6 +500,7 @@ const en: TranslationDict = {
   promptHelpToggleComment: "Toggle // comment on current or selected lines",
   promptHelpGenerate: "Generate now, or add to queue while busy",
   promptHelpWeight: "Adjust tag emphasis, e.g. (eyes:1.2) or (blur:0.8)",
+  promptHelpWeightShortcut: "Increase or decrease the weight of selected text by 0.05",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "Describe what should replace the painted area...",
@@ -897,6 +899,7 @@ const zhTW: TranslationDict = {
   promptHelpToggleComment: "快速註解／取消註解目前行或選取行",
   promptHelpGenerate: "立即算圖，算圖中會自動加入佇列",
   promptHelpWeight: "括號權重調整，例：(eyes:1.2)、(blur:0.8)",
+  promptHelpWeightShortcut: "將選取文字的權重增加或減少 0.05",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "描述要替換塗抹區域的內容...",
@@ -1295,6 +1298,7 @@ const ja: TranslationDict = {
   promptHelpToggleComment: "現在行または選択行の // コメントを切り替え",
   promptHelpGenerate: "すぐに生成。生成中はキューに追加",
   promptHelpWeight: "重み付け構文：例 (eyes:1.2) / (blur:0.8)",
+  promptHelpWeightShortcut: "選択したテキストの重みを 0.05 ずつ増減",
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting...",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "マスク領域に描く内容を入力...",

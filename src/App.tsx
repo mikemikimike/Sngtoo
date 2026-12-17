@@ -5015,6 +5015,14 @@ export default function App() {
                                     {t.promptHelpWeight}
                                   </span>
                                 </li>
+                                <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                  <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                    Ctrl + ↑ / ↓
+                                  </span>
+                                  <span className="text-zinc-400">
+                                    {t.promptHelpWeightShortcut}
+                                  </span>
+                                </li>
                               </ul>
                             </div>
                           )}
