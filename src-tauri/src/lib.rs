@@ -1,7 +1,9 @@
+pub mod civitai;
 pub mod commands;
 pub mod config;
 pub mod detailer;
 pub mod engine;
+pub mod lora;
 pub mod mcp;
 pub mod pipeline;
 pub mod png_meta;
@@ -85,6 +87,12 @@ pub fn run() {
             commands::set_mcp_enabled,
             commands::get_catalog,
             commands::refresh_catalog,
+            commands::get_lora_index,
+            commands::get_lora_thumbnail,
+            commands::set_lora_favorite,
+            commands::set_lora_cover,
+            commands::get_lora_civitai_info,
+            commands::open_external_url,
             commands::submit_generation,
             commands::poll_job,
             commands::cancel_job,

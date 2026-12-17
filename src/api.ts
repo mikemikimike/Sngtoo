@@ -2,8 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppConfig,
   CatalogResponse,
+  CivitaiInfo,
   GalleryItem,
   GenerateRequest,
+  LoraIndex,
   McpInfo,
   ModelStatus,
   PollJobResponse,
@@ -29,6 +31,18 @@ export const api = {
     invoke<McpInfo>("set_mcp_enabled", { enabled }),
   getCatalog: () => invoke<CatalogResponse>("get_catalog"),
   refreshCatalog: () => invoke<CatalogResponse>("refresh_catalog"),
+  getLoraIndex: (force = false) =>
+    invoke<LoraIndex>("get_lora_index", { force }),
+  getLoraThumbnail: (path: string) =>
+    invoke<string | null>("get_lora_thumbnail", { path }),
+  setLoraFavorite: (path: string, favorite: boolean) =>
+    invoke<string[]>("set_lora_favorite", { path, favorite }),
+  setLoraCover: (path: string, coverPath: string | null) =>
+    invoke<void>("set_lora_cover", { path, coverPath }),
+  getLoraCivitaiInfo: (path: string) =>
+    invoke<CivitaiInfo | null>("get_lora_civitai_info", { path }),
+  openExternalUrl: (url: string) =>
+    invoke<void>("open_external_url", { url }),
   submitGeneration: (req: GenerateRequest) =>
     invoke<{ id: string; status: string }>("submit_generation", { req }),
   pollJob: (jobId: string) => invoke<PollJobResponse>("poll_job", { jobId }),

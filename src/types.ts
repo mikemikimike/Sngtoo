@@ -79,6 +79,22 @@ export interface AppConfig {
   clipOnCpu: boolean;
   flashAttn: boolean;
   vaeTiling?: boolean;
+  loraFavorites?: string[];
+  loraRecent?: LoraRecentEntry[];
+  loraCovers?: Record<string, string>;
+  civitaiEnabled?: boolean;
+}
+
+export interface CivitaiInfo {
+  modelId: number;
+  modelVersionId: number;
+  modelName: string;
+  versionName: string;
+  baseModel?: string | null;
+  trainedWords: string[];
+  images: string[];
+  pageUrl: string;
+  nsfw: boolean;
 }
 
 export type CircularMode = "none" | "both" | "x" | "y";
@@ -129,6 +145,37 @@ export interface LoraInfo {
   name: string;
   path: string;
   display_path?: string;
+}
+
+export interface LoraIndexEntry {
+  name: string;
+  path: string;
+  displayPath: string;
+  relativePath: string;
+  folder: string;
+  baseModel: "anima" | "illustrious" | "sdxl" | "sd1" | "unknown" | string;
+  sizeBytes: number;
+  modified: string;
+  modifiedTs: number;
+  triggers: string[];
+  outputName?: string | null;
+  hasThumbnail: boolean;
+  thumbnailSource?: string | null;
+  missing: boolean;
+  favorite: boolean;
+  lastUsed?: number | null;
+}
+
+export interface LoraIndex {
+  entries: LoraIndexEntry[];
+  scannedAt: string;
+  fromCache: boolean;
+  roots: string[];
+}
+
+export interface LoraRecentEntry {
+  path: string;
+  usedAt: number;
 }
 
 export interface UpscalerInfo {

@@ -1,5 +1,14 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoraRecent {
+    pub path: String,
+    #[serde(default)]
+    pub used_at: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +47,18 @@ pub struct AppConfig {
     pub flash_attn: bool,
     #[serde(default)]
     pub vae_tiling: bool,
+    /// Favorite LoRA paths/keys shown with a star in the LoRA browser.
+    #[serde(default)]
+    pub lora_favorites: Vec<String>,
+    /// Recently used LoRAs, most recent first.
+    #[serde(default)]
+    pub lora_recent: Vec<LoraRecent>,
+    /// Optional user-specified cover image path keyed by normalized LoRA path.
+    #[serde(default)]
+    pub lora_covers: HashMap<String, String>,
+    /// Allow fetching LoRA metadata, preview images, and links from Civitai.
+    #[serde(default = "default_true")]
+    pub civitai_enabled: bool,
 }
 
 fn default_true() -> bool {
@@ -143,6 +164,10 @@ impl AppConfig {
             clip_on_cpu: false,
             flash_attn: true,
             vae_tiling: false,
+            lora_favorites: Vec::new(),
+            lora_recent: Vec::new(),
+            lora_covers: HashMap::new(),
+            civitai_enabled: true,
         }
     }
 

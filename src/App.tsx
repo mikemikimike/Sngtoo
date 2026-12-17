@@ -76,6 +76,9 @@ import {
 import { GalleryMasonry } from "./components/GalleryMasonry";
 import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
+import { LoraWeightInput } from "./components/LoraWeightInput";
+import { LoraBrowser } from "./components/LoraBrowser";
+import { fetchCivitaiInfo } from "./utils/civitai";
 import {
   SettingsModal,
   type UpdateStatus,
@@ -97,6 +100,7 @@ import {
   type GenerateRequest,
   type GenerationMeta,
   type HiresOptions,
+  type LoraIndexEntry,
   type LoraSelection,
   type ModelStatus,
   type PromptLayer,
@@ -502,71 +506,6 @@ const DEFAULT_SCHEDULERS = [
   "ays",
 ];
 
-function LoraWeightInput({
-  value,
-  onChange,
-}: {
-  value: number;
-  onChange: (next: number) => void;
-}) {
-  const [text, setText] = useState(() => value.toFixed(2));
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => {
-    if (!focused) {
-      setText(value.toFixed(2));
-    }
-  }, [value, focused]);
-
-  const commit = (raw: string) => {
-    const parsed = Number.parseFloat(raw.trim());
-    if (Number.isFinite(parsed)) {
-      const clamped = Math.round(Math.min(3, Math.max(-3, parsed)) * 100) / 100;
-      onChange(clamped);
-      setText(clamped.toFixed(2));
-    } else {
-      setText(value.toFixed(2));
-    }
-  };
-
-  return (
-    <input
-      type="text"
-      inputMode="decimal"
-      aria-label="LoRA weight"
-      value={text}
-      onFocus={(e) => {
-        setFocused(true);
-        e.currentTarget.select();
-      }}
-      onChange={(e) => {
-        const nextText = e.target.value;
-        setText(nextText);
-        if (/^-?\d*\.?\d+$/.test(nextText.trim())) {
-          const parsed = Number.parseFloat(nextText);
-          if (Number.isFinite(parsed)) {
-            onChange(Math.min(3, Math.max(-3, parsed)));
-          }
-        }
-      }}
-      onBlur={() => {
-        setFocused(false);
-        commit(text);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          commit(text);
-          e.currentTarget.blur();
-        } else if (e.key === "Escape") {
-          setText(value.toFixed(2));
-          e.currentTarget.blur();
-        }
-      }}
-      className="w-14 rounded border border-white/10 bg-[#0c0d11] px-1.5 py-0.5 text-right font-mono text-xs text-indigo-300 outline-none focus:border-indigo-400/60"
-    />
-  );
-}
-
 export default function App() {
   const [mode, setMode] = useState<WorkspaceMode>("create");
   const [createTab, setCreateTab] = useState<CreateTab>("prompt");
@@ -671,9 +610,13 @@ export default function App() {
 
   // LoRAs
   const [selectedLoras, setSelectedLoras] = useState<LoraSelection[]>([]);
-  const [showLoraPicker, setShowLoraPicker] = useState(false);
-  const [loraQuery, setLoraQuery] = useState("");
-  const [loraMatchOnly, setLoraMatchOnly] = useState(true);
+  const [showLoraBrowser, setShowLoraBrowser] = useState(false);
+  const [loraEntries, setLoraEntries] = useState<LoraIndexEntry[]>([]);
+  const [loraIndexLoading, setLoraIndexLoading] = useState(false);
+  const [loraIndexError, setLoraIndexError] = useState<string | null>(null);
+  const [loraScannedAt, setLoraScannedAt] = useState<string | undefined>();
+  const [loraDisplayNames, setLoraDisplayNames] = useState<Record<string, string>>({});
+  const loraNameRequestedRef = useRef<Set<string>>(new Set());
 
   // Dedicated Img2Img / Draft / ControlNet / Reference state
   const [draftSourceMode, setDraftSourceMode] = useState<DraftSourceMode>("image");
@@ -3824,41 +3767,6 @@ export default function App() {
     }
   };
 
-  const filteredLoras = useMemo(() => {
-    const all = parsedCatalog.loras;
-    const q = loraQuery.trim().toLowerCase();
-    const fam = currentModel?.family;
-    const is29 = currentModel?.label.toLowerCase().includes("29b") ?? false;
-
-    const matchesFamily = (path: string) => {
-      const p = path.toLowerCase();
-      if (fam === "anima") {
-        if (is29 && (p.includes("anima29") || p.includes("am29"))) return true;
-        return p.includes("anima") || p.includes("am29");
-      }
-      if (fam === "sdxl") {
-        return (
-          p.includes("illustrious") ||
-          p.includes("ilxl") ||
-          p.includes("sdxl") ||
-          p.includes("pony")
-        );
-      }
-      return true;
-    };
-
-    return all
-      .filter((l) => {
-        const hay = `${l.name} ${l.display_path ?? l.path}`.toLowerCase();
-        if (q && !hay.includes(q)) return false;
-        if (loraMatchOnly && fam && (fam === "anima" || fam === "sdxl")) {
-          return matchesFamily(l.path);
-        }
-        return true;
-      })
-      .slice(0, 120);
-  }, [parsedCatalog.loras, loraQuery, loraMatchOnly, currentModel]);
-
   const filteredGallery = useMemo(() => {
     const q = gallerySearch.trim().toLowerCase();
     if (!q) return gallery;
@@ -3936,6 +3844,90 @@ export default function App() {
         : [...prev, { path, multiplier: 0.8 }]
     );
   };
+
+  const loadLoraIndex = useCallback(async (force = false) => {
+    setLoraIndexLoading(true);
+    setLoraIndexError(null);
+    try {
+      const idx = await api.getLoraIndex(force);
+      setLoraEntries(idx.entries);
+      setLoraScannedAt(idx.scannedAt);
+    } catch (e) {
+      setLoraIndexError(String(e));
+    } finally {
+      setLoraIndexLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLoraIndex(false);
+  }, [loadLoraIndex]);
+
+  const civitaiEnabled = config?.civitaiEnabled !== false;
+
+  useEffect(() => {
+    if (!civitaiEnabled) return;
+    const pending = selectedLoras.filter(
+      (l) => !loraNameRequestedRef.current.has(l.path)
+    );
+    if (pending.length === 0) return;
+    for (const l of pending) loraNameRequestedRef.current.add(l.path);
+    void (async () => {
+      for (const l of pending) {
+        const info = await fetchCivitaiInfo(l.path);
+        if (info?.modelName) {
+          setLoraDisplayNames((prev) => ({
+            ...prev,
+            [l.path]: info.modelName,
+          }));
+        }
+      }
+    })();
+  }, [selectedLoras, civitaiEnabled]);
+
+  const handleLoraFavorite = useCallback(
+    (path: string, favorite: boolean) => {
+      setLoraEntries((prev) =>
+        prev.map((e) => (e.path === path ? { ...e, favorite } : e))
+      );
+      void api.setLoraFavorite(path, favorite).catch((e) => {
+        setLoraIndexError(String(e));
+        void loadLoraIndex(false);
+      });
+    },
+    [loadLoraIndex]
+  );
+
+  const insertLoraTrigger = useCallback(
+    (trigger: string) => {
+      setPositiveLayers((prev) => {
+        const editable = [...prev]
+          .reverse()
+          .find((l) => l.enabled && !l.locked);
+        if (!editable) {
+          return [
+            ...prev,
+            createPromptLayer(t.promptLayersPositiveDefault, trigger),
+          ];
+        }
+        return prev.map((layer) => {
+          if (layer.id !== editable.id) return layer;
+          const base = layer.content.replace(/\s+$/, "");
+          return {
+            ...layer,
+            content: base ? `${base}, ${trigger}` : trigger,
+          };
+        });
+      });
+    },
+    [t.promptLayersPositiveDefault]
+  );
+
+  const loraEntryByPath = useMemo(() => {
+    const map = new Map<string, LoraIndexEntry>();
+    for (const e of loraEntries) map.set(e.path, e);
+    return map;
+  }, [loraEntries]);
 
   // Live preview vs. browsing an older image while a job is running
   const livePreviewSrc =
@@ -4986,7 +4978,10 @@ export default function App() {
                   <div className="rounded-lg border border-white/8 bg-[#0c0d11]/70 p-2.5">
                     <div className="flex items-center justify-between">
                       <button
-                        onClick={() => setShowLoraPicker((v) => !v)}
+                        onClick={() => {
+                          setShowLoraBrowser(true);
+                          if (loraEntries.length === 0) void loadLoraIndex(false);
+                        }}
                         className="flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white"
                       >
                         <Layers className="h-3.5 w-3.5 text-indigo-400" />
@@ -4995,11 +4990,6 @@ export default function App() {
                           <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 text-xs text-indigo-300">
                             {selectedLoras.length}
                           </span>
-                        )}
-                        {showLoraPicker ? (
-                          <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
                         )}
                       </button>
                       {selectedLoras.length > 0 && (
@@ -5019,17 +5009,41 @@ export default function App() {
                             .split(/[\\/]/)
                             .pop()
                             ?.replace(/\.safetensors$/i, "");
+                          const entry = loraEntryByPath.get(l.path);
+                          const missing = entry?.missing === true;
+                          const displayName =
+                            loraDisplayNames[l.path] ||
+                            entry?.outputName?.trim() ||
+                            shortName ||
+                            l.path;
                           return (
                             <div
                               key={l.path}
-                              className="rounded-md border border-white/6 bg-[#151821] px-2 py-1.5"
+                              className={`rounded-md border px-2 py-1.5 ${
+                                missing
+                                  ? "border-red-500/30 bg-red-500/5"
+                                  : "border-white/6 bg-[#151821]"
+                              }`}
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span
-                                  className="truncate text-sm text-zinc-200"
-                                  title={l.path}
+                                  className={`flex min-w-0 items-center gap-1 truncate text-sm ${
+                                    missing
+                                      ? "text-red-300 line-through"
+                                      : "text-zinc-200"
+                                  }`}
+                                  title={
+                                    missing
+                                      ? `${l.path} — ${t.loraMissingHint}`
+                                      : l.path
+                                  }
                                 >
-                                  {shortName}
+                                  {missing && (
+                                    <span className="shrink-0 text-red-400 no-underline">
+                                      ⚠
+                                    </span>
+                                  )}
+                                  <span className="truncate">{displayName}</span>
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <LoraWeightInput
@@ -5075,54 +5089,17 @@ export default function App() {
                       </div>
                     )}
 
-                    {showLoraPicker && (
-                      <div className="mt-2.5 space-y-2 border-t border-white/8 pt-2.5">
-                        <div className="flex items-center gap-1.5">
-                          <div className="relative flex-1">
-                            <Search className="pointer-events-none absolute top-1.5 left-2 h-3.5 w-3.5 text-zinc-500" />
-                            <input
-                              value={loraQuery}
-                              onChange={(e) => setLoraQuery(e.target.value)}
-                              placeholder={t.searchLoras}
-                              className="w-full rounded-md border border-white/10 bg-[#141720] py-1 pr-2 pl-7 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
-                            />
-                          </div>
-                          <button
-                            onClick={() => setLoraMatchOnly((v) => !v)}
-                            className={`rounded-md border px-2 py-1 text-xs font-medium ${
-                              loraMatchOnly
-                                ? "border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
-                                : "border-white/10 bg-white/5 text-zinc-400"
-                            }`}
-                          >
-                            {loraMatchOnly ? t.match : t.all}
-                          </button>
-                        </div>
-                        <div className="max-h-48 space-y-0.5 overflow-y-auto pr-1">
-                          {filteredLoras.map((l) => {
-                            const active = selectedLoras.some(
-                              (x) => x.path === l.path
-                            );
-                            return (
-                              <button
-                                key={l.path}
-                                onClick={() => toggleLora(l.path)}
-                                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-sm transition ${
-                                  active
-                                    ? "bg-indigo-500/20 text-indigo-200"
-                                    : "text-zinc-300 hover:bg-white/5"
-                                }`}
-                              >
-                                <span className="truncate">{l.name}</span>
-                                <span className="ml-2 shrink-0 text-xs text-zinc-500">
-                                  {l.path.split(/[\\/]/).slice(0, -1).join("/")}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowLoraBrowser(true);
+                        if (loraEntries.length === 0) void loadLoraIndex(false);
+                      }}
+                      className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-indigo-400/40 bg-indigo-500/8 px-2 py-1.5 text-xs text-indigo-200 transition hover:bg-indigo-500/15"
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      {t.loraOpenBrowser}
+                    </button>
                   </div>
 
                   {/* Dedicated Img2Img / ControlNet / Reference Controls */}
@@ -7452,6 +7429,35 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {showLoraBrowser && (
+        <LoraBrowser
+          t={t}
+          entries={loraEntries}
+          loading={loraIndexLoading}
+          error={loraIndexError}
+          scannedAt={loraScannedAt}
+          currentFamily={currentModel?.family}
+          currentModelLabel={currentModel?.label}
+          civitaiEnabled={civitaiEnabled}
+          selectedLoras={selectedLoras}
+          onToggle={toggleLora}
+          onWeightChange={(path, value) =>
+            setSelectedLoras((prev) =>
+              prev.map((x) =>
+                x.path === path ? { ...x, multiplier: value } : x
+              )
+            )
+          }
+          onRemove={(path) =>
+            setSelectedLoras((prev) => prev.filter((x) => x.path !== path))
+          }
+          onInsertTrigger={insertLoraTrigger}
+          onFavoriteChange={handleLoraFavorite}
+          onRefresh={() => void loadLoraIndex(true)}
+          onClose={() => setShowLoraBrowser(false)}
+        />
       )}
 
       {showMcp && (
