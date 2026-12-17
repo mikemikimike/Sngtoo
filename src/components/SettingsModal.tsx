@@ -62,6 +62,7 @@ interface Props {
   onInstallUpdate: () => Promise<void>;
   onClose: () => void;
   onSave: (config: AppConfig, restart: boolean) => Promise<void>;
+  onMcpEnabledChange?: (enabled: boolean) => Promise<void>;
 }
 
 export type SettingsTab = "general" | "paths" | "engine" | "mcp" | "about";
@@ -81,10 +82,12 @@ function Switch({
   checked,
   onChange,
   label,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -92,8 +95,9 @@ function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-60 ${
         checked ? "bg-indigo-500" : "bg-zinc-700"
       }`}
     >
@@ -133,6 +137,7 @@ export function SettingsModal({
   onInstallUpdate,
   onClose,
   onSave,
+  onMcpEnabledChange,
 }: Props) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
 
@@ -158,6 +163,7 @@ export function SettingsModal({
   const [newDir, setNewDir] = useState("");
   const [extraText, setExtraText] = useState(config.extraArgs.join(" "));
   const [saving, setSaving] = useState(false);
+  const [mcpBusy, setMcpBusy] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -235,6 +241,22 @@ export function SettingsModal({
     } finally {
       setSaving(false);
       setRestarting(false);
+    }
+  };
+
+  const toggleMcpEnabled = async (next: boolean) => {
+    if (mcpBusy) return;
+    const prev = draft.mcpEnabled;
+    setDraft((d) => ({ ...d, mcpEnabled: next }));
+    setError(null);
+    setMcpBusy(true);
+    try {
+      await onMcpEnabledChange?.(next);
+    } catch (e) {
+      setDraft((d) => ({ ...d, mcpEnabled: prev }));
+      setError(String(e));
+    } finally {
+      setMcpBusy(false);
     }
   };
 
@@ -441,6 +463,24 @@ export function SettingsModal({
                         ))}
                       </select>
                     </div>
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-white/8 bg-[#0e1015]">
+                  <div className="border-b border-white/6 px-4 py-3 text-sm font-semibold text-zinc-100">
+                    {t.settingsStartup}
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-4 py-3">
+                    <div className="text-sm text-zinc-200">
+                      {t.restoreSessionOnLaunch}
+                    </div>
+                    <Switch
+                      checked={draft.restoreSessionOnLaunch !== false}
+                      onChange={(v) =>
+                        setDraft({ ...draft, restoreSessionOnLaunch: v })
+                      }
+                      label={t.restoreSessionOnLaunch}
+                    />
                   </div>
                 </section>
 
@@ -781,8 +821,9 @@ export function SettingsModal({
                     </div>
                     <Switch
                       checked={draft.mcpEnabled}
-                      onChange={(v) => setDraft({ ...draft, mcpEnabled: v })}
+                      onChange={(v) => void toggleMcpEnabled(v)}
                       label={t.enableMcp}
+                      disabled={mcpBusy}
                     />
                   </div>
 

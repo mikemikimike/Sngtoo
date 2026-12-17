@@ -18,7 +18,7 @@ export function createPromptLayer(
     content,
     enabled: true,
     locked: false,
-    collapsed: false,
+    collapsed: true,
     ...patch,
   };
 }
@@ -56,6 +56,12 @@ export function normalizePromptLayers(
           : newPromptLayerId();
       while (seen.has(id)) id = newPromptLayerId();
       seen.add(id);
+      const textareaHeight =
+        typeof item.textareaHeight === "number" &&
+        Number.isFinite(item.textareaHeight) &&
+        item.textareaHeight >= 40
+          ? Math.round(item.textareaHeight)
+          : undefined;
       out.push({
         id,
         name:
@@ -65,7 +71,8 @@ export function normalizePromptLayers(
         content: typeof item.content === "string" ? item.content : "",
         enabled: item.enabled !== false,
         locked: item.locked === true,
-        collapsed: item.collapsed === true,
+        collapsed: item.collapsed !== false,
+        ...(textareaHeight !== undefined ? { textareaHeight } : {}),
       });
     }
     if (out.length > 0) return out;

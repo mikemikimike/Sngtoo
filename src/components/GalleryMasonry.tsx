@@ -1,12 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import {
-  ImagePlus,
-  Paintbrush,
-  RotateCcw,
-  Trash2,
-  Wand2,
-} from "lucide-react";
 import type { TranslationDict } from "../i18n";
 import type { GalleryItem } from "../types";
 
@@ -15,11 +8,6 @@ interface GalleryMasonryProps {
   activeId?: string | null;
   t: TranslationDict;
   onOpen: (item: GalleryItem) => void;
-  onApplySettings: (item: GalleryItem) => void;
-  onSendToImg2Img: (item: GalleryItem) => void;
-  onOpenInInpaint: (item: GalleryItem) => void;
-  onRefine: (item: GalleryItem) => void;
-  onDelete: (item: GalleryItem) => void;
   onItemContextMenu?: (item: GalleryItem, x: number, y: number) => void;
 }
 
@@ -43,11 +31,6 @@ export function GalleryMasonry({
   activeId,
   t,
   onOpen,
-  onApplySettings,
-  onSendToImg2Img,
-  onOpenInInpaint,
-  onRefine,
-  onDelete,
   onItemContextMenu,
 }: GalleryMasonryProps) {
   const innerRef = useRef<HTMLDivElement | null>(null);
@@ -138,65 +121,6 @@ export function GalleryMasonry({
                     <div className="truncate text-xs text-zinc-500">
                       {item.meta?.prompt || t.noMetadata}
                     </div>
-                  </div>
-                  <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition group-hover:opacity-100">
-                    {item.meta && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onApplySettings(item);
-                        }}
-                        className="rounded bg-black/75 p-1 text-indigo-200 backdrop-blur-sm hover:bg-indigo-500 hover:text-white"
-                        title={t.applySettings}
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSendToImg2Img(item);
-                      }}
-                      className="rounded bg-black/75 p-1 text-zinc-200 backdrop-blur-sm hover:bg-sky-500"
-                      title={t.modeImg2Img}
-                    >
-                      <ImagePlus className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenInInpaint(item);
-                      }}
-                      className="rounded bg-black/75 p-1 text-zinc-200 backdrop-blur-sm hover:bg-indigo-500"
-                      title={t.modeInpaint}
-                    >
-                      <Paintbrush className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRefine(item);
-                      }}
-                      className="rounded bg-black/75 p-1 text-zinc-200 backdrop-blur-sm hover:bg-indigo-500"
-                      title={t.modeRefine}
-                    >
-                      <Wand2 className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete(item);
-                      }}
-                      className="rounded bg-black/75 p-1 text-zinc-200 backdrop-blur-sm hover:bg-red-500"
-                      title={t.delete}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
                   </div>
                 </div>
               );

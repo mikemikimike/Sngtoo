@@ -1,4 +1,12 @@
-import { useState, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   ChevronUp,
   Copy,
@@ -14,6 +22,9 @@ import type { PromptLayer } from "../types";
 import { toggleLineComments } from "../utils/promptComments";
 import { createPromptLayer, layerSummary } from "../utils/promptLayers";
 import type { ContextMenuItem } from "./ContextMenu";
+
+const TEXTAREA_MIN_HEIGHT = 46;
+const TEXTAREA_MAX_AUTO_HEIGHT = 420;
 
 export interface PromptLayerLabels {
   add: string;
@@ -70,17 +81,111 @@ export function PromptLayersEditor({
   onOpenContextMenu,
   onFeedback,
 }: PromptLayersEditorProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    const expanded = layers.find((l) => !l.collapsed);
+    return expanded?.id ?? layers[0]?.id ?? null;
+  });
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const innerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastAutoHeightRef = useRef(0);
+  const lastWidthRef = useRef(-1);
 
   const selected =
-    layers.find((l) => l.id === selectedId) ?? layers[0] ?? null;
+    layers.find((l) => l.id === selectedId) ??
+    layers.find((l) => !l.collapsed) ??
+    layers[0] ??
+    null;
   const anyExpanded = Boolean(selected && !selected.collapsed);
+  const expandedLayer = selected && !selected.collapsed ? selected : null;
+
+  // Keep the highlighted row in sync with externally restored state
+  // (session restore, tab switch, undo/redo, applying image settings).
+  useEffect(() => {
+    const expanded = layers.find((l) => !l.collapsed);
+    if (expanded) {
+      setSelectedId(expanded.id);
+    } else if (!layers.some((l) => l.id === selectedId)) {
+      setSelectedId(layers[0]?.id ?? null);
+    }
+  }, [layers, selectedId]);
 
   const updateLayer = (id: string, patch: Partial<PromptLayer>) => {
     onChange(layers.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   };
+
+  const expandOnly = (id: string) =>
+    layers.map((l) => ({ ...l, collapsed: l.id !== id }));
+
+  const setTextareaRef = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      innerTextareaRef.current = el;
+      if (textareaRef) textareaRef.current = el;
+    },
+    [textareaRef]
+  );
+
+  const fitTextarea = useCallback(
+    (el: HTMLTextAreaElement, layer: PromptLayer) => {
+      if (layer.textareaHeight && layer.textareaHeight > 0) {
+        const height = Math.round(layer.textareaHeight);
+        el.style.height = `${height}px`;
+        lastAutoHeightRef.current = height;
+        return;
+      }
+      el.style.height = "auto";
+      const height = Math.min(
+        TEXTAREA_MAX_AUTO_HEIGHT,
+        Math.max(TEXTAREA_MIN_HEIGHT, el.scrollHeight + 2)
+      );
+      el.style.height = `${height}px`;
+      lastAutoHeightRef.current = height;
+    },
+    []
+  );
+
+  // Auto-size to prompt length by default, or restore the user's saved size.
+  useLayoutEffect(() => {
+    const el = innerTextareaRef.current;
+    if (!el || !expandedLayer) return;
+    fitTextarea(el, expandedLayer);
+  }, [
+    expandedLayer?.id,
+    expandedLayer?.content,
+    expandedLayer?.textareaHeight,
+    expandedLayer,
+    fitTextarea,
+  ]);
+
+  // Track manual resize and sidebar width changes while a textarea is open.
+  useEffect(() => {
+    const el = innerTextareaRef.current;
+    if (!el || !expandedLayer) return;
+    lastWidthRef.current = -1;
+    const layer = expandedLayer;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const target = innerTextareaRef.current;
+      if (!entry || !target) return;
+      const width = entry.contentRect.width;
+      if (lastWidthRef.current < 0) {
+        lastWidthRef.current = width;
+        return;
+      }
+      if (Math.abs(width - lastWidthRef.current) > 1) {
+        lastWidthRef.current = width;
+        if (!layer.textareaHeight) fitTextarea(target, layer);
+        return;
+      }
+      const height = target.getBoundingClientRect().height;
+      const expected = layer.textareaHeight ?? lastAutoHeightRef.current;
+      if (Math.abs(height - expected) > 2) {
+        updateLayer(layer.id, { textareaHeight: Math.round(height) });
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [expandedLayer, fitTextarea, layers]);
 
   const selectRow = (layer: PromptLayer) => {
     if (selected?.id === layer.id) {
@@ -88,9 +193,7 @@ export function PromptLayersEditor({
       return;
     }
     setSelectedId(layer.id);
-    if (layer.collapsed) {
-      updateLayer(layer.id, { collapsed: false });
-    }
+    onChange(expandOnly(layer.id));
   };
 
   const addLayer = () => {
@@ -101,8 +204,8 @@ export function PromptLayersEditor({
     while (existing.has(name)) {
       name = `${base} ${n++}`;
     }
-    const next = createPromptLayer(name, "");
-    onChange([...layers, next]);
+    const next = createPromptLayer(name, "", { collapsed: false });
+    onChange([...expandOnly(next.id), next]);
     setSelectedId(next.id);
   };
 
@@ -114,7 +217,7 @@ export function PromptLayersEditor({
       layer.content,
       { enabled: layer.enabled, locked: false, collapsed: false }
     );
-    const next = [...layers];
+    const next = [...expandOnly(copy.id)];
     next.splice(idx + 1, 0, copy);
     onChange(next);
     setSelectedId(copy.id);
@@ -126,19 +229,28 @@ export function PromptLayersEditor({
     if (idx < 0) return;
     const rest = layers.filter((l) => l.id !== layer.id);
     if (rest.length === 0) {
-      const fresh = createPromptLayer(labels.newName, "");
+      const fresh = createPromptLayer(labels.newName, "", {
+        collapsed: false,
+      });
       onChange([fresh]);
       setSelectedId(fresh.id);
       return;
     }
-    onChange(rest);
     const neighbor = rest[Math.min(idx, rest.length - 1)];
+    onChange(
+      neighbor
+        ? rest.map((l) => ({ ...l, collapsed: l.id !== neighbor.id }))
+        : rest
+    );
     if (neighbor) setSelectedId(neighbor.id);
   };
 
   const toggleAllCollapsed = () => {
-    const collapse = anyExpanded;
-    onChange(layers.map((l) => ({ ...l, collapsed: collapse })));
+    if (anyExpanded) {
+      onChange(layers.map((l) => ({ ...l, collapsed: true })));
+    } else if (selected) {
+      onChange(expandOnly(selected.id));
+    }
   };
 
   const canDropOn = (fromId: string, toId: string) => {
@@ -551,8 +663,8 @@ export function PromptLayersEditor({
               {expanded && (
                 <div className="border-t border-white/6 p-2">
                   <textarea
-                    ref={textareaRef}
-                    rows={4}
+                    ref={setTextareaRef}
+                    rows={1}
                     value={layer.content}
                     readOnly={layer.locked}
                     disabled={layer.locked}
@@ -581,7 +693,7 @@ export function PromptLayersEditor({
                       }
                     }}
                     placeholder={placeholder}
-                    className={`block min-h-[76px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60 disabled:cursor-not-allowed disabled:opacity-70 disabled:focus:border-white/10 ${
+                    className={`block min-h-[46px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60 disabled:cursor-not-allowed disabled:opacity-70 disabled:focus:border-white/10 ${
                       layer.locked ? "text-zinc-400" : ""
                     }`}
                   />
