@@ -3863,6 +3863,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "tract-onnx",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

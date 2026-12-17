@@ -11,6 +11,55 @@ use tokio::sync::Mutex;
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+/// Create (once) a Job Object configured to terminate every assigned child
+/// process when the last handle to the job closes — including when Sngtoo is
+/// killed abruptly or crashes and never gets to run its exit cleanup.
+#[cfg(windows)]
+fn kill_on_close_job() -> Option<windows_sys::Win32::Foundation::HANDLE> {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let raw = *JOB.get_or_init(|| unsafe {
+        let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if handle.is_null() {
+            return 0;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = SetInformationJobObject(
+            handle,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if ok == 0 {
+            CloseHandle(handle);
+            return 0;
+        }
+        handle as usize
+    });
+    if raw == 0 {
+        None
+    } else {
+        Some(raw as HANDLE)
+    }
+}
+
+#[cfg(windows)]
+fn assign_to_kill_on_close_job(child: &Child) {
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+    if let (Some(job), Some(handle)) = (kill_on_close_job(), child.raw_handle()) {
+        unsafe {
+            let _ = AssignProcessToJobObject(job, handle);
+        }
+    }
+}
+
 const MAX_LOG_LINES: usize = 500;
 
 #[derive(Debug, Clone, Serialize)]
@@ -239,6 +288,9 @@ pub async fn start_engine_with_circular(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to spawn sd-server.exe: {e}"))?;
+
+    #[cfg(windows)]
+    assign_to_kill_on_close_job(&child);
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
