@@ -4,9 +4,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   ChevronUp,
   Copy,
@@ -21,10 +23,40 @@ import {
 import type { PromptLayer } from "../types";
 import { toggleLineComments } from "../utils/promptComments";
 import { createPromptLayer, layerSummary } from "../utils/promptLayers";
+import {
+  adjustPromptWeight,
+  PROMPT_WEIGHT_STEP,
+} from "../utils/promptWeight";
 import type { ContextMenuItem } from "./ContextMenu";
 
 const TEXTAREA_MIN_HEIGHT = 46;
 const TEXTAREA_MAX_AUTO_HEIGHT = 420;
+
+function handlePromptWeightShortcut(
+  e: ReactKeyboardEvent<HTMLTextAreaElement>,
+  value: string,
+  onChange: (next: string) => void
+) {
+  if (
+    !(e.ctrlKey || e.metaKey) ||
+    e.shiftKey ||
+    e.altKey ||
+    (e.key !== "ArrowUp" && e.key !== "ArrowDown")
+  ) {
+    return;
+  }
+  const el = e.currentTarget;
+  const next = adjustPromptWeight(
+    value,
+    el.selectionStart,
+    el.selectionEnd,
+    e.key === "ArrowUp" ? PROMPT_WEIGHT_STEP : -PROMPT_WEIGHT_STEP
+  );
+  if (!next) return;
+  e.preventDefault();
+  flushSync(() => onChange(next.value));
+  el.setSelectionRange(next.selStart, next.selEnd);
+}
 
 export interface PromptLayerLabels {
   add: string;
@@ -677,6 +709,13 @@ export function PromptLayersEditor({
                       openTextareaMenu(layer, e.currentTarget, e.clientX, e.clientY);
                     }}
                     onKeyDown={(e) => {
+                      if (!layer.locked) {
+                        handlePromptWeightShortcut(
+                          e,
+                          e.currentTarget.value,
+                          (content) => updateLayer(layer.id, { content })
+                        );
+                      }
                       if ((e.ctrlKey || e.metaKey) && e.key === "/") {
                         e.preventDefault();
                         if (layer.locked) return;
