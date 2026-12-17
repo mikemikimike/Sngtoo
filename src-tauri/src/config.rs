@@ -12,68 +12,6 @@ pub struct LoraRecent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PresetLora {
-    pub path: String,
-    pub multiplier: f32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptPreset {
-    pub id: String,
-    pub name: String,
-    pub family: String, // "anima" | "sdxl" | "any"
-    pub prompt: String,
-    pub negative_prompt: String,
-    pub width: u32,
-    pub height: u32,
-    pub steps: u32,
-    pub cfg_scale: f32,
-    pub sampling_method: String,
-    pub scheduler: String,
-    pub clip_skip: i32,
-    #[serde(default)]
-    pub hires_enabled: bool,
-    #[serde(default = "default_hires_upscaler_name")]
-    pub hires_upscaler: String,
-    #[serde(default = "default_hires_scale_preset")]
-    pub hires_scale: f32,
-    #[serde(default = "default_hires_steps_preset")]
-    pub hires_steps: u32,
-    #[serde(default = "default_hires_denoise_preset")]
-    pub hires_denoise: f32,
-    #[serde(default)]
-    pub face_fix_enabled: bool,
-    #[serde(default)]
-    pub hand_fix_enabled: bool,
-    /// Checkpoint or diffusion model name substring. Empty keeps the current model.
-    #[serde(default)]
-    pub model_name: String,
-    #[serde(default)]
-    pub loras: Vec<PresetLora>,
-    /// -1 keeps a random seed.
-    #[serde(default = "default_seed_preset")]
-    pub seed: i64,
-}
-
-fn default_hires_upscaler_name() -> String {
-    "Latent".to_string()
-}
-fn default_hires_scale_preset() -> f32 {
-    1.5
-}
-fn default_hires_steps_preset() -> u32 {
-    14
-}
-fn default_hires_denoise_preset() -> f32 {
-    0.45
-}
-fn default_seed_preset() -> i64 {
-    -1
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     pub engine_dir: String,
     pub model_dirs: Vec<String>,
@@ -109,8 +47,6 @@ pub struct AppConfig {
     pub flash_attn: bool,
     #[serde(default)]
     pub vae_tiling: bool,
-    #[serde(default = "default_presets")]
-    pub presets: Vec<PromptPreset>,
     /// Favorite LoRA paths/keys shown with a star in the LoRA browser.
     #[serde(default)]
     pub lora_favorites: Vec<String>,
@@ -143,83 +79,6 @@ fn default_filename_template() -> String {
 
 fn default_language() -> String {
     "en".to_string()
-}
-
-pub fn default_presets() -> Vec<PromptPreset> {
-    vec![
-        PromptPreset {
-            id: "anima-portrait".into(),
-            name: "Anima Portrait".into(),
-            family: "anima".into(),
-            prompt: "masterpiece, best quality, anime illustration, 1girl, solo, expressive eyes, detailed lighting".into(),
-            negative_prompt: "lowres, bad anatomy, bad hands, extra digits, worst quality, low quality, blurry, watermark".into(),
-            width: 832,
-            height: 1216,
-            steps: 24,
-            cfg_scale: 4.5,
-            sampling_method: "euler".into(),
-            scheduler: "discrete".into(),
-            clip_skip: -1,
-            hires_enabled: false,
-            hires_upscaler: default_hires_upscaler_name(),
-            hires_scale: default_hires_scale_preset(),
-            hires_steps: default_hires_steps_preset(),
-            hires_denoise: default_hires_denoise_preset(),
-            face_fix_enabled: false,
-            hand_fix_enabled: false,
-            model_name: String::new(),
-            loras: Vec::new(),
-            seed: -1,
-        },
-        PromptPreset {
-            id: "ilxl-crisp".into(),
-            name: "IllustriousXL Crisp".into(),
-            family: "sdxl".into(),
-            prompt: "masterpiece, best quality, newest, absurdres, highres, 1girl, solo".into(),
-            negative_prompt: "lowres, worst quality, low quality, bad anatomy, bad hands, missing fingers, extra digits, blurry, jpeg artifacts, signature, watermark".into(),
-            width: 832,
-            height: 1216,
-            steps: 24,
-            cfg_scale: 5.5,
-            sampling_method: "euler_a".into(),
-            scheduler: "karras".into(),
-            clip_skip: 2,
-            hires_enabled: false,
-            hires_upscaler: default_hires_upscaler_name(),
-            hires_scale: default_hires_scale_preset(),
-            hires_steps: default_hires_steps_preset(),
-            hires_denoise: default_hires_denoise_preset(),
-            face_fix_enabled: true,
-            hand_fix_enabled: false,
-            model_name: String::new(),
-            loras: Vec::new(),
-            seed: -1,
-        },
-        PromptPreset {
-            id: "ilxl-hires-full".into(),
-            name: "IllustriousXL + Hires & Face".into(),
-            family: "sdxl".into(),
-            prompt: "masterpiece, best quality, newest, absurdres, full body, detailed background".into(),
-            negative_prompt: "lowres, worst quality, low quality, bad anatomy, bad hands, extra digits, deformed face, blurry, watermark".into(),
-            width: 832,
-            height: 1216,
-            steps: 24,
-            cfg_scale: 5.5,
-            sampling_method: "euler_a".into(),
-            scheduler: "karras".into(),
-            clip_skip: 2,
-            hires_enabled: true,
-            hires_upscaler: "4x-AnimeSharp".into(),
-            hires_scale: 1.5,
-            hires_steps: 14,
-            hires_denoise: 0.45,
-            face_fix_enabled: true,
-            hand_fix_enabled: true,
-            model_name: String::new(),
-            loras: Vec::new(),
-            seed: -1,
-        },
-    ]
 }
 
 impl AppConfig {
@@ -305,7 +164,6 @@ impl AppConfig {
             clip_on_cpu: false,
             flash_attn: true,
             vae_tiling: false,
-            presets: default_presets(),
             lora_favorites: Vec::new(),
             lora_recent: Vec::new(),
             lora_covers: HashMap::new(),
@@ -346,9 +204,6 @@ impl AppConfig {
                     {
                         cfg.embd_dir = found.to_string_lossy().to_string();
                     }
-                }
-                if cfg.presets.is_empty() {
-                    cfg.presets = default_presets();
                 }
                 if healed {
                     let _ = cfg.save();

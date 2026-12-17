@@ -1,4 +1,4 @@
-use crate::config::{AppConfig, PromptPreset};
+use crate::config::AppConfig;
 use crate::project::{
     find_launch_sngtoo_file, pick_open_sngtoo_dialog, pick_save_sngtoo_dialog,
     read_sngtoo_document, write_sngtoo_document, SngtooFilePayload,
@@ -135,32 +135,6 @@ pub async fn save_config(
     } else {
         Ok(state.engine.lock().await.snapshot())
     }
-}
-
-#[tauri::command]
-pub async fn save_preset(
-    state: State<'_, AppState>,
-    preset: PromptPreset,
-) -> Result<Vec<PromptPreset>, String> {
-    let mut cfg = state.config.lock().await;
-    if let Some(existing) = cfg.presets.iter_mut().find(|p| p.id == preset.id) {
-        *existing = preset;
-    } else {
-        cfg.presets.push(preset);
-    }
-    cfg.save()?;
-    Ok(cfg.presets.clone())
-}
-
-#[tauri::command]
-pub async fn delete_preset(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Vec<PromptPreset>, String> {
-    let mut cfg = state.config.lock().await;
-    cfg.presets.retain(|p| p.id != id);
-    cfg.save()?;
-    Ok(cfg.presets.clone())
 }
 
 #[tauri::command]
@@ -516,6 +490,9 @@ pub async fn submit_generation(
         let meta = GenerationMeta {
             prompt: req.prompt,
             negative_prompt: req.negative_prompt,
+            prompt_layers: req.prompt_layers.clone(),
+            negative_prompt_layers: req.negative_prompt_layers.clone(),
+            prompt_layer_joiner: req.prompt_layer_joiner.clone(),
             recipe: req.recipe,
             model_label: req.model_label,
             model_slots: req.model_slots,
@@ -843,6 +820,15 @@ pub async fn refine_image(
     let meta = GenerationMeta {
         prompt: req.prompt,
         negative_prompt: req.negative_prompt,
+        prompt_layers: existing_meta
+            .as_ref()
+            .and_then(|m| m.prompt_layers.clone()),
+        negative_prompt_layers: existing_meta
+            .as_ref()
+            .and_then(|m| m.negative_prompt_layers.clone()),
+        prompt_layer_joiner: existing_meta
+            .as_ref()
+            .and_then(|m| m.prompt_layer_joiner.clone()),
         recipe: req.recipe,
         model_label: req.model_label,
         model_slots: req.model_slots,

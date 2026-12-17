@@ -9,7 +9,6 @@ import type {
   McpInfo,
   ModelStatus,
   PollJobResponse,
-  PromptPreset,
   RefineRequest,
   RefineResponse,
   ServerStatus,
@@ -21,9 +20,6 @@ export const api = {
   getConfig: () => invoke<AppConfig>("get_config"),
   saveConfig: (config: AppConfig, restart: boolean) =>
     invoke<ServerStatus>("save_config", { config, restart }),
-  savePreset: (preset: PromptPreset) =>
-    invoke<PromptPreset[]>("save_preset", { preset }),
-  deletePreset: (id: string) => invoke<PromptPreset[]>("delete_preset", { id }),
   getServerStatus: () => invoke<ServerStatus>("get_server_status"),
   restartServer: () => invoke<ServerStatus>("restart_server"),
   getModelStatus: () => invoke<ModelStatus>("get_model_status"),

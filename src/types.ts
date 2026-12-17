@@ -1,26 +1,12 @@
-export interface PromptPreset {
+export type PromptLayerJoiner = "comma" | "newline";
+
+export interface PromptLayer {
   id: string;
   name: string;
-  family: "anima" | "sdxl" | "any" | string;
-  prompt: string;
-  negativePrompt: string;
-  width: number;
-  height: number;
-  steps: number;
-  cfgScale: number;
-  samplingMethod: string;
-  scheduler: string;
-  clipSkip: number;
-  hiresEnabled: boolean;
-  hiresUpscaler?: string;
-  hiresScale?: number;
-  hiresSteps?: number;
-  hiresDenoise?: number;
-  faceFixEnabled: boolean;
-  handFixEnabled: boolean;
-  modelName?: string;
-  loras?: LoraSelection[];
-  seed?: number;
+  content: string;
+  enabled: boolean;
+  locked: boolean;
+  collapsed: boolean;
 }
 
 export interface SngtooDocument {
@@ -34,6 +20,9 @@ export interface SngtooDocument {
   slotOverrides?: Record<string, string>;
   prompt: string;
   negativePrompt: string;
+  promptLayers?: PromptLayer[];
+  negativePromptLayers?: PromptLayer[];
+  promptLayerJoiner?: PromptLayerJoiner;
   width: number;
   height: number;
   steps: number;
@@ -90,7 +79,6 @@ export interface AppConfig {
   clipOnCpu: boolean;
   flashAttn: boolean;
   vaeTiling?: boolean;
-  presets: PromptPreset[];
   loraFavorites?: string[];
   loraRecent?: LoraRecentEntry[];
   loraCovers?: Record<string, string>;
@@ -253,6 +241,9 @@ export interface DetailerOptions {
 export interface GenerationMeta {
   prompt: string;
   negativePrompt: string;
+  promptLayers?: PromptLayer[];
+  negativePromptLayers?: PromptLayer[];
+  promptLayerJoiner?: PromptLayerJoiner;
   recipe: string;
   modelLabel: string;
   modelSlots: Record<string, string>;
@@ -289,6 +280,9 @@ export interface GenerationMeta {
 export interface GenerateRequest {
   prompt: string;
   negativePrompt: string;
+  promptLayers?: PromptLayer[];
+  negativePromptLayers?: PromptLayer[];
+  promptLayerJoiner?: PromptLayerJoiner;
   recipe: string;
   modelLabel: string;
   modelSlots: Record<string, string>;

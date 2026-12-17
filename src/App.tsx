@@ -16,6 +16,7 @@ import {
   Copy,
   Dices,
   Download,
+  Eye,
   FilePlus2,
   FileText,
   FolderOpen,
@@ -53,10 +54,16 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { applyUiScale } from "./utils/uiScale";
+import { stripPromptComments } from "./utils/promptComments";
 import {
-  stripPromptComments,
-  toggleLineComments,
-} from "./utils/promptComments";
+  clonePromptLayers,
+  createPromptLayer,
+  layersFromPromptText,
+  mergePromptLayers,
+  normalizeJoiner,
+  normalizePromptLayers,
+} from "./utils/promptLayers";
+import { PromptLayersEditor } from "./components/PromptLayersEditor";
 import {
   DraftStudioCanvas,
   type DraftSourceMode,
@@ -91,11 +98,13 @@ import {
   type DetailerOptions,
   type GalleryItem,
   type GenerateRequest,
+  type GenerationMeta,
   type HiresOptions,
   type LoraIndexEntry,
   type LoraSelection,
   type ModelStatus,
-  type PromptPreset,
+  type PromptLayer,
+  type PromptLayerJoiner,
   type ServerStatus,
   type SmartModelOption,
   type SngtooDocument,
@@ -157,6 +166,9 @@ interface EditorSnapshot {
   slotOverrides: Record<string, string>;
   prompt: string;
   negativePrompt: string;
+  positiveLayers: PromptLayer[];
+  negativeLayers: PromptLayer[];
+  layerJoiner: PromptLayerJoiner;
   width: number;
   height: number;
   steps: number;
@@ -428,6 +440,8 @@ function cloneSnapshot(s: EditorSnapshot): EditorSnapshot {
   return {
     ...s,
     slotOverrides: { ...s.slotOverrides },
+    positiveLayers: clonePromptLayers(s.positiveLayers),
+    negativeLayers: clonePromptLayers(s.negativeLayers),
     hires: { ...s.hires },
     faceFix: { ...s.faceFix },
     handFix: { ...s.handFix },
@@ -532,13 +546,37 @@ export default function App() {
   const [selectedModelKey, setSelectedModelKey] = useState<string>("");
   const [slotOverrides, setSlotOverrides] = useState<Record<string, string>>({});
   const [showComponents, setShowComponents] = useState(false);
-  const [showPresets, setShowPresets] = useState(false);
-  const [newPresetName, setNewPresetName] = useState("");
 
   // Core Generation Params
-  const [prompt, setPrompt] = useState("");
-  const [negativePrompt, setNegativePrompt] = useState(
-    "lowres, bad anatomy, bad hands, worst quality, low quality, blurry"
+  const [positiveLayers, setPositiveLayers] = useState<PromptLayer[]>(() => [
+    createPromptLayer("提示詞", ""),
+  ]);
+  const [negativeLayers, setNegativeLayers] = useState<PromptLayer[]>(() => [
+    createPromptLayer(
+      "負向提示詞",
+      "lowres, bad anatomy, bad hands, worst quality, low quality, blurry"
+    ),
+  ]);
+  const [layerJoiner, setLayerJoiner] = useState<PromptLayerJoiner>("comma");
+  const [showMergedPreview, setShowMergedPreview] = useState(true);
+  const [activeLayerSection, setActiveLayerSection] = useState<
+    "positive" | "negative"
+  >("positive");
+  const prompt = useMemo(
+    () => mergePromptLayers(positiveLayers, layerJoiner, false),
+    [positiveLayers, layerJoiner]
+  );
+  const negativePrompt = useMemo(
+    () => mergePromptLayers(negativeLayers, layerJoiner, false),
+    [negativeLayers, layerJoiner]
+  );
+  const finalPrompt = useMemo(
+    () => mergePromptLayers(positiveLayers, layerJoiner, true),
+    [positiveLayers, layerJoiner]
+  );
+  const finalNegativePrompt = useMemo(
+    () => mergePromptLayers(negativeLayers, layerJoiner, true),
+    [negativeLayers, layerJoiner]
   );
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
@@ -887,6 +925,22 @@ export default function App() {
 
   const lang: LanguageCode = normalizeLang(config?.language);
   const t = useMemo(() => getDict(lang), [lang]);
+  const layerLabels = useMemo(
+    () => ({
+      add: t.promptLayersAdd,
+      collapseAll: t.promptLayersCollapseAll,
+      expandAll: t.promptLayersExpandAll,
+      newName: t.promptLayersNewName,
+      copySuffix: t.promptLayersCopySuffix,
+      duplicate: t.promptLayersDuplicate,
+      delete: t.promptLayersDelete,
+      lock: t.promptLayersLock,
+      unlock: t.promptLayersUnlock,
+      empty: t.promptLayersEmpty,
+      namePlaceholder: t.promptLayersNamePlaceholder,
+    }),
+    [t]
+  );
 
   // Apply the saved UI text size (re-applied when Settings closes so a
   // cancelled live preview is reverted).
@@ -1662,8 +1716,8 @@ export default function App() {
     if (!currentModel || serverStatus.state !== "ready") {
       return;
     }
-    const cleanPrompt = stripPromptComments(prompt);
-    const cleanNegative = stripPromptComments(negativePrompt);
+    const cleanPrompt = finalPrompt;
+    const cleanNegative = finalNegativePrompt;
     if (!cleanPrompt) {
       setErrorMsg("Enter a prompt first.");
       return;
@@ -1761,6 +1815,9 @@ export default function App() {
       req: {
         prompt: cleanPrompt,
         negativePrompt: cleanNegative,
+        promptLayers: clonePromptLayers(positiveLayers),
+        negativePromptLayers: clonePromptLayers(negativeLayers),
+        promptLayerJoiner: layerJoiner,
         recipe: submitRecipe,
         modelLabel: currentModel.label,
         modelSlots: submitSlots,
@@ -1809,8 +1866,11 @@ export default function App() {
     refineBusy,
     mcpRunning,
     startQueuedGeneration,
-    prompt,
-    negativePrompt,
+    finalPrompt,
+    finalNegativePrompt,
+    positiveLayers,
+    negativeLayers,
+    layerJoiner,
     mode,
     inpaintBaseDataUrl,
     inpaintMaskDataUrl,
@@ -1867,8 +1927,8 @@ export default function App() {
     setRefineBusy(true);
     try {
       const m = activeItem.meta;
-      const cleanPrompt = stripPromptComments(prompt);
-      const cleanNegative = stripPromptComments(negativePrompt);
+      const cleanPrompt = finalPrompt;
+      const cleanNegative = finalNegativePrompt;
       const res = await api.refineImage({
         filePath: activeItem.filePath,
         recipe: m?.recipe ?? currentModel.recipeId,
@@ -1933,6 +1993,9 @@ export default function App() {
       slotOverrides,
       prompt,
       negativePrompt,
+      positiveLayers,
+      negativeLayers,
+      layerJoiner,
       width,
       height,
       steps,
@@ -1966,6 +2029,9 @@ export default function App() {
       slotOverrides,
       prompt,
       negativePrompt,
+      positiveLayers,
+      negativeLayers,
+      layerJoiner,
       width,
       height,
       steps,
@@ -2044,8 +2110,9 @@ export default function App() {
     promptNeedsFitRef.current = true;
     setSelectedModelKey(snap.selectedModelKey);
     setSlotOverrides(snap.slotOverrides);
-    setPrompt(snap.prompt);
-    setNegativePrompt(snap.negativePrompt);
+    setPositiveLayers(clonePromptLayers(snap.positiveLayers));
+    setNegativeLayers(clonePromptLayers(snap.negativeLayers));
+    setLayerJoiner(snap.layerJoiner);
     setWidth(snap.width);
     setHeight(snap.height);
     setSteps(snap.steps);
@@ -2383,6 +2450,9 @@ export default function App() {
       slotOverrides: { ...snap.slotOverrides },
       prompt: snap.prompt,
       negativePrompt: snap.negativePrompt,
+      promptLayers: clonePromptLayers(snap.positiveLayers),
+      negativePromptLayers: clonePromptLayers(snap.negativeLayers),
+      promptLayerJoiner: snap.layerJoiner,
       width: snap.width,
       height: snap.height,
       steps: snap.steps,
@@ -2427,6 +2497,14 @@ export default function App() {
       prompt: "",
       negativePrompt:
         "lowres, bad anatomy, bad hands, worst quality, low quality, blurry",
+      positiveLayers: [createPromptLayer(t.promptLayersPositiveDefault, "")],
+      negativeLayers: [
+        createPromptLayer(
+          t.promptLayersNegativeDefault,
+          "lowres, bad anatomy, bad hands, worst quality, low quality, blurry"
+        ),
+      ],
+      layerJoiner: "comma",
       width: 832,
       height: 1216,
       steps: model?.defaults.steps ?? 24,
@@ -2457,7 +2535,7 @@ export default function App() {
       inpaintInvertMask: false,
       inpaintMaskFeather: 8,
     };
-  }, [parsedCatalog.models, config?.vaeTiling]);
+  }, [parsedCatalog.models, config?.vaeTiling, t]);
 
   const handleNewDocument = useCallback(() => {
     setShowFileMenu(false);
@@ -2588,6 +2666,23 @@ export default function App() {
             ? (d.controlPreprocessor as ControlPreprocessor)
             : cur.controlPreprocessor;
 
+        const rawPromptText = typeof d.prompt === "string" ? d.prompt : "";
+        const rawNegativeText =
+          typeof d.negativePrompt === "string"
+            ? d.negativePrompt
+            : cur.negativePrompt;
+        const nextPositiveLayers = normalizePromptLayers(
+          d.promptLayers,
+          rawPromptText,
+          t.promptLayersPositiveDefault
+        );
+        const nextNegativeLayers = normalizePromptLayers(
+          d.negativePromptLayers,
+          rawNegativeText,
+          t.promptLayersNegativeDefault
+        );
+        const nextLayerJoiner = normalizeJoiner(d.promptLayerJoiner);
+
         const nextSnap: EditorSnapshot = {
           selectedModelKey: resolvedModelKey,
           slotOverrides: isPlainObject(d.slotOverrides)
@@ -2597,11 +2692,15 @@ export default function App() {
                 )
               )
             : {},
-          prompt: typeof d.prompt === "string" ? d.prompt : "",
-          negativePrompt:
-            typeof d.negativePrompt === "string"
-              ? d.negativePrompt
-              : cur.negativePrompt,
+          prompt: mergePromptLayers(nextPositiveLayers, nextLayerJoiner, false),
+          negativePrompt: mergePromptLayers(
+            nextNegativeLayers,
+            nextLayerJoiner,
+            false
+          ),
+          positiveLayers: nextPositiveLayers,
+          negativeLayers: nextNegativeLayers,
+          layerJoiner: nextLayerJoiner,
           width:
             typeof d.width === "number" && d.width >= 64 ? d.width : cur.width,
           height:
@@ -2692,7 +2791,7 @@ export default function App() {
           modelMissingName,
         };
       },
-    [parsedCatalog.models, parsedCatalog.loras]
+    [parsedCatalog.models, parsedCatalog.loras, t]
   );
 
   const openSngtooFromPath = useCallback(
@@ -3022,6 +3121,9 @@ export default function App() {
                 : undefined,
             loras: raw.selectedLoras,
             img2imgStrength: raw.strength,
+            promptLayers: raw.positiveLayers,
+            negativePromptLayers: raw.negativeLayers,
+            promptLayerJoiner: raw.layerJoiner,
           };
           const { snapshot, modelMissingName } = buildSnapshotFromDocument(
             docLike as Partial<SngtooDocument> & Record<string, unknown>,
@@ -3335,13 +3437,11 @@ export default function App() {
         }
         const hadPopover =
           showComponents ||
-          showPresets ||
           showMcp ||
           showApplyMenu ||
           showPromptHelp ||
           showFileMenu;
         setShowComponents(false);
-        setShowPresets(false);
         setShowMcp(false);
         setShowApplyMenu(false);
         setShowPromptHelp(false);
@@ -3389,7 +3489,6 @@ export default function App() {
     showUpdateModal,
     closeConfirmTabId,
     showComponents,
-    showPresets,
     showMcp,
     showApplyMenu,
     showPromptHelp,
@@ -3473,9 +3572,14 @@ export default function App() {
           if (item.meta) {
             setWidth(item.meta.width);
             setHeight(item.meta.height);
-            if (!prompt.trim()) {
-              promptNeedsFitRef.current = true;
-              setPrompt(item.meta.prompt);
+            if (!finalPrompt.trim()) {
+              setPositiveLayers(
+                normalizePromptLayers(
+                  item.meta.promptLayers,
+                  item.meta.prompt,
+                  t.promptLayersPositiveDefault
+                )
+              );
             }
           }
           setMode("inpaint");
@@ -3508,6 +3612,25 @@ export default function App() {
     }
   };
 
+  const restorePromptLayersFromMeta = (m: GenerationMeta) => {
+    const joiner = normalizeJoiner(m.promptLayerJoiner);
+    setLayerJoiner(joiner);
+    setPositiveLayers(
+      normalizePromptLayers(
+        m.promptLayers,
+        m.prompt ?? "",
+        t.promptLayersPositiveDefault
+      )
+    );
+    setNegativeLayers(
+      normalizePromptLayers(
+        m.negativePromptLayers,
+        m.negativePrompt ?? "",
+        t.promptLayersNegativeDefault
+      )
+    );
+  };
+
   const applyImageSettings = (
     item: GalleryItem,
     scope: "all" | "all-random-seed" | "prompt" | "seed" = "all"
@@ -3524,16 +3647,14 @@ export default function App() {
 
     if (scope === "prompt") {
       promptNeedsFitRef.current = true;
-      setPrompt(m.prompt);
-      setNegativePrompt(m.negativePrompt);
+      restorePromptLayersFromMeta(m);
       if (mode === "gallery" || mode === "refine") setMode("create");
       showApplyFeedback(t.settingsApplied);
       return;
     }
 
     promptNeedsFitRef.current = true;
-    setPrompt(m.prompt);
-    setNegativePrompt(m.negativePrompt);
+    restorePromptLayersFromMeta(m);
     // Restore pre-Hires base dimensions when recorded so enabling Hires does not double-scale.
     if (m.baseWidth && m.baseHeight) {
       setWidth(m.baseWidth);
@@ -3634,98 +3755,6 @@ export default function App() {
     } else {
       showApplyFeedback(t.settingsApplied);
     }
-  };
-
-  const applyPreset = (p: PromptPreset) => {
-    promptNeedsFitRef.current = true;
-    setPrompt(p.prompt);
-    setNegativePrompt(p.negativePrompt);
-    setWidth(p.width);
-    setHeight(p.height);
-    setSteps(p.steps);
-    setCfgScale(p.cfgScale);
-    setSamplingMethod(p.samplingMethod);
-    setScheduler(p.scheduler);
-    setClipSkip(p.clipSkip);
-    setHires((prev) => ({
-      ...prev,
-      enabled: p.hiresEnabled,
-      upscaler: p.hiresUpscaler || prev.upscaler,
-      scale: p.hiresScale ?? prev.scale,
-      steps: p.hiresSteps ?? prev.steps,
-      denoisingStrength: p.hiresDenoise ?? prev.denoisingStrength,
-    }));
-    setFaceFix((prev) => ({ ...prev, enabled: p.faceFixEnabled }));
-    setHandFix((prev) => ({ ...prev, enabled: p.handFixEnabled }));
-    if (typeof p.seed === "number") setSeed(p.seed);
-    if (p.modelName) {
-      const hint = p.modelName.toLowerCase();
-      const found = parsedCatalog.models.find((m) =>
-        `${m.label} ${m.fileId} ${m.key}`.toLowerCase().includes(hint)
-      );
-      if (found) {
-        setSelectedModelKey(found.key);
-        setSlotOverrides({});
-      }
-    }
-    if (p.loras) {
-      setSelectedLoras(
-        p.loras.map((l) => {
-          const norm = l.path.replace(/\\/g, "/").toLowerCase();
-          const hit = parsedCatalog.loras.find((c) => {
-            const pth = (c.path || "").replace(/\\/g, "/").toLowerCase();
-            const disp = (c.display_path || "").replace(/\\/g, "/").toLowerCase();
-            return (
-              pth === norm ||
-              disp === norm ||
-              pth.endsWith(norm) ||
-              disp.endsWith(norm)
-            );
-          });
-          return { path: hit?.path ?? l.path, multiplier: l.multiplier };
-        })
-      );
-    }
-    setShowPresets(false);
-  };
-
-  const saveCurrentPreset = async () => {
-    const name = newPresetName.trim();
-    if (!name || !config) return;
-    const id = `user-${Date.now()}`;
-    const preset: PromptPreset = {
-      id,
-      name,
-      family: currentModel?.family ?? "any",
-      prompt,
-      negativePrompt,
-      width,
-      height,
-      steps,
-      cfgScale,
-      samplingMethod,
-      scheduler,
-      clipSkip,
-      hiresEnabled: hires.enabled,
-      hiresUpscaler: hires.upscaler,
-      hiresScale: hires.scale,
-      hiresSteps: hires.steps,
-      hiresDenoise: hires.denoisingStrength,
-      faceFixEnabled: faceFix.enabled,
-      handFixEnabled: handFix.enabled,
-      modelName: currentModel?.label ?? "",
-      loras: selectedLoras,
-      seed,
-    };
-    const next = await api.savePreset(preset);
-    setConfig({ ...config, presets: next });
-    setNewPresetName("");
-  };
-
-  const removePreset = async (id: string) => {
-    if (!config) return;
-    const next = await api.deletePreset(id);
-    setConfig({ ...config, presets: next });
   };
 
   const handleDelete = async (item: GalleryItem) => {
@@ -3869,12 +3898,30 @@ export default function App() {
     [loadLoraIndex]
   );
 
-  const insertLoraTrigger = useCallback((trigger: string) => {
-    setPrompt((prev) => {
-      const base = prev.replace(/\s+$/, "");
-      return base ? `${base}, ${trigger}` : trigger;
-    });
-  }, []);
+  const insertLoraTrigger = useCallback(
+    (trigger: string) => {
+      setPositiveLayers((prev) => {
+        const editable = [...prev]
+          .reverse()
+          .find((l) => l.enabled && !l.locked);
+        if (!editable) {
+          return [
+            ...prev,
+            createPromptLayer(t.promptLayersPositiveDefault, trigger),
+          ];
+        }
+        return prev.map((layer) => {
+          if (layer.id !== editable.id) return layer;
+          const base = layer.content.replace(/\s+$/, "");
+          return {
+            ...layer,
+            content: base ? `${base}, ${trigger}` : trigger,
+          };
+        });
+      });
+    },
+    [t.promptLayersPositiveDefault]
+  );
 
   const loraEntryByPath = useMemo(() => {
     const map = new Map<string, LoraIndexEntry>();
@@ -4008,7 +4055,6 @@ export default function App() {
               type="button"
               onClick={() => {
                 setShowFileMenu((v) => !v);
-                setShowPresets(false);
                 setShowComponents(false);
                 setShowPromptHelp(false);
               }}
@@ -4536,7 +4582,6 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setShowComponents((v) => !v);
-                    setShowPresets(false);
                   }}
                   className={`inline-flex w-8 shrink-0 items-center justify-center rounded-md border text-xs font-medium transition ${
                     showComponents
@@ -4684,195 +4729,13 @@ export default function App() {
                 createTab === "prompt") ||
                 mode === "inpaint") && (
                 <>
-                  <div className="space-y-2">
-                    <div className="relative flex items-center justify-between">
-                      <div
-                        ref={promptHelpRef}
-                        className="relative flex items-center gap-1.5"
-                      >
-                        <label className="text-xs font-medium tracking-wide text-zinc-400">
-                          {mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowPromptHelp((v) => !v);
-                            setShowPresets(false);
-                          }}
-                          aria-label={t.promptHelpTitle}
-                          aria-expanded={showPromptHelp}
-                          title={t.promptHelpTitle}
-                          className={`inline-flex items-center justify-center rounded-full p-0.5 transition ${
-                            showPromptHelp
-                              ? "text-indigo-300"
-                              : "text-zinc-500 hover:text-zinc-300"
-                          }`}
-                        >
-                          <Info className="h-3.5 w-3.5" />
-                        </button>
-
-                        {showPromptHelp && (
-                          <div className="absolute top-full left-0 z-40 mt-1.5 w-80 max-w-[calc(100vw-110px)] rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
-                            <div className="mb-2.5 flex items-center justify-between">
-                              <span className="text-xs font-semibold text-white">
-                                {t.promptHelpTitle}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setShowPromptHelp(false)}
-                                className="text-zinc-400 hover:text-white"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                            <ul className="space-y-2 text-xs">
-                              <li className="flex flex-col gap-0.5">
-                                <div className="flex items-center gap-1 font-mono text-2xs text-indigo-300">
-                                  <span className="rounded bg-white/6 px-1.5 py-0.5">//</span>
-                                  <span className="rounded bg-white/6 px-1.5 py-0.5">#</span>
-                                  <span className="rounded bg-white/6 px-1.5 py-0.5">/* */</span>
-                                </div>
-                                <span className="text-zinc-400">
-                                  {t.promptHelpComments}
-                                </span>
-                              </li>
-                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
-                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
-                                  Ctrl + /
-                                </span>
-                                <span className="text-zinc-400">
-                                  {t.promptHelpToggleComment}
-                                </span>
-                              </li>
-                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
-                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
-                                  Ctrl + Enter
-                                </span>
-                                <span className="text-zinc-400">
-                                  {t.promptHelpGenerate}
-                                </span>
-                              </li>
-                              <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
-                                <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
-                                  (tag:1.2)
-                                </span>
-                                <span className="text-zinc-400">
-                                  {t.promptHelpWeight}
-                                </span>
-                              </li>
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowPresets((v) => !v);
-                            setShowComponents(false);
-                            setShowPromptHelp(false);
-                          }}
-                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium transition ${
-                            showPresets
-                              ? "bg-indigo-500/20 text-indigo-200"
-                              : "text-indigo-300 hover:bg-white/5 hover:text-indigo-200"
-                          }`}
-                        >
-                          <Bookmark className="h-3 w-3" /> {t.presets}
-                        </button>
-                      </div>
-
-                      {showPresets && (
-                        <div className="absolute top-full right-0 z-40 mt-1.5 w-72 rounded-xl border border-white/10 bg-[#161922] p-3 shadow-2xl">
-                          <div className="mb-2 flex items-center justify-between">
-                            <span className="text-xs font-semibold text-white">
-                              {t.presets}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setShowPresets(false)}
-                              className="text-zinc-400 hover:text-white"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                          <div className="max-h-52 space-y-1 overflow-y-auto">
-                            {(config?.presets ?? []).map((p) => (
-                              <div
-                                key={p.id}
-                                className="group flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-white/5"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => applyPreset(p)}
-                                  className="flex-1 text-left"
-                                >
-                                  <div className="text-xs font-medium text-zinc-200">
-                                    {p.name}
-                                  </div>
-                                  <div className="text-xs text-zinc-500">
-                                    {p.width}×{p.height} · {p.steps}st · CFG{" "}
-                                    {p.cfgScale}
-                                    {p.hiresEnabled ? " · Hires" : ""}
-                                    {p.faceFixEnabled ? " · Face" : ""}
-                                    {p.handFixEnabled ? " · Hand" : ""}
-                                  </div>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => removePreset(p.id)}
-                                  className="p-1 text-zinc-600 opacity-0 hover:text-red-400 group-hover:opacity-100"
-                                  title="Delete preset"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="mt-2.5 flex gap-1.5 border-t border-white/8 pt-2.5">
-                            <input
-                              value={newPresetName}
-                              onChange={(e) => setNewPresetName(e.target.value)}
-                              onKeyDown={(e) =>
-                                e.key === "Enter" && saveCurrentPreset()
-                              }
-                              placeholder={t.saveCurrentAs}
-                              className="flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
-                            />
-                            <button
-                              type="button"
-                              onClick={saveCurrentPreset}
-                              className="rounded-md bg-indigo-500/80 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    <textarea
-                      ref={promptTextareaRef}
-                      rows={mode === "img2img" ? 3 : 5}
-                      value={prompt}
-                      onChange={(e) => setPrompt(e.target.value)}
-                      onPaste={() => {
-                        promptNeedsFitRef.current = true;
-                      }}
-                      onKeyDown={(e) => {
-                        if ((e.ctrlKey || e.metaKey) && e.key === "/") {
-                          e.preventDefault();
-                          const el = e.currentTarget;
-                          const next = toggleLineComments(
-                            prompt,
-                            el.selectionStart,
-                            el.selectionEnd
-                          );
-                          setPrompt(next.value);
-                          requestAnimationFrame(() => {
-                            el.setSelectionRange(next.selStart, next.selEnd);
-                          });
-                        }
-                      }}
+                  <div className="space-y-3.5">
+                    <PromptLayersEditor
+                      label={
+                        mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel
+                      }
+                      layers={positiveLayers}
+                      onChange={setPositiveLayers}
                       placeholder={
                         mode === "inpaint"
                           ? t.promptPlaceholderInpaint
@@ -4880,34 +4743,158 @@ export default function App() {
                           ? t.promptPlaceholderAnima
                           : t.promptPlaceholderSdxl
                       }
-                      className="min-h-[76px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
+                      labels={layerLabels}
+                      textareaRef={promptTextareaRef}
+                      dragLabel={t.promptLayersDrag}
+                      active={activeLayerSection === "positive"}
+                      onActivate={() => setActiveLayerSection("positive")}
+                      headerLeftExtra={
+                        <div
+                          ref={promptHelpRef}
+                          className="relative flex items-center"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowPromptHelp((v) => !v);
+                            }}
+                            aria-label={t.promptHelpTitle}
+                            aria-expanded={showPromptHelp}
+                            title={t.promptHelpTitle}
+                            className={`inline-flex items-center justify-center rounded-full p-0.5 transition ${
+                              showPromptHelp
+                                ? "text-indigo-300"
+                                : "text-zinc-500 hover:text-zinc-300"
+                            }`}
+                          >
+                            <Info className="h-3.5 w-3.5" />
+                          </button>
+
+                          {showPromptHelp && (
+                            <div className="absolute top-full left-0 z-40 mt-1.5 w-80 max-w-[calc(100vw-110px)] rounded-xl border border-white/10 bg-[#161922] p-3.5 shadow-2xl">
+                              <div className="mb-2.5 flex items-center justify-between">
+                                <span className="text-xs font-semibold text-white">
+                                  {t.promptHelpTitle}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowPromptHelp(false)}
+                                  className="text-zinc-400 hover:text-white"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                              <ul className="space-y-2 text-xs">
+                                <li className="flex flex-col gap-0.5">
+                                  <div className="flex items-center gap-1 font-mono text-2xs text-indigo-300">
+                                    <span className="rounded bg-white/6 px-1.5 py-0.5">//</span>
+                                    <span className="rounded bg-white/6 px-1.5 py-0.5">#</span>
+                                    <span className="rounded bg-white/6 px-1.5 py-0.5">/* */</span>
+                                  </div>
+                                  <span className="text-zinc-400">
+                                    {t.promptHelpComments}
+                                  </span>
+                                </li>
+                                <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                  <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                    Ctrl + /
+                                  </span>
+                                  <span className="text-zinc-400">
+                                    {t.promptHelpToggleComment}
+                                  </span>
+                                </li>
+                                <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                  <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                    Ctrl + Enter
+                                  </span>
+                                  <span className="text-zinc-400">
+                                    {t.promptHelpGenerate}
+                                  </span>
+                                </li>
+                                <li className="flex flex-col gap-0.5 border-t border-white/6 pt-2">
+                                  <span className="w-fit rounded bg-white/6 px-1.5 py-0.5 font-mono text-2xs text-indigo-300">
+                                    (tag:1.2)
+                                  </span>
+                                  <span className="text-zinc-400">
+                                    {t.promptHelpWeight}
+                                  </span>
+                                </li>
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      }
                     />
-                    <textarea
-                      ref={negativeTextareaRef}
-                      rows={2}
-                      value={negativePrompt}
-                      onChange={(e) => setNegativePrompt(e.target.value)}
-                      onPaste={() => {
-                        promptNeedsFitRef.current = true;
-                      }}
-                      onKeyDown={(e) => {
-                        if ((e.ctrlKey || e.metaKey) && e.key === "/") {
-                          e.preventDefault();
-                          const el = e.currentTarget;
-                          const next = toggleLineComments(
-                            negativePrompt,
-                            el.selectionStart,
-                            el.selectionEnd
-                          );
-                          setNegativePrompt(next.value);
-                          requestAnimationFrame(() => {
-                            el.setSelectionRange(next.selStart, next.selEnd);
-                          });
-                        }
-                      }}
+                    <PromptLayersEditor
+                      label={t.promptLayersNegativeDefault}
+                      layers={negativeLayers}
+                      onChange={setNegativeLayers}
                       placeholder={t.negativePlaceholder}
-                      className="min-h-[52px] w-full resize-y rounded-lg border border-white/8 bg-[#0c0d11] p-2 text-xs leading-relaxed text-zinc-300 placeholder-zinc-600 outline-none focus:border-indigo-400/50"
+                      labels={layerLabels}
+                      textareaRef={negativeTextareaRef}
+                      dragLabel={t.promptLayersDrag}
+                      active={activeLayerSection === "negative"}
+                      onActivate={() => setActiveLayerSection("negative")}
                     />
+                    <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0c0d11]">
+                      <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-zinc-400">
+                        <button
+                          type="button"
+                          onClick={() => setShowMergedPreview((v) => !v)}
+                          aria-expanded={showMergedPreview}
+                          className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition hover:text-zinc-200"
+                        >
+                          <Eye className="h-3 w-3 text-indigo-400" />
+                          {t.promptLayersMergedPreview}
+                        </button>
+                        <span className="flex-1" />
+                        <div className="inline-flex rounded-md border border-white/8 bg-[#0c0d11] p-0.5">
+                          {(
+                            [
+                              { id: "comma", label: t.promptLayersJoinerComma },
+                              { id: "newline", label: t.promptLayersJoinerNewline },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setLayerJoiner(opt.id)}
+                              className={`rounded px-1.5 py-0.5 text-2xs transition ${
+                                layerJoiner === opt.id
+                                  ? "bg-white/10 text-zinc-100"
+                                  : "text-zinc-500 hover:text-zinc-300"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowMergedPreview((v) => !v)}
+                          aria-label={t.promptLayersMergedPreview}
+                          className="rounded p-0.5 text-zinc-500 transition hover:text-zinc-200"
+                        >
+                          {showMergedPreview ? (
+                            <ChevronDown className="h-3 w-3" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3" />
+                          )}
+                        </button>
+                      </div>
+                      {showMergedPreview && (
+                        <div className="border-t border-white/6 px-2.5 py-2 font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-indigo-200/90">
+                          {finalPrompt || (
+                            <span className="text-zinc-600">—</span>
+                          )}
+                          {finalNegativePrompt && (
+                            <div className="mt-1.5 border-t border-dashed border-white/8 pt-1.5 text-zinc-400">
+                              {finalNegativePrompt}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {mode === "inpaint" && (
@@ -6997,7 +6984,12 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           promptNeedsFitRef.current = true;
-                          setPrompt(mcpActivity.prompt ?? "");
+                          setPositiveLayers(
+                            layersFromPromptText(
+                              mcpActivity.prompt ?? "",
+                              t.promptLayersPositiveDefault
+                            )
+                          );
                         }}
                         className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-sm text-violet-200 hover:bg-violet-500/25"
                       >

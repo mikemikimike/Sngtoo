@@ -77,8 +77,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::save_config,
-            commands::save_preset,
-            commands::delete_preset,
             commands::get_server_status,
             commands::restart_server,
             commands::get_model_status,
