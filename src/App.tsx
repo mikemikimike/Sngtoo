@@ -81,6 +81,7 @@ import { LoraBrowser } from "./components/LoraBrowser";
 import { fetchCivitaiInfo } from "./utils/civitai";
 import {
   SettingsModal,
+  type SettingsTab,
   type UpdateStatus,
   type UpdateSummary,
 } from "./components/SettingsModal";
@@ -89,6 +90,7 @@ import {
   preprocessControlImage,
   type ControlPreprocessor,
 } from "./utils/imagePreprocess";
+import { prepareImageDataUrl } from "./utils/imagePreprocessorInput";
 import {
   buildSmartModels,
   type AppConfig,
@@ -519,6 +521,13 @@ export default function App() {
     enginePath: "",
   });
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
+  const [preprocessorStatus, setPreprocessorStatus] = useState<{
+    rmbg: boolean;
+    depth: boolean;
+    dir: string;
+  } | null>(null);
+  const effectivePreprocessors =
+    preprocessorStatus ?? catalog?.preprocessorsReady;
   const [loadedModelStatus, setLoadedModelStatus] = useState<ModelStatus | null>(null);
   const [unloadingModel, setUnloadingModel] = useState(false);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
@@ -636,6 +645,8 @@ export default function App() {
   const [controlUseSeparate, setControlUseSeparate] = useState(false);
   const [separateControlUrl, setSeparateControlUrl] = useState<string | null>(null);
   const [processedControlUrl, setProcessedControlUrl] = useState<string | null>(null);
+  const [controlPreprocessPending, setControlPreprocessPending] = useState(false);
+  const [controlPreprocessError, setControlPreprocessError] = useState<string | null>(null);
   const [showControlPreview, setShowControlPreview] = useState(false);
 
   const [refImages, setRefImages] = useState<string[]>([]);
@@ -775,6 +786,22 @@ export default function App() {
 
   // Modals
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("general");
+  const openSettings = useCallback((tab: SettingsTab = "general") => {
+    setSettingsInitialTab(tab);
+    setShowSettings(true);
+  }, []);
+  const refreshPreprocessorStatus = useCallback(async () => {
+    try {
+      const status = await api.getPreprocessorsStatus();
+      setPreprocessorStatus(status);
+      setCatalog((prev) =>
+        prev ? { ...prev, preprocessorsReady: status } : prev
+      );
+    } catch {
+      // ignore status refresh errors
+    }
+  }, []);
   const [showMcp, setShowMcp] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showApplyMenu, setShowApplyMenu] = useState(false);
@@ -1123,32 +1150,51 @@ export default function App() {
 
   // Recompute preprocessed ControlNet guide map whenever source or preprocessor changes
   useEffect(() => {
+    setControlPreprocessError(null);
     if (!controlEnabled) {
       setProcessedControlUrl(null);
       setShowControlPreview(false);
+      setControlPreprocessPending(false);
       return;
     }
     const raw = controlUseSeparate ? separateControlUrl : draftCanvasDataUrl;
     if (!raw) {
       setProcessedControlUrl(null);
+      setControlPreprocessPending(false);
       return;
     }
     if (controlPreprocessor === "none") {
       setProcessedControlUrl(raw);
+      setControlPreprocessPending(false);
       return;
     }
     if (controlPreprocessor === "depth") {
+      if (!effectivePreprocessors?.depth) {
+        setProcessedControlUrl(null);
+        setControlPreprocessPending(false);
+        setControlPreprocessError(t.depthModelMissing);
+        return;
+      }
       let cancelled = false;
+      setProcessedControlUrl(null);
+      setControlPreprocessPending(true);
       const timer = setTimeout(() => {
-        api
-          .generateDepthMap(raw)
+        prepareImageDataUrl(raw, 1024)
+          .then((dataUrl) => api.generateDepthMap(dataUrl))
           .then((out) => {
-            if (!cancelled) setProcessedControlUrl(out);
+            if (!cancelled) {
+              setProcessedControlUrl(out);
+              setControlPreprocessPending(false);
+            }
           })
-          .catch(() => {
-            if (!cancelled) setProcessedControlUrl(raw);
+          .catch((e) => {
+            if (!cancelled) {
+              setProcessedControlUrl(null);
+              setControlPreprocessPending(false);
+              setControlPreprocessError(String(e));
+            }
           });
-      }, 150);
+      }, 250);
       return () => {
         cancelled = true;
         clearTimeout(timer);
@@ -1179,6 +1225,8 @@ export default function App() {
     controlPreprocessor,
     cannyLow,
     cannyHigh,
+    effectivePreprocessors?.depth,
+    t.depthModelMissing,
   ]);
 
   const currentModel: SmartModelOption | undefined = useMemo(
@@ -1237,6 +1285,7 @@ export default function App() {
     try {
       const [cat, gal] = await Promise.all([api.getCatalog(), api.listGallery()]);
       setCatalog(cat);
+      setPreprocessorStatus(cat.preprocessorsReady);
       setLoadedModelStatus(cat.modelStatus ?? null);
       setGallery(gal);
       setActiveItem((prev) =>
@@ -1331,6 +1380,7 @@ export default function App() {
         setVaeTiling(Boolean(c.vaeTiling));
       })
       .catch(() => {});
+    void refreshPreprocessorStatus();
     api
       .listGallery()
       .then((g) => {
@@ -1769,7 +1819,20 @@ export default function App() {
         const rawCtrl = controlUseSeparate
           ? separateControlUrl
           : draftCanvasDataUrl;
-        const ctrlImg = processedControlUrl ?? rawCtrl;
+        if (controlPreprocessor === "depth") {
+          if (controlPreprocessPending) {
+            setErrorMsg(t.depthProcessing);
+            return;
+          }
+          if (!processedControlUrl) {
+            setErrorMsg(controlPreprocessError || t.depthModelMissing);
+            return;
+          }
+        }
+        const ctrlImg =
+          controlPreprocessor === "depth"
+            ? processedControlUrl
+            : (processedControlUrl ?? rawCtrl);
         if (!controlNetId || !ctrlImg) {
           setErrorMsg(t.img2imgNeedInput);
           return;
@@ -1913,6 +1976,9 @@ export default function App() {
     controlUseSeparate,
     separateControlUrl,
     processedControlUrl,
+    controlPreprocessor,
+    controlPreprocessPending,
+    controlPreprocessError,
     controlStrength,
     controlType,
     refImages,
@@ -2679,7 +2745,8 @@ export default function App() {
           d.controlPreprocessor === "none" ||
           d.controlPreprocessor === "canny" ||
           d.controlPreprocessor === "invert_lineart" ||
-          d.controlPreprocessor === "scribble"
+          d.controlPreprocessor === "scribble" ||
+          d.controlPreprocessor === "depth"
             ? (d.controlPreprocessor as ControlPreprocessor)
             : cur.controlPreprocessor;
 
@@ -4496,7 +4563,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setShowSettings(true)}
+              onClick={() => openSettings()}
               className="flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
               title={t.settings}
             >
@@ -5286,19 +5353,35 @@ export default function App() {
                                 </div>
 
                                 {controlPreprocessor === "depth" &&
-                                  catalog &&
-                                  !catalog.preprocessorsReady?.depth && (
+                                  effectivePreprocessors &&
+                                  !effectivePreprocessors.depth && (
                                     <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-200">
                                       <span className="min-w-0">
                                         {t.depthModelMissing}
                                       </span>
                                       <button
                                         type="button"
-                                        onClick={() => setShowSettings(true)}
+                                        onClick={() => openSettings("paths")}
                                         className="shrink-0 rounded bg-amber-500/25 px-2 py-0.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/40"
                                       >
                                         {t.settings}
                                       </button>
+                                    </div>
+                                  )}
+
+                                {controlPreprocessor === "depth" &&
+                                  effectivePreprocessors?.depth &&
+                                  (controlPreprocessPending ||
+                                    controlPreprocessError) && (
+                                    <div
+                                      className={`rounded-md border px-2 py-1.5 text-xs ${
+                                        controlPreprocessError
+                                          ? "border-red-500/30 bg-red-500/10 text-red-300"
+                                          : "border-fuchsia-400/30 bg-fuchsia-500/10 text-fuchsia-200"
+                                      }`}
+                                    >
+                                      {controlPreprocessError ||
+                                        t.depthProcessing}
                                     </div>
                                   )}
 
@@ -6574,7 +6657,9 @@ export default function App() {
               padding={inpaintPadding}
               invertMask={inpaintInvertMask}
               maskFeather={inpaintMaskFeather}
-              rmbgReady={Boolean(catalog?.preprocessorsReady?.rmbg)}
+              rmbgReady={
+                effectivePreprocessors ? effectivePreprocessors.rmbg : undefined
+              }
               onPaddingChange={setInpaintPadding}
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
@@ -7225,7 +7310,7 @@ export default function App() {
           {/* Engine status */}
           <button
             type="button"
-            onClick={() => setShowSettings(true)}
+            onClick={() => openSettings()}
             className="inline-flex shrink-0 items-center gap-1.5 text-zinc-400 transition hover:text-zinc-200"
             title={serverStatus.error ?? t.settings}
           >
@@ -7329,7 +7414,9 @@ export default function App() {
         <SettingsModal
           config={config}
           t={t}
-          preprocessorsReady={catalog?.preprocessorsReady}
+          initialTab={settingsInitialTab}
+          preprocessorsReady={effectivePreprocessors}
+          onRefreshPreprocessors={refreshPreprocessorStatus}
           appVersion={appVersion}
           updateStatus={updateStatus}
           updateInfo={updateInfo}
@@ -7337,7 +7424,10 @@ export default function App() {
           updateError={updateError}
           onCheckUpdate={() => handleCheckUpdate(false)}
           onInstallUpdate={handleInstallUpdate}
-          onClose={() => setShowSettings(false)}
+          onClose={() => {
+            setShowSettings(false);
+            void refreshPreprocessorStatus();
+          }}
           onSave={async (nextCfg, restart) => {
             const st = await api.saveConfig(nextCfg, restart);
             setConfig(nextCfg);

@@ -1053,17 +1053,45 @@ pub async fn generate_depth_map(
 }
 
 #[tauri::command]
+pub async fn get_preprocessors_status(
+    state: State<'_, AppState>,
+) -> Result<crate::preprocessors::PreprocessorsStatus, String> {
+    let cfg = state.config.lock().await.clone();
+    Ok(crate::preprocessors::status(&cfg))
+}
+
+#[tauri::command]
 pub async fn open_preprocessors_folder(state: State<'_, AppState>) -> Result<(), String> {
     let dir = state.config.lock().await.preprocessors_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    #[cfg(windows)]
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
         std::process::Command::new("explorer")
+            .arg(&dir)
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
             .arg(&dir)
             .spawn()
             .map_err(|e| e.to_string())?;
+        return Ok(());
     }
-    Ok(())
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("Unsupported platform".into())
 }
 
 #[tauri::command]

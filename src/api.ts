@@ -53,6 +53,10 @@ export const api = {
     invoke<string>("remove_background", { image }),
   generateDepthMap: (image: string) =>
     invoke<string>("generate_depth_map", { image }),
+  getPreprocessorsStatus: () =>
+    invoke<{ rmbg: boolean; depth: boolean; dir: string }>(
+      "get_preprocessors_status"
+    ),
   openPreprocessorsFolder: () =>
     invoke<void>("open_preprocessors_folder"),
   listGallery: () => invoke<GalleryItem[]>("list_gallery"),

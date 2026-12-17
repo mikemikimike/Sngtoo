@@ -46,11 +46,13 @@ export type UpdateStatus =
 interface Props {
   config: AppConfig;
   t: TranslationDict;
+  initialTab?: SettingsTab;
   preprocessorsReady?: {
     rmbg: boolean;
     depth: boolean;
     dir: string;
   };
+  onRefreshPreprocessors?: () => void | Promise<void>;
   appVersion: string;
   updateStatus: UpdateStatus;
   updateInfo: UpdateSummary | null;
@@ -62,7 +64,7 @@ interface Props {
   onSave: (config: AppConfig, restart: boolean) => Promise<void>;
 }
 
-type SettingsTab = "general" | "paths" | "engine" | "mcp" | "about";
+export type SettingsTab = "general" | "paths" | "engine" | "mcp" | "about";
 
 const TEMPLATE_TOKENS = [
   "{date}",
@@ -119,7 +121,9 @@ function cleanVersion(v: string): string {
 export function SettingsModal({
   config,
   t,
+  initialTab = "general",
   preprocessorsReady,
+  onRefreshPreprocessors,
   appVersion,
   updateStatus,
   updateInfo,
@@ -130,7 +134,19 @@ export function SettingsModal({
   onClose,
   onSave,
 }: Props) {
-  const [tab, setTab] = useState<SettingsTab>("general");
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+
+  useEffect(() => {
+    if (tab === "paths") void onRefreshPreprocessors?.();
+  }, [tab, onRefreshPreprocessors]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (tab === "paths") void onRefreshPreprocessors?.();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [tab, onRefreshPreprocessors]);
   const [draft, setDraft] = useState<AppConfig>({
     ...config,
     modelDirs: [...config.modelDirs],
@@ -550,13 +566,6 @@ export function SettingsModal({
                         key={item.file}
                         className="flex items-center gap-3 px-4 py-3"
                       >
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                            item.installed
-                              ? "bg-emerald-400 shadow-[0_0_0_3px_rgba(52,211,153,0.14)]"
-                              : "bg-zinc-600"
-                          }`}
-                        />
                         <div className="min-w-0 flex-1">
                           <div className="text-sm text-zinc-200">
                             {item.name}

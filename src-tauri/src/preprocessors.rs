@@ -6,12 +6,17 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 use tract_onnx::prelude::*;
 
 type RunnableModel = TypedRunnableModel;
+type ModelKey = (PathBuf, u64, u64);
 
-static MODEL_CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<RunnableModel>>>> = OnceLock::new();
+static MODEL_CACHE: OnceLock<Mutex<HashMap<ModelKey, Arc<RunnableModel>>>> = OnceLock::new();
+static DEPTH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static DEPTH_LATEST: AtomicU64 = AtomicU64::new(0);
 
 pub const RMBG_FILE: &str = "rmbg.onnx";
 pub const DEPTH_FILE: &str = "depth_anything_small.onnx";
@@ -24,29 +29,46 @@ pub struct PreprocessorsStatus {
     pub dir: String,
 }
 
+fn is_model_file(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.len() > 1_000_000)
+        .unwrap_or(false)
+}
+
 pub fn status(cfg: &AppConfig) -> PreprocessorsStatus {
     let dir = cfg.preprocessors_dir();
     PreprocessorsStatus {
-        rmbg: dir.join(RMBG_FILE).exists(),
-        depth: dir.join(DEPTH_FILE).exists(),
+        rmbg: is_model_file(&dir.join(RMBG_FILE)),
+        depth: is_model_file(&dir.join(DEPTH_FILE)),
         dir: dir.to_string_lossy().to_string(),
     }
 }
 
+fn file_signature(path: &Path) -> Result<(u64, u64), String> {
+    let md = std::fs::metadata(path)
+        .map_err(|_| format!("ONNX preprocessor not found at {}", path.display()))?;
+    if !md.is_file() || md.len() <= 1_000_000 {
+        return Err(format!(
+            "ONNX preprocessor looks incomplete: {}",
+            path.display()
+        ));
+    }
+    let mtime = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    Ok((md.len(), mtime))
+}
+
 fn load_model(onnx_path: &Path, input_shape: [usize; 4]) -> Result<Arc<RunnableModel>, String> {
     let cache = MODEL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    {
-        let guard = cache.lock().map_err(|e| e.to_string())?;
-        if let Some(m) = guard.get(onnx_path) {
-            return Ok(Arc::clone(m));
-        }
-    }
-
-    if !onnx_path.exists() {
-        return Err(format!(
-            "ONNX preprocessor not found at {}",
-            onnx_path.display()
-        ));
+    let mut guard = cache.lock().map_err(|e| e.to_string())?;
+    let (len, mtime) = file_signature(onnx_path)?;
+    let key = (onnx_path.to_path_buf(), len, mtime);
+    if let Some(m) = guard.get(&key) {
+        return Ok(Arc::clone(m));
     }
 
     let model = tract_onnx::onnx()
@@ -59,8 +81,7 @@ fn load_model(onnx_path: &Path, input_shape: [usize; 4]) -> Result<Arc<RunnableM
         .into_runnable()
         .map_err(|e| format!("ONNX runnable error: {e}"))?;
 
-    let mut guard = cache.lock().map_err(|e| e.to_string())?;
-    guard.insert(onnx_path.to_path_buf(), Arc::clone(&model));
+    guard.insert(key, Arc::clone(&model));
     Ok(model)
 }
 
@@ -125,9 +146,17 @@ pub fn run_bg_removal(cfg: &AppConfig, image_data_url: &str) -> Result<String, S
         mn = mn.min(*v);
         mx = mx.max(*v);
     }
-    let apply_sigmoid = mx > 1.5 || mn < -0.5;
+    let apply_sigmoid = mx > 1.001 || mn < -0.001;
 
+    let shape = out.shape().to_vec();
     let flat: Vec<f32> = out.iter().copied().collect();
+    if flat.len() != hw
+        || shape.len() < 2
+        || shape[shape.len() - 1] != target as usize
+        || shape[shape.len() - 2] != target as usize
+    {
+        return Err(format!("Unexpected RMBG output shape: {shape:?}"));
+    }
     let mut mask = GrayImage::new(target, target);
     for y in 0..target {
         for x in 0..target {
@@ -148,6 +177,12 @@ pub fn run_bg_removal(cfg: &AppConfig, image_data_url: &str) -> Result<String, S
 
 /// Run Depth Anything (Small) and return a grayscale depth map PNG data URL (brighter = nearer).
 pub fn run_depth_map(cfg: &AppConfig, image_data_url: &str) -> Result<String, String> {
+    let job_id = DEPTH_LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    let depth_lock = DEPTH_LOCK.get_or_init(|| Mutex::new(()));
+    let _depth_guard = depth_lock.lock().map_err(|e| e.to_string())?;
+    if DEPTH_LATEST.load(Ordering::SeqCst) != job_id {
+        return Err("Depth map request superseded".to_string());
+    }
     let onnx_path = cfg.preprocessors_dir().join(DEPTH_FILE);
     let img = decode_image_data_url(image_data_url)?;
     let model = load_model(&onnx_path, [1, 3, 518, 518])?;
@@ -190,7 +225,15 @@ pub fn run_depth_map(cfg: &AppConfig, image_data_url: &str) -> Result<String, St
     }
     let range = (mx - mn).max(1e-6);
 
+    let shape = out.shape().to_vec();
     let flat: Vec<f32> = out.iter().copied().collect();
+    if flat.len() != hw
+        || shape.len() < 2
+        || shape[shape.len() - 1] != target as usize
+        || shape[shape.len() - 2] != target as usize
+    {
+        return Err(format!("Unexpected depth output shape: {shape:?}"));
+    }
     let mut depth = GrayImage::new(target, target);
     for y in 0..target {
         for x in 0..target {

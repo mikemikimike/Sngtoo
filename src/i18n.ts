@@ -320,6 +320,7 @@ export interface TranslationDict {
   autoMaskRunning: string;
   rmbgModelMissing: string;
   depthModelMissing: string;
+  depthProcessing: string;
   cannyLow: string;
   cannyHigh: string;
   refImagesTitle: string;
@@ -334,7 +335,6 @@ export interface TranslationDict {
   prepRmbg: string;
   prepDepthName: string;
   prepInstalled: string;
-  prepMissing: string;
   prepDownload: string;
   prepOpenFolder: string;
   settingsTabGeneral: string;
@@ -710,6 +710,7 @@ const en: TranslationDict = {
   autoMaskRunning: "Analyzing…",
   rmbgModelMissing: "RMBG model is not installed. Add it in Settings → Paths.",
   depthModelMissing: "Depth model is not installed. Add it in Settings → Paths.",
+  depthProcessing: "Generating depth map… Please wait.",
   cannyLow: "Low",
   cannyHigh: "High",
   refImagesTitle: "Reference Images",
@@ -723,7 +724,6 @@ const en: TranslationDict = {
   prepRmbg: "Auto background removal",
   prepDepthName: "Depth map",
   prepInstalled: "Installed",
-  prepMissing: "Missing",
   prepDownload: "Download",
   prepOpenFolder: "Open folder",
   settingsTabGeneral: "General",
@@ -1096,6 +1096,7 @@ const zhTW: TranslationDict = {
   autoMaskRunning: "分析中…",
   rmbgModelMissing: "尚未安裝 RMBG 模型，請至設定 → 路徑安裝。",
   depthModelMissing: "尚未安裝 Depth 模型，請至設定 → 路徑安裝。",
+  depthProcessing: "正在產生深度圖，請稍候。",
   cannyLow: "低閾值",
   cannyHigh: "高閾值",
   refImagesTitle: "參考圖（Reference Images）",
@@ -1109,7 +1110,6 @@ const zhTW: TranslationDict = {
   prepRmbg: "自動去背",
   prepDepthName: "深度圖",
   prepInstalled: "已安裝",
-  prepMissing: "未安裝",
   prepDownload: "下載",
   prepOpenFolder: "開啟資料夾",
   settingsTabGeneral: "一般",
@@ -1482,6 +1482,7 @@ const ja: TranslationDict = {
   autoMaskRunning: "解析中…",
   rmbgModelMissing: "RMBG モデルが未インストールです。設定 → パスから追加してください。",
   depthModelMissing: "Depth モデルが未インストールです。設定 → パスから追加してください。",
+  depthProcessing: "深度マップを生成中です。しばらくお待ちください。",
   cannyLow: "下限",
   cannyHigh: "上限",
   refImagesTitle: "参照画像 (Ref Images)",
@@ -1495,7 +1496,6 @@ const ja: TranslationDict = {
   prepRmbg: "自動背景除去",
   prepDepthName: "深度マップ",
   prepInstalled: "インストール済み",
-  prepMissing: "未インストール",
   prepDownload: "ダウンロード",
   prepOpenFolder: "フォルダーを開く",
   settingsTabGeneral: "一般",

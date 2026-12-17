@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { TranslationDict } from "../i18n";
+import { imageElementToPngDataUrl } from "../utils/imagePreprocessorInput";
 
 export interface OutpaintPadding {
   top: number;
@@ -72,6 +73,15 @@ export function InpaintCanvas({
   const [autoMaskBusy, setAutoMaskBusy] = useState(false);
   const [autoMaskError, setAutoMaskError] = useState<string | null>(null);
   const lastPos = useRef<{ x: number; y: number } | null>(null);
+  const paddingRef = useRef(padding);
+  paddingRef.current = padding;
+  const invertMaskRef = useRef(invertMask);
+  invertMaskRef.current = invertMask;
+  const maskFeatherRef = useRef(maskFeather);
+  maskFeatherRef.current = maskFeather;
+  const naturalSizeRef = useRef(naturalSize);
+  naturalSizeRef.current = naturalSize;
+  const maskRequestRef = useRef(0);
 
   const hasExpansion =
     padding.top > 0 || padding.bottom > 0 || padding.left > 0 || padding.right > 0;
@@ -378,6 +388,7 @@ export function InpaintCanvas({
 
   // Load new base image whenever imageSrc changes
   useEffect(() => {
+    maskRequestRef.current += 1;
     if (!imageSrc) {
       loadedImgRef.current = null;
       setNaturalSize({ w: 0, h: 0 });
@@ -510,6 +521,7 @@ export function InpaintCanvas({
   ]);
 
   const clearMask = () => {
+    maskRequestRef.current += 1;
     const s = strokesCanvasRef.current;
     const ctx = s?.getContext("2d");
     if (s && ctx) {
@@ -522,17 +534,23 @@ export function InpaintCanvas({
   };
 
   const applySubjectMask = async () => {
-    if (!imageSrc || autoMaskBusy) return;
+    const requestImg = loadedImgRef.current;
+    if (!imageSrc || autoMaskBusy || !requestImg) return;
     if (!rmbgReady) {
       setAutoMaskError(t.rmbgModelMissing);
       return;
     }
+    const requestToken = ++maskRequestRef.current;
     setAutoMaskBusy(true);
     setAutoMaskError(null);
     try {
-      let sourceDataUrl = imageSrc;
-      if (!imageSrc.startsWith("data:")) {
-        const blob = await fetch(imageSrc).then((r) => r.blob());
+      let sourceDataUrl: string;
+      try {
+        sourceDataUrl = imageElementToPngDataUrl(requestImg, 1024);
+      } catch {
+        const resp = await fetch(imageSrc);
+        if (!resp.ok) throw new Error(`Failed to read image (${resp.status})`);
+        const blob = await resp.blob();
         sourceDataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result));
@@ -541,17 +559,28 @@ export function InpaintCanvas({
         });
       }
       const maskUrl = await api.removeBackground(sourceDataUrl);
-      const img = loadedImgRef.current;
+      if (
+        maskRequestRef.current !== requestToken ||
+        loadedImgRef.current !== requestImg
+      ) {
+        return;
+      }
       const strokes = strokesCanvasRef.current;
-      if (!img || !strokes) return;
+      if (!strokes) return;
       const maskImg = await new Promise<HTMLImageElement>((resolve, reject) => {
         const m = new Image();
         m.onload = () => resolve(m);
         m.onerror = () => reject(new Error("Failed to load generated mask"));
         m.src = maskUrl;
       });
-      const origW = img.naturalWidth;
-      const origH = img.naturalHeight;
+      if (
+        maskRequestRef.current !== requestToken ||
+        loadedImgRef.current !== requestImg
+      ) {
+        return;
+      }
+      const origW = requestImg.naturalWidth;
+      const origH = requestImg.naturalHeight;
       const tmp = document.createElement("canvas");
       tmp.width = origW;
       tmp.height = origH;
@@ -568,13 +597,19 @@ export function InpaintCanvas({
         out.data[o + 2] = 68;
         out.data[o + 3] = Math.round((luma / 255) * 0.72 * 255);
       }
+      const pad = paddingRef.current;
+      const nat = naturalSizeRef.current;
+      const inv = invertMaskRef.current;
+      const feather = maskFeatherRef.current;
+      const currentStrokes = strokesCanvasRef.current;
+      if (!currentStrokes) return;
       pushUndo();
-      const ctx = strokes.getContext("2d");
+      const ctx = currentStrokes.getContext("2d");
       if (!ctx) throw new Error("Canvas not available");
-      ctx.clearRect(0, 0, strokes.width, strokes.height);
-      ctx.putImageData(out, padding.left, padding.top);
-      renderOverlay(padding, naturalSize.w, naturalSize.h, invertMask);
-      emitExport(img, padding, invertMask, maskFeather);
+      ctx.clearRect(0, 0, currentStrokes.width, currentStrokes.height);
+      ctx.putImageData(out, pad.left, pad.top);
+      renderOverlay(pad, nat.w, nat.h, inv);
+      emitExport(requestImg, pad, inv, feather);
     } catch (e) {
       setAutoMaskError(String(e));
     } finally {
@@ -779,9 +814,11 @@ export function InpaintCanvas({
             disabled={autoMaskBusy}
             title={!rmbgReady ? t.rmbgModelMissing : t.autoMaskSubject}
             className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              rmbgReady
-                ? "border border-indigo-400/45 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
-                : "border border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+              !rmbgReady
+                ? "border border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                : autoMaskBusy
+                ? "border border-indigo-400/45 bg-indigo-500/15 text-indigo-200"
+                : "border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-zinc-100"
             }`}
           >
             {autoMaskBusy ? (

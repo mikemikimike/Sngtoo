@@ -100,6 +100,7 @@ pub fn run() {
             commands::refine_image,
             commands::remove_background,
             commands::generate_depth_map,
+            commands::get_preprocessors_status,
             commands::open_preprocessors_folder,
             commands::list_gallery,
             commands::delete_gallery_item,
