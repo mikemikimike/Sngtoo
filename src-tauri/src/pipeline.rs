@@ -57,11 +57,17 @@ pub struct PromptLayer {
     pub enabled: bool,
     #[serde(default)]
     pub locked: bool,
-    #[serde(default)]
+    #[serde(default = "default_layer_collapsed")]
     pub collapsed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub textarea_height: Option<u32>,
 }
 
 fn default_layer_enabled() -> bool {
+    true
+}
+
+fn default_layer_collapsed() -> bool {
     true
 }
 

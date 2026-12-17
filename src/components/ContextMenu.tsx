@@ -36,20 +36,13 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
 
   useEffect(() => {
     if (!menu) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
-    window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", onClose);
     window.addEventListener("blur", onClose);
     return () => {
-      window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onClose);
       window.removeEventListener("blur", onClose);
@@ -59,13 +52,32 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
   if (!menu) return null;
 
   return (
-    <div
-      ref={ref}
-      role="menu"
-      style={{ left: pos.x, top: pos.y }}
-      onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[120] min-w-[180px] rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
-    >
+    <>
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-[119]"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }}
+      />
+      <div
+        ref={ref}
+        role="menu"
+        style={{ left: pos.x, top: pos.y }}
+        onContextMenu={(e) => e.preventDefault()}
+        className="fixed z-[120] min-w-[180px] rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
+      >
       {menu.items.map((item, idx) =>
         item.separator ? (
           <div key={`sep-${idx}`} className="my-1 border-t border-white/8" />
@@ -95,6 +107,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
           </button>
         )
       )}
-    </div>
+      </div>
+    </>
   );
 }

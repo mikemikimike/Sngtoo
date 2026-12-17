@@ -7,7 +7,6 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   ArrowLeftRight,
-  Bookmark,
   Bot,
   Check,
   ChevronDown,
@@ -36,13 +35,11 @@ import {
   Plus,
   Power,
   RefreshCw,
-  RotateCcw,
   ScanFace,
   Search,
   SlidersHorizontal,
   Sparkles,
   Square,
-  Trash2,
   Upload,
   Wand2,
   X,
@@ -100,7 +97,6 @@ import {
   type DetailerOptions,
   type GalleryItem,
   type GenerateRequest,
-  type GenerationMeta,
   type HiresOptions,
   type LoraIndexEntry,
   type LoraSelection,
@@ -567,7 +563,23 @@ export default function App() {
     ),
   ]);
   const [layerJoiner, setLayerJoiner] = useState<PromptLayerJoiner>("comma");
-  const [showMergedPreview, setShowMergedPreview] = useState(true);
+  const [showMergedPreview, setShowMergedPreview] = useState(() => {
+    try {
+      return localStorage.getItem("sngtoo.showMergedPreview") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "sngtoo.showMergedPreview",
+        String(showMergedPreview)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [showMergedPreview]);
   const [activeLayerSection, setActiveLayerSection] = useState<
     "positive" | "negative"
   >("positive");
@@ -804,7 +816,9 @@ export default function App() {
   }, []);
   const [showMcp, setShowMcp] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [showApplyMenu, setShowApplyMenu] = useState(false);
+  const [promptViewerItem, setPromptViewerItem] = useState<GalleryItem | null>(
+    null
+  );
   const [showPromptHelp, setShowPromptHelp] = useState(false);
   const [openMenu, setOpenMenu] = useState<"file" | "edit" | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -942,11 +956,9 @@ export default function App() {
     text: string;
     warn?: boolean;
   } | null>(null);
-  const applyMenuRef = useRef<HTMLDivElement | null>(null);
   const applyNoticeTimerRef = useRef<number | null>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const negativeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const promptNeedsFitRef = useRef(false);
 
   // Auto-updater state
   const [appVersion, setAppVersion] = useState("0.2.0");
@@ -992,34 +1004,6 @@ export default function App() {
   useEffect(() => {
     applyUiScale(config?.uiScale);
   }, [config?.uiScale, showSettings]);
-
-  // Auto-grow prompt textareas when long prompts are imported, pasted, or wrap.
-  useEffect(() => {
-    const shrinkToFit = promptNeedsFitRef.current;
-    promptNeedsFitRef.current = false;
-
-    const fit = (
-      el: HTMLTextAreaElement | null,
-      minH: number,
-      maxH: number
-    ) => {
-      if (!el) return;
-      if (shrinkToFit) {
-        el.style.height = "auto";
-        const target = Math.min(maxH, Math.max(minH, el.scrollHeight + 2));
-        el.style.height = `${target}px`;
-      } else if (el.scrollHeight > el.clientHeight + 2) {
-        const target = Math.min(maxH, Math.max(minH, el.scrollHeight + 2));
-        el.style.height = `${target}px`;
-      }
-    };
-
-    const raf = requestAnimationFrame(() => {
-      fit(promptTextareaRef.current, mode === "img2img" ? 76 : 108, 420);
-      fit(negativeTextareaRef.current, 52, 240);
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [prompt, negativePrompt, mode, createTab, sidebarWidth]);
 
   // Keep sidebar width clamped when window resizes
   useEffect(() => {
@@ -2208,7 +2192,6 @@ export default function App() {
     latestSnapshotRef.current = snap;
     latestSnapshotKeyRef.current = key;
     isApplyingHistoryRef.current = true;
-    promptNeedsFitRef.current = true;
     setSelectedModelKey(snap.selectedModelKey);
     setSlotOverrides(snap.slotOverrides);
     setPositiveLayers(clonePromptLayers(snap.positiveLayers));
@@ -3361,18 +3344,19 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!catalog || sessionRestoreStartedRef.current) return;
+    if (!catalog || !config || sessionRestoreStartedRef.current) return;
     sessionRestoreStartedRef.current = true;
     const pending = pendingSessionRef.current;
     pendingSessionRef.current = null;
+    const shouldRestore = config.restoreSessionOnLaunch !== false;
     void (async () => {
       try {
-        if (pending) await restoreSession(pending);
+        if (shouldRestore && pending) await restoreSession(pending);
       } finally {
         setSessionRestoreDone(true);
       }
     })();
-  }, [catalog, restoreSession]);
+  }, [catalog, config, restoreSession]);
 
   const buildPersistedSession = useCallback((): PersistedSession => {
     const activeId = activeTabIdRef.current;
@@ -3558,16 +3542,18 @@ export default function App() {
           if (!savingDocRef.current) setCloseConfirmTabId(null);
           return;
         }
+        if (promptViewerItem) {
+          setPromptViewerItem(null);
+          return;
+        }
         const hadPopover =
           showComponents ||
           showMcp ||
-          showApplyMenu ||
           showPromptHelp ||
           openMenu !== null ||
           contextMenu !== null;
         setShowComponents(false);
         setShowMcp(false);
-        setShowApplyMenu(false);
         setShowPromptHelp(false);
         setOpenMenu(null);
         setContextMenu(null);
@@ -3615,8 +3601,8 @@ export default function App() {
     closeConfirmTabId,
     showComponents,
     showMcp,
-    showApplyMenu,
     showPromptHelp,
+    promptViewerItem,
     openMenu,
     contextMenu,
   ]);
@@ -3636,20 +3622,6 @@ export default function App() {
   }, [openMenu]);
 
   useEffect(() => {
-    if (!showApplyMenu) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (
-        applyMenuRef.current &&
-        !applyMenuRef.current.contains(e.target as Node)
-      ) {
-        setShowApplyMenu(false);
-      }
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    return () => window.removeEventListener("mousedown", onPointerDown);
-  }, [showApplyMenu]);
-
-  useEffect(() => {
     if (!showPromptHelp) return;
     const onPointerDown = (e: MouseEvent) => {
       if (
@@ -3662,10 +3634,6 @@ export default function App() {
     window.addEventListener("mousedown", onPointerDown);
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, [showPromptHelp]);
-
-  useEffect(() => {
-    setShowApplyMenu(false);
-  }, [activeItem?.id, mode]);
 
   useEffect(() => {
     if (!activeItem && lightboxOpen) {
@@ -3738,103 +3706,10 @@ export default function App() {
     }
   };
 
-  const restorePromptLayersFromMeta = (m: GenerationMeta) => {
-    const joiner = normalizeJoiner(m.promptLayerJoiner);
-    setLayerJoiner(joiner);
-    setPositiveLayers(
-      normalizePromptLayers(
-        m.promptLayers,
-        m.prompt ?? "",
-        t.promptLayersPositiveDefault
-      )
-    );
-    setNegativeLayers(
-      normalizePromptLayers(
-        m.negativePromptLayers,
-        m.negativePrompt ?? "",
-        t.promptLayersNegativeDefault
-      )
-    );
-  };
-
-  const applyImageSettings = (
-    item: GalleryItem,
-    scope: "all" | "all-random-seed" | "prompt" | "seed" = "all"
-  ) => {
+  const openImageInNewTab = (item: GalleryItem) => {
     const m = item.meta;
     if (!m) return;
-    setShowApplyMenu(false);
-
-    if (scope === "seed") {
-      setSeed(m.seed);
-      showApplyFeedback(t.settingsApplied);
-      return;
-    }
-
-    if (scope === "prompt") {
-      promptNeedsFitRef.current = true;
-      restorePromptLayersFromMeta(m);
-      if (mode === "gallery" || mode === "refine") setMode("create");
-      showApplyFeedback(t.settingsApplied);
-      return;
-    }
-
-    promptNeedsFitRef.current = true;
-    restorePromptLayersFromMeta(m);
-    // Restore pre-Hires base dimensions when recorded so enabling Hires does not double-scale.
-    if (m.baseWidth && m.baseHeight) {
-      setWidth(m.baseWidth);
-      setHeight(m.baseHeight);
-    } else if (m.hires?.enabled && m.hires.scale > 1) {
-      setWidth(Math.max(256, Math.round(m.width / m.hires.scale / 64) * 64));
-      setHeight(Math.max(256, Math.round(m.height / m.hires.scale / 64) * 64));
-    } else {
-      setWidth(m.width);
-      setHeight(m.height);
-    }
-    setSteps(m.steps);
-    setCfgScale(m.cfgScale);
-    setSamplingMethod(m.samplingMethod);
-    setScheduler(m.scheduler);
-    setClipSkip(m.clipSkip);
-    setSeed(scope === "all-random-seed" ? -1 : m.seed);
-    if (typeof m.strength === "number" && m.strength > 0) {
-      setStrength(m.strength);
-    }
-    setSelectedLoras(m.loras ?? []);
-    if (m.hires) {
-      setHires((prev) => ({
-        ...prev,
-        ...m.hires,
-        enabled: Boolean(m.hires?.enabled),
-      }));
-    } else if (typeof m.hiresEnabled === "boolean") {
-      setHires((prev) => ({ ...prev, enabled: Boolean(m.hiresEnabled) }));
-    }
-    if (m.faceFix) {
-      setFaceFix((prev) => ({
-        ...prev,
-        ...m.faceFix,
-        enabled: Boolean(m.faceFix?.enabled),
-      }));
-    } else {
-      setFaceFix((prev) => ({ ...prev, enabled: (m.facesFixed ?? 0) > 0 }));
-    }
-    if (m.handFix) {
-      setHandFix((prev) => ({
-        ...prev,
-        ...m.handFix,
-        enabled: Boolean(m.handFix?.enabled),
-      }));
-    } else {
-      setHandFix((prev) => ({ ...prev, enabled: (m.handsFixed ?? 0) > 0 }));
-    }
-    if (typeof m.vaeTiling === "boolean") setVaeTiling(m.vaeTiling);
-    if (m.circularMode && ["none", "both", "x", "y"].includes(m.circularMode)) {
-      setCircularMode(m.circularMode as CircularMode);
-    } else {
-      setCircularMode("none");
-    }
+    const cur = latestSnapshotRef.current;
 
     const primaryId = m.modelSlots?.diffusion_model ?? m.modelSlots?.model;
     const found =
@@ -3851,35 +3726,82 @@ export default function App() {
             (x) => x.label.toLowerCase() === m.modelLabel.toLowerCase()
           )
         : undefined);
-    let modelMissing = false;
+    const slotOverrides: Record<string, string> = {};
     if (found) {
-      setSelectedModelKey(found.key);
       const allowedSlots = new Set<string>([
         found.primarySlot,
         ...found.componentSlotIds.filter((s) => s !== "tae"),
       ]);
-      const filteredSlots: Record<string, string> = {};
       for (const [k, v] of Object.entries(m.modelSlots ?? {})) {
         if (allowedSlots.has(k) && v) {
-          filteredSlots[k] = v;
+          slotOverrides[k] = v;
         }
       }
-      setSlotOverrides(filteredSlots);
-    } else if (m.modelLabel) {
-      modelMissing = true;
     }
 
-    if (mode === "gallery" || mode === "refine") {
-      setMode("create");
+    // Restore pre-Hires base dimensions when recorded so enabling Hires does not double-scale.
+    let width = m.width;
+    let height = m.height;
+    if (m.baseWidth && m.baseHeight) {
+      width = m.baseWidth;
+      height = m.baseHeight;
+    } else if (m.hires?.enabled && m.hires.scale > 1) {
+      width = Math.max(256, Math.round(m.width / m.hires.scale / 64) * 64);
+      height = Math.max(256, Math.round(m.height / m.hires.scale / 64) * 64);
     }
 
-    if (modelMissing) {
+    const docLike: Record<string, unknown> = {
+      mode: "create",
+      modelKey: found?.key,
+      modelName: m.modelLabel,
+      slotOverrides,
+      prompt: m.prompt ?? "",
+      negativePrompt: m.negativePrompt ?? "",
+      promptLayers: m.promptLayers,
+      negativePromptLayers: m.negativePromptLayers,
+      promptLayerJoiner: m.promptLayerJoiner,
+      width,
+      height,
+      steps: m.steps,
+      cfgScale: m.cfgScale,
+      samplingMethod: m.samplingMethod,
+      scheduler: m.scheduler,
+      clipSkip: m.clipSkip,
+      seed: m.seed,
+      batchCount: m.batchCount,
+      hires: m.hires ?? undefined,
+      hiresEnabled: m.hiresEnabled,
+      faceFix: m.faceFix ?? undefined,
+      faceFixEnabled: (m.facesFixed ?? 0) > 0,
+      handFix: m.handFix ?? undefined,
+      handFixEnabled: (m.handsFixed ?? 0) > 0,
+      loras: m.loras ?? [],
+      vaeTiling: m.vaeTiling,
+      circularMode: m.circularMode,
+      img2imgStrength: m.strength,
+    };
+    const { snapshot, docMode, modelMissingName } = buildSnapshotFromDocument(
+      docLike as Partial<SngtooDocument> & Record<string, unknown>,
+      cur
+    );
+    const history = makeTabHistory(snapshot);
+    const tab = createDocumentTab({
+      history,
+      savedKey: history.presentKey,
+      currentKey: history.presentKey,
+      mode: docMode,
+      createTab: "prompt",
+    });
+    setPreviewB64(null);
+    setActiveItem(item);
+    appendAndActivateTab(tab);
+    if (modelMissingName) {
       showApplyFeedback(
-        t.applyModelMissing.replace("{model}", m.modelLabel),
+        t.applyModelMissing.replace("{model}", modelMissingName),
         true
       );
     } else {
-      showApplyFeedback(t.settingsApplied);
+      showApplyFeedback(t.openedInNewTab);
     }
   };
 
@@ -4100,19 +4022,9 @@ export default function App() {
     item: GalleryItem,
     x: number,
     y: number,
-    includeEnlarge = false
+    inPreview = false
   ) => {
-    const items: ContextMenuItem[] = [];
-    if (includeEnlarge) {
-      items.push({
-        label: t.enlargeImage,
-        onSelect: () => {
-          setActiveItem(item);
-          setLightboxOpen(true);
-        },
-      });
-    }
-    items.push(
+    const items: ContextMenuItem[] = [
       {
         label: t.copyImage,
         onSelect: () =>
@@ -4140,26 +4052,21 @@ export default function App() {
           setActiveItem(item);
           setMode("refine");
         },
-      }
-    );
+      },
+    ];
     if (item.meta) {
       items.push(
         { separator: true },
         {
-          label: t.applySettings,
+          label: t.openInNewTab,
           onSelect: () => {
             setPreviewB64(null);
-            setActiveItem(item);
-            applyImageSettings(item, "all");
+            openImageInNewTab(item);
           },
         },
         {
-          label: t.reuseSeed,
-          onSelect: () => {
-            setPreviewB64(null);
-            setActiveItem(item);
-            applyImageSettings(item, "seed");
-          },
+          label: t.viewPrompt,
+          onSelect: () => setPromptViewerItem(item),
         }
       );
     }
@@ -4175,6 +4082,19 @@ export default function App() {
         onSelect: () => void handleDelete(item),
       }
     );
+    if (inPreview) {
+      items.push(
+        { separator: true },
+        {
+          label: t.clearPreview,
+          onSelect: () => {
+            setPreviewB64(null);
+            setActiveItem(null);
+            setBrowseWhileBusy(false);
+          },
+        }
+      );
+    }
     openContextMenu(x, y, items);
   };
 
@@ -4287,8 +4207,6 @@ export default function App() {
     : null;
   const metaBarIsItem = Boolean(itemMetaBar) && metaBar === itemMetaBar;
   const metaBarShowsGenerating = isBusy && !browseWhileBusy;
-  const metaBarActionsEnabled =
-    metaBarIsItem && Boolean(activeItem) && !metaBarShowsGenerating;
   // The sidebar already shows the queue strip in non-refine workbenches;
   // keep the footer count only where that strip is hidden (Gallery / Refine).
   const showFooterQueue =
@@ -6765,26 +6683,6 @@ export default function App() {
                   setMode("create");
                   if (isBusy) setBrowseWhileBusy(true);
                 }}
-                onApplySettings={(item) => {
-                  setPreviewB64(null);
-                  setActiveItem(item);
-                  applyImageSettings(item, "all");
-                  if (isBusy) setBrowseWhileBusy(true);
-                }}
-                onSendToImg2Img={(item) => {
-                  setPreviewB64(null);
-                  sendToImg2Img(item);
-                }}
-                onOpenInInpaint={(item) => {
-                  setPreviewB64(null);
-                  openInInpaint(item);
-                }}
-                onRefine={(item) => {
-                  setPreviewB64(null);
-                  setActiveItem(item);
-                  setMode("refine");
-                }}
-                onDelete={(item) => handleDelete(item)}
                 onItemContextMenu={(item, x, y) =>
                   openGalleryItemMenu(item, x, y)
                 }
@@ -6935,77 +6833,19 @@ export default function App() {
                     </button>
                   )}
 
-                  {/* Hover Action Bar */}
-                  <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100 focus-within:opacity-100">
-                    <button
-                      onClick={() => setLightboxOpen(true)}
-                      className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
-                      title={t.enlargeImage}
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={() => openInInpaint(activeItem)}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
-                    >
-                      <Paintbrush className="h-3.5 w-3.5" /> {t.modeInpaint}
-                    </button>
-                    <button
-                      onClick={() => setMode("refine")}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
-                    >
-                      <Wand2 className="h-3.5 w-3.5" /> {t.modeRefine}
-                    </button>
-                    <button
-                      onClick={() => sendToImg2Img(activeItem)}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
-                    >
-                      <ImageIcon className="h-3.5 w-3.5" /> {t.img2img}
-                    </button>
-                    {activeItem.meta && (
-                      <>
-                        <button
-                          onClick={() => applyImageSettings(activeItem, "seed")}
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
-                        >
-                          <Dices className="h-3.5 w-3.5" /> {t.reuseSeed}
-                        </button>
-                        <button
-                          onClick={() => applyImageSettings(activeItem, "all")}
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-zinc-200 hover:bg-white/10"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" /> {t.applySettings}
-                        </button>
-                      </>
-                    )}
-                    <button
-                      onClick={() => api.revealFile(activeItem.filePath)}
-                      className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
-                      title={t.showInExplorer}
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={() => handleDelete(activeItem)}
-                      className="rounded p-1 text-zinc-300 hover:bg-red-500/20 hover:text-red-300"
-                      title={t.delete}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="mx-0.5 h-3.5 w-px bg-white/10" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveItem(null);
-                        setBrowseWhileBusy(false);
-                      }}
-                      className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
-                      title={t.clearPreview}
-                      aria-label={t.clearPreview}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveItem(null);
+                      setPreviewB64(null);
+                      setBrowseWhileBusy(false);
+                    }}
+                    title={t.clearPreview}
+                    aria-label={t.clearPreview}
+                    className="absolute top-2 right-2 rounded-lg border border-white/10 bg-[#12141a]/92 p-1.5 text-zinc-300 opacity-0 shadow-lg backdrop-blur-sm transition hover:bg-white/10 hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-2 text-center text-zinc-500">
@@ -7023,7 +6863,7 @@ export default function App() {
 
           {/* Compact Metadata Bar (stays visible while generating) */}
           {mode !== "gallery" && metaBar && (
-            <div className="flex shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 py-1.5 text-sm text-zinc-400">
+            <div className="flex h-10 shrink-0 items-center justify-between gap-4 border-t border-white/6 bg-[#101218] px-4 text-sm text-zinc-400">
               <div className="flex items-center gap-2 truncate">
                 <span className="font-medium text-zinc-200">
                   {metaBar.modelLabel}
@@ -7086,77 +6926,6 @@ export default function App() {
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {metaBarActionsEnabled && activeItem && (
-                  <div ref={applyMenuRef} className="relative inline-flex items-stretch">
-                    <button
-                      type="button"
-                      onClick={() => applyImageSettings(activeItem, "all")}
-                      className="inline-flex min-h-7 items-center gap-1.5 rounded-l-md border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25"
-                      title={t.applyAllWithSeed}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                      {t.applySettings}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowApplyMenu((v) => !v)}
-                      aria-haspopup="menu"
-                      aria-expanded={showApplyMenu}
-                      aria-label={t.applySettings}
-                      className="inline-flex min-h-7 items-center justify-center rounded-r-md border border-l-0 border-indigo-400/35 bg-indigo-500/15 px-2 text-indigo-200 transition hover:bg-indigo-500/25"
-                    >
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                    </button>
-
-                    {showApplyMenu && (
-                      <div
-                        role="menu"
-                        className="absolute right-0 bottom-full z-40 mb-1.5 w-60 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
-                      >
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => applyImageSettings(activeItem, "all")}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
-                          {t.applyAllWithSeed}
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() =>
-                            applyImageSettings(activeItem, "all-random-seed")
-                          }
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                        >
-                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                          {t.applyAllRandomSeed}
-                        </button>
-                        <div className="my-1 border-t border-white/8" />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => applyImageSettings(activeItem, "prompt")}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                        >
-                          <Bookmark className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                          {t.applyPromptOnly}
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => applyImageSettings(activeItem, "seed")}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                        >
-                          <Dices className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                          {t.applySeedOnly}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 {metaBarIsItem && activeItem && (
                   <span className="shrink-0 font-mono text-xs text-zinc-500">
                     {activeItem.meta?.elapsedMs
@@ -7307,7 +7076,6 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          promptNeedsFitRef.current = true;
                           setPositiveLayers(
                             layersFromPromptText(
                               mcpActivity.prompt ?? "",
@@ -7631,6 +7399,12 @@ export default function App() {
             setShowSettings(false);
             void refreshPreprocessorStatus();
           }}
+          onMcpEnabledChange={async (enabled) => {
+            const info = await api.setMcpEnabled(enabled);
+            setConfig((prev) =>
+              prev ? { ...prev, mcpEnabled: info.enabled } : prev
+            );
+          }}
           onSave={async (nextCfg, restart) => {
             const st = await api.saveConfig(nextCfg, restart);
             setConfig(nextCfg);
@@ -7798,6 +7572,56 @@ export default function App() {
             setConfig((prev) => (prev ? { ...prev, mcpEnabled: enabled } : prev))
           }
         />
+      )}
+
+      {promptViewerItem && promptViewerItem.meta && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-xs"
+          onClick={() => setPromptViewerItem(null)}
+        >
+          <div
+            className="flex max-h-[85vh] w-[640px] max-w-[92vw] flex-col overflow-hidden rounded-xl border border-white/10 bg-[#15171d] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-white/8 px-5 py-3.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <Eye className="h-4 w-4 shrink-0 text-indigo-400" />
+                <h2 className="truncate text-sm font-semibold text-white">
+                  {t.viewPrompt}
+                </h2>
+                <span className="truncate font-mono text-xs text-zinc-500">
+                  {promptViewerItem.fileName}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromptViewerItem(null)}
+                aria-label={t.cancel}
+                className="rounded-md p-1 text-zinc-400 transition hover:bg-white/5 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-zinc-400">
+                  {t.promptLabel}
+                </div>
+                <pre className="max-h-64 select-text overflow-y-auto rounded-lg border border-white/8 bg-[#0b0c0f] p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-zinc-100">
+                  {promptViewerItem.meta.prompt || "—"}
+                </pre>
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-zinc-400">
+                  {t.promptLayersNegativeDefault}
+                </div>
+                <pre className="max-h-64 select-text overflow-y-auto rounded-lg border border-white/8 bg-[#0b0c0f] p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-zinc-100">
+                  {promptViewerItem.meta.negativePrompt || "—"}
+                </pre>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {lightboxOpen && activeItem && (

@@ -7,6 +7,8 @@ export interface PromptLayer {
   enabled: boolean;
   locked: boolean;
   collapsed: boolean;
+  /** User-resized textarea height in px; omitted means auto-size to content. */
+  textareaHeight?: number;
 }
 
 export interface SngtooDocument {
@@ -67,6 +69,8 @@ export interface AppConfig {
   filenameTemplate: string;
   /** Keep pre-detailer intermediate images when Face/Hand Fix runs automatically. */
   saveIntermediateImages?: boolean;
+  /** Reopen the previous session's tabs and drafts on launch. */
+  restoreSessionOnLaunch?: boolean;
   language: "en" | "zh-TW" | "ja" | string;
   /** UI font-size multiplier (1 = default). */
   uiScale?: number;
