@@ -112,6 +112,11 @@ function stepWeight(weight: number, delta: number): number {
   const stepped = Math.round((weight + delta) * 100) / 100;
   if (weight < 0) return Math.min(0, stepped);
   if (weight === 0) return Math.max(0, stepped);
+  if (weight < MIN_PROMPT_WEIGHT) {
+    return delta < 0
+      ? Math.max(0, stepped)
+      : Math.max(MIN_PROMPT_WEIGHT, stepped);
+  }
   return Math.max(MIN_PROMPT_WEIGHT, stepped);
 }
 
