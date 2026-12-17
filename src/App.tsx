@@ -2931,12 +2931,14 @@ export default function App() {
         });
         const onlyTab = tabsRef.current.length === 1 ? tabsRef.current[0] : null;
         const onlyHistory = onlyTab?.history ?? null;
+        if (onlyTab) captureTabUi(onlyTab);
         if (
           onlyTab &&
           onlyHistory &&
           !onlyTab.path &&
           onlyTab.savedKey === onlyTab.currentKey &&
           onlyTab.currentKey === onlyHistory.presentKey &&
+          onlyTab.currentKey === latestSnapshotKeyRef.current &&
           onlyHistory.past.length === 0 &&
           onlyHistory.future.length === 0 &&
           onlyTab.mode === "create" &&
@@ -2965,6 +2967,7 @@ export default function App() {
     [
       appendAndActivateTab,
       buildSnapshotFromDocument,
+      captureTabUi,
       pushRecentFile,
       showApplyFeedback,
       switchToTab,
