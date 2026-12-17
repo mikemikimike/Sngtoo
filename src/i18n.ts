@@ -36,9 +36,23 @@ export interface TranslationDict {
   saveShortcutHint: string;
   unsavedChanges: string;
   fileMenu: string;
+  editMenu: string;
+  undoMenu: string;
+  redoMenu: string;
   documentTabs: string;
   closeTab: string;
   reopenClosed: string;
+  copyPath: string;
+  cut: string;
+  paste: string;
+  selectAll: string;
+  toggleComment: string;
+  copyImage: string;
+  imageCopied: string;
+  layerEnable: string;
+  layerDisable: string;
+  moveLayerUp: string;
+  moveLayerDown: string;
   saving: string;
   allChangesSaved: string;
   closeConfirmTitle: string;
@@ -81,6 +95,7 @@ export interface TranslationDict {
   promptLayersAdd: string;
   promptLayersCollapseAll: string;
   promptLayersExpandAll: string;
+  promptLayersCollapse: string;
   promptLayersNewName: string;
   promptLayersCopySuffix: string;
   promptLayersDuplicate: string;
@@ -436,9 +451,23 @@ const en: TranslationDict = {
   saveShortcutHint: "Save (Ctrl+S)",
   unsavedChanges: "Unsaved changes",
   fileMenu: "File",
+  editMenu: "Edit",
+  undoMenu: "Undo",
+  redoMenu: "Redo",
   documentTabs: "Document tabs",
   closeTab: "Close tab",
   reopenClosed: "Reopen closed tab",
+  copyPath: "Copy path",
+  cut: "Cut",
+  paste: "Paste",
+  selectAll: "Select all",
+  toggleComment: "Toggle comment",
+  copyImage: "Copy image",
+  imageCopied: "Image copied",
+  layerEnable: "Enable layer",
+  layerDisable: "Disable layer",
+  moveLayerUp: "Move layer up",
+  moveLayerDown: "Move layer down",
   saving: "Saving...",
   allChangesSaved: "All changes saved",
   closeConfirmTitle: "Save changes?",
@@ -480,6 +509,7 @@ const en: TranslationDict = {
   promptLayersAdd: "Add layer",
   promptLayersCollapseAll: "Collapse all",
   promptLayersExpandAll: "Expand all",
+  promptLayersCollapse: "Collapse",
   promptLayersNewName: "New layer",
   promptLayersCopySuffix: "copy",
   promptLayersDuplicate: "Duplicate layer",
@@ -822,9 +852,23 @@ const zhTW: TranslationDict = {
   saveShortcutHint: "儲存 (Ctrl+S)",
   unsavedChanges: "有未儲存的變更",
   fileMenu: "檔案",
+  editMenu: "編輯",
+  undoMenu: "復原",
+  redoMenu: "重做",
   documentTabs: "文件分頁",
   closeTab: "關閉分頁",
   reopenClosed: "重新開啟關閉的分頁",
+  copyPath: "複製路徑",
+  cut: "剪下",
+  paste: "貼上",
+  selectAll: "全選",
+  toggleComment: "切換註解",
+  copyImage: "複製圖片",
+  imageCopied: "已複製圖片",
+  layerEnable: "啟用圖層",
+  layerDisable: "停用圖層",
+  moveLayerUp: "上移圖層",
+  moveLayerDown: "下移圖層",
   saving: "儲存中...",
   allChangesSaved: "所有變更皆已儲存",
   closeConfirmTitle: "要儲存變更嗎？",
@@ -866,6 +910,7 @@ const zhTW: TranslationDict = {
   promptLayersAdd: "新增圖層",
   promptLayersCollapseAll: "全部折疊",
   promptLayersExpandAll: "全部展開",
+  promptLayersCollapse: "收合",
   promptLayersNewName: "新圖層",
   promptLayersCopySuffix: "複本",
   promptLayersDuplicate: "複製圖層",
@@ -1208,9 +1253,23 @@ const ja: TranslationDict = {
   saveShortcutHint: "保存 (Ctrl+S)",
   unsavedChanges: "未保存の変更があります",
   fileMenu: "ファイル",
+  editMenu: "編集",
+  undoMenu: "元に戻す",
+  redoMenu: "やり直す",
   documentTabs: "ドキュメントタブ",
   closeTab: "タブを閉じる",
   reopenClosed: "閉じたタブを再度開く",
+  copyPath: "パスをコピー",
+  cut: "切り取り",
+  paste: "貼り付け",
+  selectAll: "すべて選択",
+  toggleComment: "コメントを切り替え",
+  copyImage: "画像をコピー",
+  imageCopied: "画像をコピーしました",
+  layerEnable: "レイヤーを有効化",
+  layerDisable: "レイヤーを無効化",
+  moveLayerUp: "レイヤーを上へ",
+  moveLayerDown: "レイヤーを下へ",
   saving: "保存中...",
   allChangesSaved: "すべての変更を保存しました",
   closeConfirmTitle: "変更を保存しますか？",
@@ -1252,6 +1311,7 @@ const ja: TranslationDict = {
   promptLayersAdd: "レイヤー追加",
   promptLayersCollapseAll: "すべて折りたたむ",
   promptLayersExpandAll: "すべて展開",
+  promptLayersCollapse: "折りたたむ",
   promptLayersNewName: "新しいレイヤー",
   promptLayersCopySuffix: "コピー",
   promptLayersDuplicate: "レイヤーを複製",

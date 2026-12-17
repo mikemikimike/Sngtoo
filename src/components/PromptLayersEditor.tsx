@@ -1,5 +1,6 @@
 import { useState, type ReactNode, type RefObject } from "react";
 import {
+  ChevronUp,
   Copy,
   FoldVertical,
   GripVertical,
@@ -12,11 +13,13 @@ import {
 import type { PromptLayer } from "../types";
 import { toggleLineComments } from "../utils/promptComments";
 import { createPromptLayer, layerSummary } from "../utils/promptLayers";
+import type { ContextMenuItem } from "./ContextMenu";
 
 export interface PromptLayerLabels {
   add: string;
   collapseAll: string;
   expandAll: string;
+  collapse: string;
   newName: string;
   copySuffix: string;
   duplicate: string;
@@ -25,6 +28,15 @@ export interface PromptLayerLabels {
   unlock: string;
   empty: string;
   namePlaceholder: string;
+  cut: string;
+  copy: string;
+  paste: string;
+  selectAll: string;
+  toggleComment: string;
+  enable: string;
+  disable: string;
+  moveUp: string;
+  moveDown: string;
 }
 
 interface PromptLayersEditorProps {
@@ -39,6 +51,8 @@ interface PromptLayersEditorProps {
   dragLabel?: string;
   active?: boolean;
   onActivate?: () => void;
+  onOpenContextMenu?: (x: number, y: number, items: ContextMenuItem[]) => void;
+  onFeedback?: (text: string, warn?: boolean) => void;
 }
 
 export function PromptLayersEditor({
@@ -53,6 +67,8 @@ export function PromptLayersEditor({
   dragLabel,
   active = true,
   onActivate,
+  onOpenContextMenu,
+  onFeedback,
 }: PromptLayersEditorProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -60,7 +76,7 @@ export function PromptLayersEditor({
 
   const selected =
     layers.find((l) => l.id === selectedId) ?? layers[0] ?? null;
-  const anyExpanded = layers.some((l) => !l.locked && !l.collapsed);
+  const anyExpanded = Boolean(selected && !selected.collapsed);
 
   const updateLayer = (id: string, patch: Partial<PromptLayer>) => {
     onChange(layers.map((l) => (l.id === id ? { ...l, ...patch } : l)));
@@ -122,9 +138,7 @@ export function PromptLayersEditor({
 
   const toggleAllCollapsed = () => {
     const collapse = anyExpanded;
-    onChange(
-      layers.map((l) => (l.locked ? l : { ...l, collapsed: collapse }))
-    );
+    onChange(layers.map((l) => ({ ...l, collapsed: collapse })));
   };
 
   const canDropOn = (fromId: string, toId: string) => {
@@ -141,6 +155,17 @@ export function PromptLayersEditor({
     return true;
   };
 
+  const moveLayer = (layer: PromptLayer, delta: number) => {
+    const idx = layers.findIndex((l) => l.id === layer.id);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= layers.length) return;
+    const target = layers[targetIdx];
+    if (!canDropOn(layer.id, target.id)) return;
+    const next = [...layers];
+    [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+    onChange(next);
+  };
+
   const handleDrop = (target: PromptLayer) => {
     const fromId = draggingId;
     setDraggingId(null);
@@ -153,6 +178,158 @@ export function PromptLayersEditor({
     const [moved] = next.splice(fromIdx, 1);
     next.splice(toIdx, 0, moved);
     onChange(next);
+  };
+
+  const openTextareaMenu = (
+    layer: PromptLayer,
+    el: HTMLTextAreaElement,
+    x: number,
+    y: number
+  ) => {
+    if (!onOpenContextMenu) return;
+    const selStart = el.selectionStart;
+    const selEnd = el.selectionEnd;
+    const hasSelection = selEnd > selStart;
+    const reportError = (err: unknown) => {
+      onFeedback?.(err instanceof Error ? err.message : String(err), true);
+    };
+    const cut = async () => {
+      try {
+        await navigator.clipboard.writeText(
+          el.value.slice(selStart, selEnd)
+        );
+        updateLayer(layer.id, {
+          content: el.value.slice(0, selStart) + el.value.slice(selEnd),
+        });
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(selStart, selStart);
+        });
+      } catch (err) {
+        reportError(err);
+      }
+    };
+    const copy = async () => {
+      try {
+        await navigator.clipboard.writeText(
+          el.value.slice(selStart, selEnd)
+        );
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(selStart, selEnd);
+        });
+      } catch (err) {
+        reportError(err);
+      }
+    };
+    const paste = async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text) return;
+        updateLayer(layer.id, {
+          content: el.value.slice(0, selStart) + text + el.value.slice(selEnd),
+        });
+        const caret = selStart + text.length;
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(caret, caret);
+        });
+      } catch (err) {
+        reportError(err);
+      }
+    };
+    const items: ContextMenuItem[] = [
+      {
+        label: labels.cut,
+        shortcut: "Ctrl+X",
+        disabled: layer.locked || !hasSelection,
+        onSelect: () => void cut(),
+      },
+      {
+        label: labels.copy,
+        shortcut: "Ctrl+C",
+        disabled: !hasSelection,
+        onSelect: () => void copy(),
+      },
+      {
+        label: labels.paste,
+        shortcut: "Ctrl+V",
+        disabled: layer.locked,
+        onSelect: () => void paste(),
+      },
+      { separator: true },
+      {
+        label: labels.selectAll,
+        shortcut: "Ctrl+A",
+        disabled: el.value.length === 0,
+        onSelect: () => {
+          el.focus();
+          el.select();
+        },
+      },
+      { separator: true },
+      {
+        label: labels.toggleComment,
+        shortcut: "Ctrl+/",
+        disabled: layer.locked,
+        onSelect: () => {
+          const next = toggleLineComments(
+            layer.content,
+            selStart,
+            selEnd
+          );
+          updateLayer(layer.id, { content: next.value });
+          requestAnimationFrame(() => {
+            el.focus();
+            el.setSelectionRange(next.selStart, next.selEnd);
+          });
+        },
+      },
+    ];
+    onOpenContextMenu(x, y, items);
+  };
+
+  const openLayerMenu = (layer: PromptLayer, x: number, y: number) => {
+    if (!onOpenContextMenu) return;
+    const idx = layers.findIndex((l) => l.id === layer.id);
+    const prev = idx > 0 ? layers[idx - 1] : null;
+    const next = idx >= 0 && idx < layers.length - 1 ? layers[idx + 1] : null;
+    const items: ContextMenuItem[] = [
+      {
+        label: layer.enabled ? labels.disable : labels.enable,
+        onSelect: () =>
+          updateLayer(layer.id, { enabled: !layer.enabled }),
+      },
+      { separator: true },
+      {
+        label: labels.duplicate,
+        onSelect: () => duplicateLayer(layer),
+      },
+      {
+        label: labels.delete,
+        disabled: layer.locked,
+        danger: true,
+        onSelect: () => deleteLayer(layer),
+      },
+      { separator: true },
+      {
+        label: labels.moveUp,
+        disabled: !prev || !canDropOn(layer.id, prev.id),
+        onSelect: () => moveLayer(layer, -1),
+      },
+      {
+        label: labels.moveDown,
+        disabled: !next || !canDropOn(layer.id, next.id),
+        onSelect: () => moveLayer(layer, 1),
+      },
+      { separator: true },
+      {
+        label: layer.locked ? labels.unlock : labels.lock,
+        onSelect: () =>
+          updateLayer(layer.id, { locked: !layer.locked }),
+      },
+    ];
+    onOpenContextMenu(x, y, items);
   };
 
   return (
@@ -193,7 +370,9 @@ export function PromptLayersEditor({
 
       <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0f1116]">
         {layers.map((layer) => {
-          const isSelected = active && selected?.id === layer.id;
+          const isCurrent = selected?.id === layer.id;
+          const isSelected = active && isCurrent;
+          const expanded = isCurrent && !layer.collapsed;
           const summary = layerSummary(layer);
           return (
             <div
@@ -211,214 +390,207 @@ export function PromptLayersEditor({
                 e.preventDefault();
                 handleDrop(layer);
               }}
-              className={`flex min-h-[36px] items-center gap-2 px-2 py-1.5 transition ${
-                isSelected ? "bg-indigo-500/10 shadow-[inset_2px_0_0_#818cf8]" : ""
-              } ${
-                dragOverId === layer.id && draggingId !== layer.id
-                  ? "ring-1 ring-indigo-400/50 ring-inset"
-                  : ""
-              } ${draggingId === layer.id ? "opacity-50" : ""} ${
+              className={`${
                 layers.length > 1 ? "border-b border-white/6 last:border-b-0" : ""
+              } ${dragOverId === layer.id && draggingId !== layer.id ? "ring-1 ring-indigo-400/50 ring-inset" : ""} ${
+                draggingId === layer.id ? "opacity-50" : ""
               }`}
             >
-              <span
-                draggable={!layer.locked}
-                onDragStart={(e) => {
-                  if (layer.locked) {
-                    e.preventDefault();
-                    return;
-                  }
-                  setDraggingId(layer.id);
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", layer.id);
+              <div
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openLayerMenu(layer, e.clientX, e.clientY);
                 }}
-                onDragEnd={() => {
-                  setDraggingId(null);
-                  setDragOverId(null);
-                }}
-                title={dragLabel}
-                className={`flex h-5 w-4 shrink-0 items-center justify-center ${
-                  layer.locked
-                    ? "cursor-not-allowed text-zinc-700"
-                    : "cursor-grab text-zinc-600 hover:text-zinc-400 active:cursor-grabbing"
-                }`}
-              >
-                <GripVertical className="h-3.5 w-3.5" />
-              </span>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={layer.enabled}
-                aria-label={`${layer.name} ${layer.enabled ? "on" : "off"}`}
-                onClick={() => updateLayer(layer.id, { enabled: !layer.enabled })}
-                className={`relative h-4 w-7 shrink-0 rounded-full transition ${
-                  layer.enabled ? "bg-indigo-500" : "bg-[#2c303b]"
+                className={`flex min-h-[36px] items-center gap-2 px-2 py-1.5 transition ${
+                  isSelected ? "bg-indigo-500/10 shadow-[inset_2px_0_0_#818cf8]" : ""
                 }`}
               >
                 <span
-                  className={`absolute top-0.5 h-3 w-3 rounded-full transition ${
-                    layer.enabled
-                      ? "right-0.5 bg-white"
-                      : "left-0.5 bg-zinc-400"
-                  }`}
-                />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectRow(layer)}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-              >
-                <span
-                  className={`max-w-[45%] shrink-0 truncate text-xs font-medium ${
-                    layer.enabled ? "text-zinc-100" : "text-zinc-500"
+                  draggable={!layer.locked}
+                  onDragStart={(e) => {
+                    if (layer.locked) {
+                      e.preventDefault();
+                      return;
+                    }
+                    setDraggingId(layer.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", layer.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingId(null);
+                    setDragOverId(null);
+                  }}
+                  title={dragLabel}
+                  className={`flex h-5 w-4 shrink-0 items-center justify-center ${
+                    layer.locked
+                      ? "cursor-not-allowed text-zinc-700"
+                      : "cursor-grab text-zinc-600 hover:text-zinc-400 active:cursor-grabbing"
                   }`}
                 >
-                  {layer.name}
+                  <GripVertical className="h-3.5 w-3.5" />
                 </span>
-                <span
-                  className={`min-w-0 flex-1 truncate text-xs ${
-                    layer.enabled
-                      ? "text-zinc-500"
-                      : "text-zinc-600 line-through opacity-70"
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={layer.enabled}
+                  aria-label={`${layer.name} ${layer.enabled ? "on" : "off"}`}
+                  onClick={() => updateLayer(layer.id, { enabled: !layer.enabled })}
+                  className={`relative h-4 w-7 shrink-0 rounded-full transition ${
+                    layer.enabled ? "bg-indigo-500" : "bg-[#2c303b]"
                   }`}
                 >
-                  {summary || labels.empty}
-                </span>
-              </button>
+                  <span
+                    className={`absolute top-0.5 h-3 w-3 rounded-full transition ${
+                      layer.enabled
+                        ? "right-0.5 bg-white"
+                        : "left-0.5 bg-zinc-400"
+                    }`}
+                  />
+                </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  updateLayer(layer.id, { locked: !layer.locked })
-                }
-                title={layer.locked ? labels.unlock : labels.lock}
-                aria-label={layer.locked ? labels.unlock : labels.lock}
-                aria-pressed={layer.locked}
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition hover:bg-white/6 ${
-                  layer.locked
-                    ? "text-amber-400"
-                    : "text-zinc-600 hover:text-zinc-300"
-                }`}
-              >
-                {layer.locked ? (
-                  <Lock className="h-3.5 w-3.5" />
+                {expanded ? (
+                  <>
+                    <div
+                      title={labels.namePlaceholder}
+                      className={`flex min-w-0 flex-1 items-center rounded-md border px-1.5 py-0.5 transition ${
+                        layer.locked
+                          ? "border-white/6 bg-transparent opacity-60"
+                          : "border-white/10 bg-[#0c0d11] focus-within:border-indigo-400/60"
+                      }`}
+                    >
+                      <input
+                        value={layer.name}
+                        readOnly={layer.locked}
+                        disabled={layer.locked}
+                        onChange={(e) =>
+                          updateLayer(layer.id, { name: e.target.value })
+                        }
+                        placeholder={labels.namePlaceholder}
+                        aria-label={labels.namePlaceholder}
+                        className="min-w-0 flex-1 bg-transparent text-xs font-medium text-zinc-100 outline-none placeholder-zinc-600 disabled:cursor-not-allowed"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => duplicateLayer(layer)}
+                      title={labels.duplicate}
+                      aria-label={labels.duplicate}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/6 hover:text-zinc-200"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteLayer(layer)}
+                      disabled={layer.locked}
+                      title={labels.delete}
+                      aria-label={labels.delete}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/6 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-zinc-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectRow(layer)}
+                      title={labels.collapse}
+                      aria-label={labels.collapse}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/6 hover:text-zinc-200"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                  </>
                 ) : (
-                  <Unlock className="h-3.5 w-3.5" />
+                  <button
+                    type="button"
+                    onClick={() => selectRow(layer)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <span
+                      className={`max-w-[45%] shrink-0 truncate text-xs font-medium ${
+                        layer.enabled ? "text-zinc-100" : "text-zinc-500"
+                      }`}
+                    >
+                      {layer.name}
+                    </span>
+                    <span
+                      className={`min-w-0 flex-1 truncate text-xs ${
+                        layer.enabled
+                          ? "text-zinc-500"
+                          : "text-zinc-600 line-through opacity-70"
+                      }`}
+                    >
+                      {summary || labels.empty}
+                    </span>
+                  </button>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayer(layer.id, { locked: !layer.locked })
+                  }
+                  title={layer.locked ? labels.unlock : labels.lock}
+                  aria-label={layer.locked ? labels.unlock : labels.lock}
+                  aria-pressed={layer.locked}
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition hover:bg-white/6 ${
+                    layer.locked
+                      ? "text-amber-400"
+                      : "text-zinc-600 hover:text-zinc-300"
+                  }`}
+                >
+                  {layer.locked ? (
+                    <Lock className="h-3.5 w-3.5" />
+                  ) : (
+                    <Unlock className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {expanded && (
+                <div className="border-t border-white/6 p-2">
+                  <textarea
+                    ref={textareaRef}
+                    rows={4}
+                    value={layer.content}
+                    readOnly={layer.locked}
+                    disabled={layer.locked}
+                    onChange={(e) =>
+                      updateLayer(layer.id, { content: e.target.value })
+                    }
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openTextareaMenu(layer, e.currentTarget, e.clientX, e.clientY);
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+                        e.preventDefault();
+                        if (layer.locked) return;
+                        const el = e.currentTarget;
+                        const next = toggleLineComments(
+                          layer.content,
+                          el.selectionStart,
+                          el.selectionEnd
+                        );
+                        updateLayer(layer.id, { content: next.value });
+                        requestAnimationFrame(() => {
+                          el.setSelectionRange(next.selStart, next.selEnd);
+                        });
+                      }
+                    }}
+                    placeholder={placeholder}
+                    className={`block min-h-[76px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60 disabled:cursor-not-allowed disabled:opacity-70 disabled:focus:border-white/10 ${
+                      layer.locked ? "text-zinc-400" : ""
+                    }`}
+                  />
+                </div>
+              )}
             </div>
           );
         })}
       </div>
-
-      {selected && !selected.collapsed && (
-        <div
-          className={`mt-2 rounded-lg border bg-[#0f1116] p-2 ${
-            active ? "border-indigo-400/30" : "border-white/10"
-          }`}
-        >
-          <div className="mb-2 flex items-center gap-1.5">
-            <span
-              className={`flex h-5 w-4 shrink-0 items-center justify-center ${
-                selected.locked ? "text-zinc-700" : "text-zinc-600"
-              }`}
-            >
-              <GripVertical className="h-3.5 w-3.5" />
-            </span>
-            <div
-              title={labels.namePlaceholder}
-              className={`flex min-w-0 flex-1 items-center gap-1 rounded-md border px-1.5 py-0.5 transition ${
-                selected.locked
-                  ? "border-white/6 bg-transparent opacity-60"
-                  : "border-white/10 bg-[#0c0d11] focus-within:border-indigo-400/60"
-              }`}
-            >
-              <input
-                value={selected.name}
-                readOnly={selected.locked}
-                disabled={selected.locked}
-                onChange={(e) =>
-                  updateLayer(selected.id, { name: e.target.value })
-                }
-                placeholder={labels.namePlaceholder}
-                aria-label={labels.namePlaceholder}
-                className="min-w-0 flex-1 bg-transparent text-xs font-medium text-zinc-100 outline-none placeholder-zinc-600 disabled:cursor-not-allowed"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => duplicateLayer(selected)}
-              title={labels.duplicate}
-              aria-label={labels.duplicate}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/6 hover:text-zinc-200"
-            >
-              <Copy className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => deleteLayer(selected)}
-              disabled={selected.locked}
-              title={labels.delete}
-              aria-label={labels.delete}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/6 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-zinc-500"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                updateLayer(selected.id, { locked: !selected.locked })
-              }
-              title={selected.locked ? labels.unlock : labels.lock}
-              aria-label={selected.locked ? labels.unlock : labels.lock}
-              aria-pressed={selected.locked}
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition hover:bg-white/6 ${
-                selected.locked
-                  ? "text-amber-400"
-                  : "text-zinc-500 hover:text-zinc-200"
-              }`}
-            >
-              {selected.locked ? (
-                <Lock className="h-3.5 w-3.5" />
-              ) : (
-                <Unlock className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
-          <textarea
-            ref={textareaRef}
-            rows={4}
-            value={selected.content}
-            readOnly={selected.locked}
-            disabled={selected.locked}
-            onChange={(e) =>
-              updateLayer(selected.id, { content: e.target.value })
-            }
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === "/") {
-                e.preventDefault();
-                if (selected.locked) return;
-                const el = e.currentTarget;
-                const next = toggleLineComments(
-                  selected.content,
-                  el.selectionStart,
-                  el.selectionEnd
-                );
-                updateLayer(selected.id, { content: next.value });
-                requestAnimationFrame(() => {
-                  el.setSelectionRange(next.selStart, next.selEnd);
-                });
-              }
-            }}
-            placeholder={placeholder}
-            className={`block min-h-[76px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60 disabled:cursor-not-allowed disabled:opacity-70 disabled:focus:border-white/10 ${
-              selected.locked ? "text-zinc-400" : ""
-            }`}
-          />
-        </div>
-      )}
     </div>
   );
 }

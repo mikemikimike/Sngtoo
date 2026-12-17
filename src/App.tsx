@@ -17,7 +17,6 @@ import {
   Dices,
   Download,
   Eye,
-  FilePlus2,
   FileText,
   FolderOpen,
   Grid2x2,
@@ -36,18 +35,14 @@ import {
   Plug,
   Plus,
   Power,
-  Redo2,
   RefreshCw,
   RotateCcw,
-  Save,
   ScanFace,
   Search,
-  Settings,
   SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
-  Undo2,
   Upload,
   Wand2,
   X,
@@ -64,6 +59,11 @@ import {
   normalizePromptLayers,
 } from "./utils/promptLayers";
 import { PromptLayersEditor } from "./components/PromptLayersEditor";
+import {
+  ContextMenu,
+  type ContextMenuItem,
+  type ContextMenuState,
+} from "./components/ContextMenu";
 import {
   DraftStudioCanvas,
   type DraftSourceMode,
@@ -806,9 +806,17 @@ export default function App() {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showApplyMenu, setShowApplyMenu] = useState(false);
   const [showPromptHelp, setShowPromptHelp] = useState(false);
-  const [showFileMenu, setShowFileMenu] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"file" | "edit" | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const promptHelpRef = useRef<HTMLDivElement | null>(null);
-  const fileMenuRef = useRef<HTMLDivElement | null>(null);
+  const menuBarRef = useRef<HTMLDivElement | null>(null);
+  const openContextMenu = useCallback(
+    (x: number, y: number, items: ContextMenuItem[]) => {
+      setOpenMenu(null);
+      setContextMenu({ x, y, items });
+    },
+    []
+  );
 
   // Open .sngtoo workspace documents (tabs) & per-tab undo/redo editing history
   const initialTabRef = useRef<DocumentTab | null>(null);
@@ -889,7 +897,7 @@ export default function App() {
   const [pendingLaunchFile, setPendingLaunchFile] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
-  const [isDocDirty, setIsDocDirty] = useState(false);
+  const [, setIsDocDirty] = useState(false);
   const [genQueue, setGenQueue] = useState<QueuedGeneration[]>([]);
   const [showQueueList, setShowQueueList] = useState(false);
   const submittingRef = useRef(false);
@@ -957,6 +965,7 @@ export default function App() {
       add: t.promptLayersAdd,
       collapseAll: t.promptLayersCollapseAll,
       expandAll: t.promptLayersExpandAll,
+      collapse: t.promptLayersCollapse,
       newName: t.promptLayersNewName,
       copySuffix: t.promptLayersCopySuffix,
       duplicate: t.promptLayersDuplicate,
@@ -965,6 +974,15 @@ export default function App() {
       unlock: t.promptLayersUnlock,
       empty: t.promptLayersEmpty,
       namePlaceholder: t.promptLayersNamePlaceholder,
+      cut: t.cut,
+      copy: t.copy,
+      paste: t.paste,
+      selectAll: t.selectAll,
+      toggleComment: t.toggleComment,
+      enable: t.layerEnable,
+      disable: t.layerDisable,
+      moveUp: t.moveLayerUp,
+      moveDown: t.moveLayerDown,
     }),
     [t]
   );
@@ -2621,7 +2639,7 @@ export default function App() {
   }, [parsedCatalog.models, config?.vaeTiling, t]);
 
   const handleNewDocument = useCallback(() => {
-    setShowFileMenu(false);
+    setOpenMenu(null);
     const nextSnap = buildBlankSnapshot();
     const history = makeTabHistory(nextSnap);
     const tab = createDocumentTab({
@@ -2881,7 +2899,7 @@ export default function App() {
   const openSngtooFromPath = useCallback(
     async (path: string) => {
       try {
-        setShowFileMenu(false);
+        setOpenMenu(null);
         const norm = normalizeFilePath(path);
         const existing = tabsRef.current.find(
           (tab) => tab.path && normalizeFilePath(tab.path) === norm
@@ -2911,6 +2929,26 @@ export default function App() {
           mode: docMode,
           createTab: "prompt",
         });
+        const onlyTab = tabsRef.current.length === 1 ? tabsRef.current[0] : null;
+        const onlyHistory = onlyTab?.history ?? null;
+        if (onlyTab) captureTabUi(onlyTab);
+        if (
+          onlyTab &&
+          onlyHistory &&
+          !onlyTab.path &&
+          onlyTab.savedKey === onlyTab.currentKey &&
+          onlyTab.currentKey === onlyHistory.presentKey &&
+          onlyTab.currentKey === latestSnapshotKeyRef.current &&
+          onlyHistory.past.length === 0 &&
+          onlyHistory.future.length === 0 &&
+          onlyTab.mode === "create" &&
+          onlyTab.createTab === "prompt" &&
+          JSON.stringify(onlyTab.attachments) ===
+            JSON.stringify(createDefaultAttachments())
+        ) {
+          // Reuse a pristine untitled tab instead of leaving it beside the file.
+          tabsRef.current = [];
+        }
         appendAndActivateTab(tab);
         pushRecentFile(loaded.path);
 
@@ -2929,6 +2967,7 @@ export default function App() {
     [
       appendAndActivateTab,
       buildSnapshotFromDocument,
+      captureTabUi,
       pushRecentFile,
       showApplyFeedback,
       switchToTab,
@@ -2939,7 +2978,7 @@ export default function App() {
 
   const handleOpenDocument = useCallback(async () => {
     if (docDialogOpenRef.current) return;
-    setShowFileMenu(false);
+    setOpenMenu(null);
     docDialogOpenRef.current = true;
     try {
       const active = getActiveTab();
@@ -2961,7 +3000,7 @@ export default function App() {
       const tab = tabsRef.current.find((item) => item.id === tabId);
       if (!tab) return false;
       if (savingDocRef.current || docDialogOpenRef.current) return false;
-      setShowFileMenu(false);
+      setOpenMenu(null);
       docDialogOpenRef.current = true;
       savingDocRef.current = true;
       setSavingDoc(true);
@@ -3091,7 +3130,7 @@ export default function App() {
 
   const requestCloseTab = useCallback(
     (tabId: string) => {
-      setShowFileMenu(false);
+      setOpenMenu(null);
       const tab = tabsRef.current.find((item) => item.id === tabId);
       if (!tab) return;
       const isActive = tab.id === activeTabIdRef.current;
@@ -3112,7 +3151,7 @@ export default function App() {
     const entry = closedTabsRef.current[closedTabsRef.current.length - 1];
     if (!entry) return;
     closedTabsRef.current = closedTabsRef.current.slice(0, -1);
-    setShowFileMenu(false);
+    setOpenMenu(null);
     try {
       if (entry.path) {
         const norm = normalizeFilePath(entry.path);
@@ -3524,12 +3563,14 @@ export default function App() {
           showMcp ||
           showApplyMenu ||
           showPromptHelp ||
-          showFileMenu;
+          openMenu !== null ||
+          contextMenu !== null;
         setShowComponents(false);
         setShowMcp(false);
         setShowApplyMenu(false);
         setShowPromptHelp(false);
-        setShowFileMenu(false);
+        setOpenMenu(null);
+        setContextMenu(null);
 
         const target = e.target as HTMLElement | null;
         const inField =
@@ -3576,22 +3617,23 @@ export default function App() {
     showMcp,
     showApplyMenu,
     showPromptHelp,
-    showFileMenu,
+    openMenu,
+    contextMenu,
   ]);
 
   useEffect(() => {
-    if (!showFileMenu) return;
+    if (!openMenu) return;
     const onPointerDown = (e: MouseEvent) => {
       if (
-        fileMenuRef.current &&
-        !fileMenuRef.current.contains(e.target as Node)
+        menuBarRef.current &&
+        !menuBarRef.current.contains(e.target as Node)
       ) {
-        setShowFileMenu(false);
+        setOpenMenu(null);
       }
     };
     window.addEventListener("mousedown", onPointerDown);
     return () => window.removeEventListener("mousedown", onPointerDown);
-  }, [showFileMenu]);
+  }, [openMenu]);
 
   useEffect(() => {
     if (!showApplyMenu) return;
@@ -4019,6 +4061,147 @@ export default function App() {
   const browsingDuringBusy = isBusy && browseWhileBusy;
   const showLivePreview = Boolean(livePreviewSrc) && !browsingDuringBusy;
 
+  const copyImageToClipboard = useCallback(
+    async (src: string) => {
+      try {
+        const res = await fetch(src);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        let pngBlob = blob;
+        if (blob.type !== "image/png") {
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          pngBlob = await new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob(
+              (b) => (b ? resolve(b) : reject(new Error("toBlob failed"))),
+              "image/png"
+            )
+          );
+        }
+        await navigator.clipboard.write([
+          new ClipboardItem({ "image/png": pngBlob }),
+        ]);
+        showApplyFeedback(t.imageCopied);
+      } catch (e) {
+        showApplyFeedback(
+          `${t.copyImage}: ${e instanceof Error ? e.message : String(e)}`,
+          true
+        );
+      }
+    },
+    [showApplyFeedback, t.copyImage, t.imageCopied]
+  );
+
+  const openGalleryItemMenu = (
+    item: GalleryItem,
+    x: number,
+    y: number,
+    includeEnlarge = false
+  ) => {
+    const items: ContextMenuItem[] = [];
+    if (includeEnlarge) {
+      items.push({
+        label: t.enlargeImage,
+        onSelect: () => {
+          setActiveItem(item);
+          setLightboxOpen(true);
+        },
+      });
+    }
+    items.push(
+      {
+        label: t.copyImage,
+        onSelect: () =>
+          void copyImageToClipboard(convertFileSrc(item.filePath)),
+      },
+      { separator: true },
+      {
+        label: t.img2img,
+        onSelect: () => {
+          setPreviewB64(null);
+          void sendToImg2Img(item);
+        },
+      },
+      {
+        label: t.modeInpaint,
+        onSelect: () => {
+          setPreviewB64(null);
+          void openInInpaint(item);
+        },
+      },
+      {
+        label: t.modeRefine,
+        onSelect: () => {
+          setPreviewB64(null);
+          setActiveItem(item);
+          setMode("refine");
+        },
+      }
+    );
+    if (item.meta) {
+      items.push(
+        { separator: true },
+        {
+          label: t.applySettings,
+          onSelect: () => {
+            setPreviewB64(null);
+            setActiveItem(item);
+            applyImageSettings(item, "all");
+          },
+        },
+        {
+          label: t.reuseSeed,
+          onSelect: () => {
+            setPreviewB64(null);
+            setActiveItem(item);
+            applyImageSettings(item, "seed");
+          },
+        }
+      );
+    }
+    items.push(
+      { separator: true },
+      {
+        label: t.showInExplorer,
+        onSelect: () => void api.revealFile(item.filePath),
+      },
+      {
+        label: t.delete,
+        danger: true,
+        onSelect: () => void handleDelete(item),
+      }
+    );
+    openContextMenu(x, y, items);
+  };
+
+  const openLivePreviewMenu = (x: number, y: number) => {
+    const items: ContextMenuItem[] = [];
+    if (livePreviewSrc) {
+      const src = livePreviewSrc.startsWith("data:")
+        ? livePreviewSrc
+        : `data:image/png;base64,${livePreviewSrc}`;
+      items.push({
+        label: t.copyImage,
+        onSelect: () => void copyImageToClipboard(src),
+      });
+    }
+    const mcpPreviewActive = Boolean(mcpRunning && mcpActivity?.previewB64);
+    if (!mcpPreviewActive) {
+      items.push({
+        label: t.clearPreview,
+        onSelect: () => {
+          setPreviewB64(null);
+          setActiveItem(null);
+        },
+      });
+    }
+    openContextMenu(x, y, items);
+  };
+
   const itemMetaBar: MetaBarInfo | null = activeItem?.meta
     ? {
         modelLabel: activeItem.meta.modelLabel,
@@ -4112,7 +4295,10 @@ export default function App() {
     genQueue.length > 0 && (mode === "gallery" || mode === "refine");
 
   return (
-    <div className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]">
+    <div
+      className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]"
+      onContextMenu={(e) => e.preventDefault()}
+    >
       {/* Distilled Custom Title Bar */}
       <header
         data-tauri-drag-region
@@ -4130,246 +4316,6 @@ export default function App() {
           <span className="pointer-events-none text-xs font-semibold tracking-tight text-zinc-100">
             Sngtoo
           </span>
-        </div>
-
-        {/* File Menu + Document Tabs */}
-        <div className="flex h-full min-w-0 items-center gap-1 border-l border-white/8 pl-2">
-          <div ref={fileMenuRef} className="relative flex shrink-0 items-center">
-            <button
-              type="button"
-              onClick={() => {
-                setShowFileMenu((v) => !v);
-                setShowComponents(false);
-                setShowPromptHelp(false);
-              }}
-              aria-haspopup="menu"
-              aria-expanded={showFileMenu}
-              title={t.fileMenu}
-              className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs transition ${
-                showFileMenu
-                  ? "bg-white/10 text-white"
-                  : "text-zinc-300 hover:bg-white/6 hover:text-white"
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-400/90" />
-              <span className="font-medium">{t.fileMenu}</span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
-            </button>
-
-            {showFileMenu && (
-              <div
-                role="menu"
-                className="absolute top-full left-0 z-50 mt-1 w-64 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={handleNewDocument}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <FilePlus2 className="h-3.5 w-3.5 text-zinc-400" />
-                    {t.docNew}
-                  </span>
-                  <span className="font-mono text-2xs text-zinc-500">Ctrl+N</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleOpenDocument()}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <FolderOpen className="h-3.5 w-3.5 text-zinc-400" />
-                    {t.docOpen}
-                  </span>
-                  <span className="font-mono text-2xs text-zinc-500">Ctrl+O</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => requestCloseTab(activeTabIdRef.current)}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <X className="h-3.5 w-3.5 text-zinc-400" />
-                    {t.closeTab}
-                  </span>
-                  <span className="font-mono text-2xs text-zinc-500">Ctrl+W</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void reopenClosedTab()}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
-                    {t.reopenClosed}
-                  </span>
-                  <span className="font-mono text-2xs text-zinc-500">
-                    Ctrl+Shift+T
-                  </span>
-                </button>
-                <div className="my-1 border-t border-white/8" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={savingDoc}
-                  onClick={() => void handleSaveDocument(false)}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Save className="h-3.5 w-3.5 text-indigo-300" />
-                    {t.docSave}
-                  </span>
-                  <span className="font-mono text-2xs text-zinc-500">Ctrl+S</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={savingDoc}
-                  onClick={() => void handleSaveDocument(true)}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Save className="h-3.5 w-3.5 text-zinc-400" />
-                    {t.docSaveAs}
-                  </span>
-                  <span className="font-mono text-2xs text-zinc-500">
-                    Ctrl+Shift+S
-                  </span>
-                </button>
-                {docPath && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowFileMenu(false);
-                      void api.revealFile(docPath);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/8 hover:text-white"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5 text-zinc-400" />
-                    {t.showInExplorer}
-                  </button>
-                )}
-                {recentFiles.length > 0 && (
-                  <>
-                    <div className="my-1 border-t border-white/8" />
-                    <div className="px-2.5 py-1 text-2xs font-medium tracking-wide text-zinc-500">
-                      {t.docRecent}
-                    </div>
-                    {recentFiles.map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        role="menuitem"
-                        title={p}
-                        onClick={() => void openSngtooFromPath(p)}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1 text-left text-xs text-zinc-300 hover:bg-white/8 hover:text-white"
-                      >
-                        <FileText className="h-3 w-3 shrink-0 text-zinc-500" />
-                        <span className="truncate">{fileNameFromPath(p)}</span>
-                      </button>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Document Tabs */}
-        <div
-          role="tablist"
-          aria-label={t.documentTabs}
-          className="flex h-full min-w-0 max-w-[62%] items-center gap-0.5 overflow-x-auto overflow-y-hidden border-l border-white/8 pl-1.5 pr-1"
-        >
-          {tabs.map((tab) => {
-            const selected = tab.id === activeTabId;
-            const label = tab.fileName ?? t.untitledDoc;
-            return (
-              <div
-                key={tab.id}
-                role="tab"
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                draggable
-                onDragStart={(e) => {
-                  setDraggingTab(tab.id);
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", tab.id);
-                }}
-                onDragEnd={() => setDraggingTab(null)}
-                onDragOver={(e) => {
-                  const draggingId = draggingTabIdRef.current;
-                  if (draggingId && draggingId !== tab.id) {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const from =
-                    e.dataTransfer.getData("text/plain") ||
-                    draggingTabIdRef.current;
-                  if (from) reorderTabs(from, tab.id);
-                  setDraggingTab(null);
-                }}
-                onClick={() => switchToTab(tab.id)}
-                onMouseDown={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    requestCloseTab(tab.id);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    switchToTab(tab.id);
-                  }
-                }}
-                title={`${tab.path ?? t.untitledDoc}${
-                  tab.dirty ? ` (${t.unsavedChanges})` : ""
-                }`}
-                className={`group flex h-[26px] max-w-[180px] shrink-0 cursor-default items-center gap-1.5 rounded-md border px-2 text-xs whitespace-nowrap transition ${
-                  selected
-                    ? "border-indigo-400/40 bg-indigo-500/15 text-zinc-100"
-                    : "border-transparent bg-white/[0.03] text-zinc-400 hover:bg-white/8 hover:text-zinc-200"
-                } ${draggingTabId === tab.id ? "opacity-50" : ""}`}
-              >
-                <FileText
-                  className={`h-3 w-3 shrink-0 ${
-                    tab.path ? "text-indigo-300" : "text-zinc-500"
-                  }`}
-                />
-                <span
-                  className={`truncate ${tab.path ? "font-medium" : "italic"}`}
-                >
-                  {label}
-                </span>
-                {tab.dirty && (
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
-                    title={t.unsavedChanges}
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    requestCloseTab(tab.id);
-                  }}
-                  title={t.closeTab}
-                  aria-label={`${t.closeTab}: ${label}`}
-                  className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-zinc-500 transition hover:bg-white/10 hover:text-zinc-100"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            );
-          })}
         </div>
 
         {/* Uninterrupted drag region */}
@@ -4408,76 +4354,320 @@ export default function App() {
         </div>
       </header>
 
-      {/* Document Toolbar (Undo / Redo / Save / Save As + status) */}
-      <div className="flex h-[30px] shrink-0 select-none items-center gap-1 border-b border-white/8 bg-[#0d0f14] px-3">
+      {/* Menu Bar (File / Edit / Settings) */}
+      <div
+        ref={menuBarRef}
+        className="relative flex h-[30px] shrink-0 select-none items-center gap-0.5 border-b border-white/8 bg-[#0d0f14] px-2"
+      >
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu((v) => (v === "file" ? null : "file"));
+              setShowComponents(false);
+              setShowPromptHelp(false);
+            }}
+            aria-haspopup="menu"
+            aria-expanded={openMenu === "file"}
+            className={`inline-flex h-6 items-center rounded-md px-2 text-xs font-medium transition ${
+              openMenu === "file"
+                ? "bg-white/10 text-white"
+                : "text-zinc-300 hover:bg-white/6 hover:text-white"
+            }`}
+          >
+            {t.fileMenu}
+          </button>
+
+          {openMenu === "file" && (
+            <div
+              role="menu"
+              className="absolute top-full left-0 z-50 mt-1 w-64 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleNewDocument}
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+              >
+                <span>{t.docNew}</span>
+                <span className="shrink-0 font-mono text-2xs text-zinc-500">Ctrl+N</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleOpenDocument()}
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+              >
+                <span>{t.docOpen}</span>
+                <span className="shrink-0 font-mono text-2xs text-zinc-500">Ctrl+O</span>
+              </button>
+              <div className="my-1 border-t border-white/8" />
+              <button
+                type="button"
+                role="menuitem"
+                disabled={savingDoc}
+                onClick={() => void handleSaveDocument(false)}
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
+              >
+                <span>{t.docSave}</span>
+                <span className="shrink-0 font-mono text-2xs text-zinc-500">Ctrl+S</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={savingDoc}
+                onClick={() => void handleSaveDocument(true)}
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
+              >
+                <span>{t.docSaveAs}</span>
+                <span className="shrink-0 font-mono text-2xs text-zinc-500">
+                  Ctrl+Shift+S
+                </span>
+              </button>
+              {docPath && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    void api.revealFile(docPath);
+                  }}
+                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/8 hover:text-white"
+                >
+                  {t.showInExplorer}
+                </button>
+              )}
+              {recentFiles.length > 0 && (
+                <>
+                  <div className="my-1 border-t border-white/8" />
+                  <div className="px-2.5 py-1 text-2xs font-medium tracking-wide text-zinc-500">
+                    {t.docRecent}
+                  </div>
+                  {recentFiles.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      role="menuitem"
+                      title={p}
+                      onClick={() => void openSngtooFromPath(p)}
+                      className="flex w-full items-center rounded-md px-2.5 py-1 text-left text-xs text-zinc-300 hover:bg-white/8 hover:text-white"
+                    >
+                      <span className="truncate">{fileNameFromPath(p)}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu((v) => (v === "edit" ? null : "edit"));
+              setShowComponents(false);
+              setShowPromptHelp(false);
+            }}
+            aria-haspopup="menu"
+            aria-expanded={openMenu === "edit"}
+            className={`inline-flex h-6 items-center rounded-md px-2 text-xs font-medium transition ${
+              openMenu === "edit"
+                ? "bg-white/10 text-white"
+                : "text-zinc-300 hover:bg-white/6 hover:text-white"
+            }`}
+          >
+            {t.editMenu}
+          </button>
+
+          {openMenu === "edit" && (
+            <div
+              role="menu"
+              className="absolute top-full left-0 z-50 mt-1 w-56 rounded-lg border border-white/12 bg-[#161922] p-1 shadow-2xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canUndo}
+                onClick={() => {
+                  handleUndo();
+                  setOpenMenu(null);
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
+              >
+                <span>{t.undoMenu}</span>
+                <span className="shrink-0 font-mono text-2xs text-zinc-500">Ctrl+Z</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canRedo}
+                onClick={() => {
+                  handleRedo();
+                  setOpenMenu(null);
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
+              >
+                <span>{t.redoMenu}</span>
+                <span className="shrink-0 font-mono text-2xs text-zinc-500">Ctrl+Y</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
-          onClick={handleUndo}
-          disabled={!canUndo}
-          title={t.undoAction}
-          aria-label={t.undoAction}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-        >
-          <Undo2 className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={handleRedo}
-          disabled={!canRedo}
-          title={t.redoAction}
-          aria-label={t.redoAction}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-        >
-          <Redo2 className="h-3.5 w-3.5" />
-        </button>
-        <span className="mx-0.5 h-3.5 w-px bg-white/8" />
-        <button
-          type="button"
-          onClick={() => void handleSaveDocument(false)}
-          disabled={savingDoc}
-          title={t.saveShortcutHint}
-          aria-label={t.saveShortcutHint}
-          className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs transition disabled:opacity-40 ${
-            isDocDirty
-              ? "text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200"
-              : "text-zinc-400 hover:bg-white/8 hover:text-white"
+          onClick={() => {
+            setOpenMenu(null);
+            setShowComponents(false);
+            setShowPromptHelp(false);
+            openSettings();
+          }}
+          className={`inline-flex h-6 items-center rounded-md px-2 text-xs font-medium transition ${
+            showSettings
+              ? "bg-white/10 text-white"
+              : "text-zinc-300 hover:bg-white/6 hover:text-white"
           }`}
         >
-          <Save className="h-3.5 w-3.5" />
-          <span>{t.docSave}</span>
+          {t.settings}
         </button>
-        <button
-          type="button"
-          onClick={() => void handleSaveDocument(true)}
-          disabled={savingDoc}
-          title={`${t.docSaveAs} (Ctrl+Shift+S)`}
-          aria-label={t.docSaveAs}
-          className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-zinc-400 transition hover:bg-white/8 hover:text-white disabled:opacity-40"
-        >
-          <Save className="h-3.5 w-3.5" />
-          <span>{t.docSaveAs}</span>
-        </button>
-        <span className="mx-1 h-3.5 w-px bg-white/8" />
-        <span
-          className={`truncate text-xs ${
-            savingDoc
-              ? "text-zinc-400"
-              : isDocDirty
-              ? "text-indigo-300"
-              : "text-zinc-500"
-          }`}
-        >
-          {savingDoc
-            ? t.saving
-            : isDocDirty
-            ? t.unsavedChanges
-            : docPath
-            ? t.allChangesSaved
-            : ""}
-        </span>
+      </div>
+
+      {/* Document Tabs */}
+      <div
+        role="tablist"
+        aria-label={t.documentTabs}
+        className="flex h-[32px] shrink-0 select-none items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-white/8 bg-[#0f1116] px-2"
+      >
+        {tabs.map((tab) => {
+          const selected = tab.id === activeTabId;
+          const label = tab.fileName ?? t.untitledDoc;
+          return (
+            <div
+              key={tab.id}
+              role="tab"
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              draggable
+              onDragStart={(e) => {
+                setDraggingTab(tab.id);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", tab.id);
+              }}
+              onDragEnd={() => setDraggingTab(null)}
+              onDragOver={(e) => {
+                const draggingId = draggingTabIdRef.current;
+                if (draggingId && draggingId !== tab.id) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const from =
+                  e.dataTransfer.getData("text/plain") ||
+                  draggingTabIdRef.current;
+                if (from) reorderTabs(from, tab.id);
+                setDraggingTab(null);
+              }}
+              onClick={() => switchToTab(tab.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const items: ContextMenuItem[] = [
+                  {
+                    label: t.docSave,
+                    shortcut: "Ctrl+S",
+                    disabled: savingDoc,
+                    onSelect: () => void saveDocumentTab(tab.id, false),
+                  },
+                  {
+                    label: t.docSaveAs,
+                    shortcut: "Ctrl+Shift+S",
+                    disabled: savingDoc,
+                    onSelect: () => void saveDocumentTab(tab.id, true),
+                  },
+                ];
+                if (tab.path) {
+                  const path = tab.path;
+                  items.push(
+                    { separator: true },
+                    {
+                      label: t.copyPath,
+                      onSelect: () => void navigator.clipboard.writeText(path),
+                    },
+                    {
+                      label: t.showInExplorer,
+                      onSelect: () => void api.revealFile(path),
+                    }
+                  );
+                }
+                items.push(
+                  { separator: true },
+                  {
+                    label: t.closeTab,
+                    shortcut: "Ctrl+W",
+                    onSelect: () => requestCloseTab(tab.id),
+                  }
+                );
+                openContextMenu(e.clientX, e.clientY, items);
+              }}
+              onMouseDown={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  requestCloseTab(tab.id);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  switchToTab(tab.id);
+                }
+              }}
+              title={`${tab.path ?? t.untitledDoc}${
+                tab.dirty ? ` (${t.unsavedChanges})` : ""
+              }`}
+              className={`group flex h-[26px] max-w-[180px] shrink-0 cursor-default items-center gap-1.5 rounded-md border px-2 text-xs whitespace-nowrap transition ${
+                selected
+                  ? "border-indigo-400/40 bg-indigo-500/15 text-zinc-100"
+                  : "border-transparent bg-white/[0.03] text-zinc-400 hover:bg-white/8 hover:text-zinc-200"
+              } ${draggingTabId === tab.id ? "opacity-50" : ""}`}
+            >
+              <FileText
+                className={`h-3 w-3 shrink-0 ${
+                  tab.path ? "text-indigo-300" : "text-zinc-500"
+                }`}
+              />
+              <span
+                className={`truncate ${tab.path ? "font-medium" : "italic"}`}
+              >
+                {label}
+              </span>
+              {tab.dirty && (
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
+                  title={t.unsavedChanges}
+                />
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  requestCloseTab(tab.id);
+                }}
+                title={t.closeTab}
+                aria-label={`${t.closeTab}: ${label}`}
+                className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-zinc-500 transition hover:bg-white/10 hover:text-zinc-100"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       {/* Body: Mode Rail + Context Sidebar + Workspace */}
+
       <div className="flex min-h-0 flex-1">
         {/* Left Slim Mode Rail */}
         <nav className="flex w-[72px] shrink-0 flex-col items-center justify-between border-r border-white/8 bg-[#101218] py-3">
@@ -4511,7 +4701,7 @@ export default function App() {
             })}
           </div>
 
-          {/* Rail Utility Dock (Update, MCP, Settings) */}
+          {/* Rail Utility Dock (Update, MCP) */}
           <div className="flex flex-col items-center gap-1.5">
             {updateStatus === "available" && updateInfo && (
               <button
@@ -4561,15 +4751,6 @@ export default function App() {
               />
             </button>
 
-            <button
-              type="button"
-              onClick={() => openSettings()}
-              className="flex w-[64px] flex-col items-center gap-0.5 rounded-lg px-0.5 py-2 text-xs leading-tight font-medium text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
-              title={t.settings}
-            >
-              <Settings className="h-4 w-4 shrink-0" />
-              <span className="max-w-full truncate">{t.settings}</span>
-            </button>
           </div>
         </nav>
 
@@ -4832,6 +5013,8 @@ export default function App() {
                       dragLabel={t.promptLayersDrag}
                       active={activeLayerSection === "positive"}
                       onActivate={() => setActiveLayerSection("positive")}
+                      onOpenContextMenu={openContextMenu}
+                      onFeedback={showApplyFeedback}
                       headerLeftExtra={
                         <div
                           ref={promptHelpRef}
@@ -4919,6 +5102,8 @@ export default function App() {
                       dragLabel={t.promptLayersDrag}
                       active={activeLayerSection === "negative"}
                       onActivate={() => setActiveLayerSection("negative")}
+                      onOpenContextMenu={openContextMenu}
+                      onFeedback={showApplyFeedback}
                     />
                     <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0c0d11]">
                       <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-zinc-400">
@@ -6600,6 +6785,9 @@ export default function App() {
                   setMode("refine");
                 }}
                 onDelete={(item) => handleDelete(item)}
+                onItemContextMenu={(item, x, y) =>
+                  openGalleryItemMenu(item, x, y)
+                }
               />
             </div>
           ) : mode === "img2img" ? (
@@ -6692,6 +6880,11 @@ export default function App() {
                         : `data:image/png;base64,${p}`;
                     })()}
                     alt="Live preview"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openLivePreviewMenu(e.clientX, e.clientY);
+                    }}
                     className="h-full w-full object-contain drop-shadow-2xl"
                   />
                   {!isBusy && previewB64 && (
@@ -6717,6 +6910,16 @@ export default function App() {
                     src={convertFileSrc(activeItem.filePath)}
                     alt={activeItem.fileName}
                     onClick={() => setLightboxOpen(true)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openGalleryItemMenu(
+                        activeItem,
+                        e.clientX,
+                        e.clientY,
+                        true
+                      );
+                    }}
                     title={t.enlargeImage}
                     className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"
                   />
@@ -7604,8 +7807,12 @@ export default function App() {
           t={t}
           onSelect={(next) => setActiveItem(next)}
           onClose={() => setLightboxOpen(false)}
+          onItemContextMenu={(item, x, y) => openGalleryItemMenu(item, x, y)}
+          menuOpen={contextMenu !== null}
         />
       )}
+
+      <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
     </div>
   );
 }

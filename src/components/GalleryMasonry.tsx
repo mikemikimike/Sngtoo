@@ -20,6 +20,7 @@ interface GalleryMasonryProps {
   onOpenInInpaint: (item: GalleryItem) => void;
   onRefine: (item: GalleryItem) => void;
   onDelete: (item: GalleryItem) => void;
+  onItemContextMenu?: (item: GalleryItem, x: number, y: number) => void;
 }
 
 const GAP_PX = 12;
@@ -47,6 +48,7 @@ export function GalleryMasonry({
   onOpenInInpaint,
   onRefine,
   onDelete,
+  onItemContextMenu,
 }: GalleryMasonryProps) {
   const innerRef = useRef<HTMLDivElement | null>(null);
   const [colCount, setColCount] = useState(4);
@@ -104,6 +106,12 @@ export function GalleryMasonry({
               return (
                 <div
                   key={item.id}
+                  onContextMenu={(e) => {
+                    if (!onItemContextMenu) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onItemContextMenu(item, e.clientX, e.clientY);
+                  }}
                   className={`group relative flex flex-col overflow-hidden rounded-xl border bg-[#12141a] transition hover:border-indigo-400/40 ${
                     isSelected ? "border-indigo-400/50" : "border-white/8"
                   }`}
