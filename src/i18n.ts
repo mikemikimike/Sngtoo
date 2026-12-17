@@ -22,8 +22,6 @@ export interface TranslationDict {
 
   // Top bar
   scanningModels: string;
-  presets: string;
-  saveCurrentAs: string;
   untitledDoc: string;
   docNew: string;
   docOpen: string;
@@ -80,6 +78,24 @@ export interface TranslationDict {
   promptPlaceholderSdxl: string;
   promptPlaceholderInpaint: string;
   negativePlaceholder: string;
+  promptLayersAdd: string;
+  promptLayersCollapseAll: string;
+  promptLayersExpandAll: string;
+  promptLayersNewName: string;
+  promptLayersCopySuffix: string;
+  promptLayersDuplicate: string;
+  promptLayersDelete: string;
+  promptLayersLock: string;
+  promptLayersUnlock: string;
+  promptLayersEmpty: string;
+  promptLayersNamePlaceholder: string;
+  promptLayersMergedPreview: string;
+  promptLayersJoinerComma: string;
+  promptLayersJoinerNewline: string;
+  promptLayersPositiveDefault: string;
+  promptLayersNegativeDefault: string;
+  promptLayersLockedHint: string;
+  promptLayersDrag: string;
   inpaintStrength: string;
   inpaintStrengthHint: string;
   loras: string;
@@ -354,8 +370,6 @@ const en: TranslationDict = {
   tabEnhance: "Enhance",
 
   scanningModels: "Scanning models...",
-  presets: "Presets",
-  saveCurrentAs: "Save current as...",
   untitledDoc: "Untitled.sngtoo",
   docNew: "New file",
   docOpen: "Open .sngtoo...",
@@ -411,6 +425,24 @@ const en: TranslationDict = {
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "Describe what should replace the painted area...",
   negativePlaceholder: "Negative prompt...",
+  promptLayersAdd: "Add layer",
+  promptLayersCollapseAll: "Collapse all",
+  promptLayersExpandAll: "Expand all",
+  promptLayersNewName: "New layer",
+  promptLayersCopySuffix: "copy",
+  promptLayersDuplicate: "Duplicate layer",
+  promptLayersDelete: "Delete layer",
+  promptLayersLock: "Lock layer",
+  promptLayersUnlock: "Unlock layer",
+  promptLayersEmpty: "Empty",
+  promptLayersNamePlaceholder: "Layer name",
+  promptLayersMergedPreview: "Merged preview",
+  promptLayersJoinerComma: "Comma",
+  promptLayersJoinerNewline: "Newline",
+  promptLayersPositiveDefault: "Prompt",
+  promptLayersNegativeDefault: "Negative prompt",
+  promptLayersLockedHint: "Locked layers are read-only. Unlock to edit.",
+  promptLayersDrag: "Drag to reorder",
   inpaintStrength: "Inpaint Strength",
   inpaintStrengthHint: "Higher values replace masked content more freely; 0.55–0.75 preserves lighting & structure.",
   loras: "LoRAs",
@@ -672,8 +704,6 @@ const zhTW: TranslationDict = {
   tabEnhance: "增強",
 
   scanningModels: "正在掃描模型...",
-  presets: "預設集",
-  saveCurrentAs: "儲存目前設定為...",
   untitledDoc: "未命名.sngtoo",
   docNew: "新增檔案",
   docOpen: "開啟 .sngtoo...",
@@ -729,6 +759,24 @@ const zhTW: TranslationDict = {
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "描述要替換塗抹區域的內容...",
   negativePlaceholder: "負面提示詞...",
+  promptLayersAdd: "新增圖層",
+  promptLayersCollapseAll: "全部折疊",
+  promptLayersExpandAll: "全部展開",
+  promptLayersNewName: "新圖層",
+  promptLayersCopySuffix: "複本",
+  promptLayersDuplicate: "複製圖層",
+  promptLayersDelete: "刪除圖層",
+  promptLayersLock: "鎖定圖層",
+  promptLayersUnlock: "解鎖圖層",
+  promptLayersEmpty: "空白",
+  promptLayersNamePlaceholder: "圖層名稱",
+  promptLayersMergedPreview: "合併預覽",
+  promptLayersJoinerComma: "逗號",
+  promptLayersJoinerNewline: "換行",
+  promptLayersPositiveDefault: "提示詞",
+  promptLayersNegativeDefault: "負向提示詞",
+  promptLayersLockedHint: "圖層已鎖定，解鎖後才能編輯。",
+  promptLayersDrag: "拖曳排序",
   inpaintStrength: "重繪強度",
   inpaintStrengthHint: "數值越高改動越大；0.55–0.75 可較自然地保留周圍光影與結構。",
   loras: "LoRA",
@@ -990,8 +1038,6 @@ const ja: TranslationDict = {
   tabEnhance: "拡張",
 
   scanningModels: "モデルをスキャン中...",
-  presets: "プリセット",
-  saveCurrentAs: "現在の設定を保存...",
   untitledDoc: "無題.sngtoo",
   docNew: "新規作成",
   docOpen: ".sngtoo を開く...",
@@ -1047,6 +1093,24 @@ const ja: TranslationDict = {
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo...",
   promptPlaceholderInpaint: "マスク領域に描く内容を入力...",
   negativePlaceholder: "ネガティブプロンプト...",
+  promptLayersAdd: "レイヤー追加",
+  promptLayersCollapseAll: "すべて折りたたむ",
+  promptLayersExpandAll: "すべて展開",
+  promptLayersNewName: "新しいレイヤー",
+  promptLayersCopySuffix: "コピー",
+  promptLayersDuplicate: "レイヤーを複製",
+  promptLayersDelete: "レイヤーを削除",
+  promptLayersLock: "レイヤーをロック",
+  promptLayersUnlock: "ロック解除",
+  promptLayersEmpty: "空",
+  promptLayersNamePlaceholder: "レイヤー名",
+  promptLayersMergedPreview: "結合プレビュー",
+  promptLayersJoinerComma: "カンマ",
+  promptLayersJoinerNewline: "改行",
+  promptLayersPositiveDefault: "プロンプト",
+  promptLayersNegativeDefault: "ネガティブプロンプト",
+  promptLayersLockedHint: "ロック中のレイヤーは読み取り専用です。",
+  promptLayersDrag: "ドラッグで並び替え",
   inpaintStrength: "修正強度",
   inpaintStrengthHint: "高いほど自由に描き換えます。0.55–0.75 で周囲の光を保ちやすくなります。",
   loras: "LoRA",

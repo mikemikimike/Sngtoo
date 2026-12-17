@@ -48,9 +48,34 @@ fn default_tile_size() -> u32 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PromptLayer {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default = "default_layer_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+fn default_layer_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GenerationMeta {
     pub prompt: String,
     pub negative_prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_layers: Option<Vec<PromptLayer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negative_prompt_layers: Option<Vec<PromptLayer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_layer_joiner: Option<String>,
     pub recipe: String,
     pub model_label: String,
     pub model_slots: HashMap<String, String>,
@@ -102,6 +127,12 @@ pub struct GenerationMeta {
 pub struct GenerateRequest {
     pub prompt: String,
     pub negative_prompt: String,
+    #[serde(default)]
+    pub prompt_layers: Option<Vec<PromptLayer>>,
+    #[serde(default)]
+    pub negative_prompt_layers: Option<Vec<PromptLayer>>,
+    #[serde(default)]
+    pub prompt_layer_joiner: Option<String>,
     pub recipe: String,
     pub model_label: String,
     pub model_slots: HashMap<String, String>,
@@ -1082,6 +1113,9 @@ where
         let meta = GenerationMeta {
             prompt: req.prompt.clone(),
             negative_prompt: req.negative_prompt.clone(),
+            prompt_layers: req.prompt_layers.clone(),
+            negative_prompt_layers: req.negative_prompt_layers.clone(),
+            prompt_layer_joiner: req.prompt_layer_joiner.clone(),
             recipe: req.recipe.clone(),
             model_label: req.model_label.clone(),
             model_slots: req.model_slots.clone(),
