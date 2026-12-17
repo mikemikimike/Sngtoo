@@ -515,6 +515,9 @@ async fn handle_tool_call(
             let req = GenerateRequest {
                 prompt,
                 negative_prompt,
+                prompt_layers: None,
+                negative_prompt_layers: None,
+                prompt_layer_joiner: None,
                 recipe: chosen_recipe,
                 model_label: chosen.name,
                 model_slots: chosen_slots,
@@ -806,6 +809,15 @@ async fn handle_tool_call(
             let meta = GenerationMeta {
                 prompt,
                 negative_prompt,
+                prompt_layers: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.prompt_layers.clone()),
+                negative_prompt_layers: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.negative_prompt_layers.clone()),
+                prompt_layer_joiner: existing_meta
+                    .as_ref()
+                    .and_then(|m| m.prompt_layer_joiner.clone()),
                 recipe: used_recipe,
                 model_label: used_model_label,
                 model_slots: used_slots,
