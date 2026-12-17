@@ -17,6 +17,7 @@ interface Props {
   t: TranslationDict;
   onSelect: (item: GalleryItem) => void;
   onClose: () => void;
+  onItemContextMenu?: (item: GalleryItem, x: number, y: number) => void;
 }
 
 export function ImageLightbox({
@@ -25,6 +26,7 @@ export function ImageLightbox({
   t,
   onSelect,
   onClose,
+  onItemContextMenu,
 }: Props) {
   // null = fit to viewport; number = explicit zoom multiplier relative to natural/fit scale
   const [zoom, setZoom] = useState<number | null>(null);
@@ -249,6 +251,12 @@ export function ImageLightbox({
           alt={item.fileName}
           draggable={false}
           onClick={handleImageClick}
+          onContextMenu={(e) => {
+            if (!onItemContextMenu) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onItemContextMenu(item, e.clientX, e.clientY);
+          }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
