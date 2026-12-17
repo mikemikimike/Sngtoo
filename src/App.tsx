@@ -509,6 +509,7 @@ export default function App() {
   const [createTab, setCreateTab] = useState<CreateTab>("prompt");
 
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [configLoadDone, setConfigLoadDone] = useState(false);
   const [serverStatus, setServerStatus] = useState<ServerStatus>({
     state: "starting",
     port: 17860,
@@ -873,6 +874,7 @@ export default function App() {
   const [sessionRestoreDone, setSessionRestoreDone] = useState(false);
   const sessionRestoreDoneRef = useRef(false);
   sessionRestoreDoneRef.current = sessionRestoreDone;
+  const sessionPersistBlockedRef = useRef(false);
   const [recentFiles, setRecentFiles] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(RECENT_FILES_KEY);
@@ -1381,7 +1383,10 @@ export default function App() {
         setConfig(c);
         setVaeTiling(Boolean(c.vaeTiling));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setConfigLoadDone(true);
+      });
     void refreshPreprocessorStatus();
     api
       .listGallery()
@@ -2414,6 +2419,7 @@ export default function App() {
     }
 
     // User made a new edit: clear redo stack immediately and update dirty/undo flags
+    sessionPersistBlockedRef.current = false;
     h.future = [];
     syncHistoryFlags(key);
 
@@ -3344,11 +3350,12 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!catalog || !config || sessionRestoreStartedRef.current) return;
+    if (!catalog || !configLoadDone || sessionRestoreStartedRef.current) return;
     sessionRestoreStartedRef.current = true;
     const pending = pendingSessionRef.current;
     pendingSessionRef.current = null;
-    const shouldRestore = config.restoreSessionOnLaunch !== false;
+    const shouldRestore = config?.restoreSessionOnLaunch !== false;
+    sessionPersistBlockedRef.current = !shouldRestore;
     void (async () => {
       try {
         if (shouldRestore && pending) await restoreSession(pending);
@@ -3356,7 +3363,7 @@ export default function App() {
         setSessionRestoreDone(true);
       }
     })();
-  }, [catalog, config, restoreSession]);
+  }, [catalog, configLoadDone, config, restoreSession]);
 
   const buildPersistedSession = useCallback((): PersistedSession => {
     const activeId = activeTabIdRef.current;
@@ -3390,6 +3397,7 @@ export default function App() {
   }, []);
 
   const persistSession = useCallback(() => {
+    if (sessionPersistBlockedRef.current) return;
     try {
       localStorage.setItem(
         SESSION_STORAGE_KEY,
@@ -3475,6 +3483,7 @@ export default function App() {
         showMcp ||
         showUpdateModal ||
         lightboxOpen ||
+        Boolean(promptViewerItem) ||
         Boolean(closeConfirmTabId);
 
       if (mod && e.key === "Enter") {
@@ -3787,7 +3796,7 @@ export default function App() {
     const history = makeTabHistory(snapshot);
     const tab = createDocumentTab({
       history,
-      savedKey: history.presentKey,
+      savedKey: RESTORED_DIRTY_KEY,
       currentKey: history.presentKey,
       mode: docMode,
       createTab: "prompt",
@@ -3954,8 +3963,10 @@ export default function App() {
           .find((l) => l.enabled && !l.locked);
         if (!editable) {
           return [
-            ...prev,
-            createPromptLayer(t.promptLayersPositiveDefault, trigger),
+            ...prev.map((layer) => ({ ...layer, collapsed: true })),
+            createPromptLayer(t.promptLayersPositiveDefault, trigger, {
+              collapsed: false,
+            }),
           ];
         }
         return prev.map((layer) => {
@@ -7632,7 +7643,7 @@ export default function App() {
           onSelect={(next) => setActiveItem(next)}
           onClose={() => setLightboxOpen(false)}
           onItemContextMenu={(item, x, y) => openGalleryItemMenu(item, x, y)}
-          menuOpen={contextMenu !== null}
+          menuOpen={contextMenu !== null || promptViewerItem !== null}
         />
       )}
 

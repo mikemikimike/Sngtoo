@@ -185,7 +185,7 @@ export function PromptLayersEditor({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [expandedLayer, fitTextarea]);
+  }, [expandedLayer, fitTextarea, layers]);
 
   const selectRow = (layer: PromptLayer) => {
     if (selected?.id === layer.id) {
