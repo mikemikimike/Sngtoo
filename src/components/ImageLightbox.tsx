@@ -18,6 +18,7 @@ interface Props {
   onSelect: (item: GalleryItem) => void;
   onClose: () => void;
   onItemContextMenu?: (item: GalleryItem, x: number, y: number) => void;
+  menuOpen?: boolean;
 }
 
 export function ImageLightbox({
@@ -27,6 +28,7 @@ export function ImageLightbox({
   onSelect,
   onClose,
   onItemContextMenu,
+  menuOpen = false,
 }: Props) {
   // null = fit to viewport; number = explicit zoom multiplier relative to natural/fit scale
   const [zoom, setZoom] = useState<number | null>(null);
@@ -58,6 +60,7 @@ export function ImageLightbox({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (menuOpen) return;
         e.stopPropagation();
         onClose();
       } else if (e.key === "ArrowLeft") {
@@ -80,7 +83,7 @@ export function ImageLightbox({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [goNext, goPrev, onClose, resetView]);
+  }, [goNext, goPrev, menuOpen, onClose, resetView]);
 
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const stepZoom = useCallback((delta: number) => {

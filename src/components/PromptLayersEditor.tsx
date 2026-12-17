@@ -52,6 +52,7 @@ interface PromptLayersEditorProps {
   active?: boolean;
   onActivate?: () => void;
   onOpenContextMenu?: (x: number, y: number, items: ContextMenuItem[]) => void;
+  onFeedback?: (text: string, warn?: boolean) => void;
 }
 
 export function PromptLayersEditor({
@@ -67,6 +68,7 @@ export function PromptLayersEditor({
   active = true,
   onActivate,
   onOpenContextMenu,
+  onFeedback,
 }: PromptLayersEditorProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -74,7 +76,7 @@ export function PromptLayersEditor({
 
   const selected =
     layers.find((l) => l.id === selectedId) ?? layers[0] ?? null;
-  const anyExpanded = layers.some((l) => !l.collapsed);
+  const anyExpanded = Boolean(selected && !selected.collapsed);
 
   const updateLayer = (id: string, patch: Partial<PromptLayer>) => {
     onChange(layers.map((l) => (l.id === id ? { ...l, ...patch } : l)));
@@ -185,29 +187,75 @@ export function PromptLayersEditor({
     y: number
   ) => {
     if (!onOpenContextMenu) return;
-    const hasSelection = el.selectionEnd > el.selectionStart;
-    const exec = (cmd: string) => {
-      el.focus();
-      document.execCommand(cmd);
+    const selStart = el.selectionStart;
+    const selEnd = el.selectionEnd;
+    const hasSelection = selEnd > selStart;
+    const reportError = (err: unknown) => {
+      onFeedback?.(err instanceof Error ? err.message : String(err), true);
+    };
+    const cut = async () => {
+      try {
+        await navigator.clipboard.writeText(
+          el.value.slice(selStart, selEnd)
+        );
+        updateLayer(layer.id, {
+          content: el.value.slice(0, selStart) + el.value.slice(selEnd),
+        });
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(selStart, selStart);
+        });
+      } catch (err) {
+        reportError(err);
+      }
+    };
+    const copy = async () => {
+      try {
+        await navigator.clipboard.writeText(
+          el.value.slice(selStart, selEnd)
+        );
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(selStart, selEnd);
+        });
+      } catch (err) {
+        reportError(err);
+      }
+    };
+    const paste = async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text) return;
+        updateLayer(layer.id, {
+          content: el.value.slice(0, selStart) + text + el.value.slice(selEnd),
+        });
+        const caret = selStart + text.length;
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(caret, caret);
+        });
+      } catch (err) {
+        reportError(err);
+      }
     };
     const items: ContextMenuItem[] = [
       {
         label: labels.cut,
         shortcut: "Ctrl+X",
         disabled: layer.locked || !hasSelection,
-        onSelect: () => exec("cut"),
+        onSelect: () => void cut(),
       },
       {
         label: labels.copy,
         shortcut: "Ctrl+C",
         disabled: !hasSelection,
-        onSelect: () => exec("copy"),
+        onSelect: () => void copy(),
       },
       {
         label: labels.paste,
         shortcut: "Ctrl+V",
         disabled: layer.locked,
-        onSelect: () => exec("paste"),
+        onSelect: () => void paste(),
       },
       { separator: true },
       {
@@ -227,11 +275,12 @@ export function PromptLayersEditor({
         onSelect: () => {
           const next = toggleLineComments(
             layer.content,
-            el.selectionStart,
-            el.selectionEnd
+            selStart,
+            selEnd
           );
           updateLayer(layer.id, { content: next.value });
           requestAnimationFrame(() => {
+            el.focus();
             el.setSelectionRange(next.selStart, next.selEnd);
           });
         },
@@ -321,8 +370,9 @@ export function PromptLayersEditor({
 
       <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0f1116]">
         {layers.map((layer) => {
-          const isSelected = active && selected?.id === layer.id;
-          const expanded = isSelected && !layer.collapsed;
+          const isCurrent = selected?.id === layer.id;
+          const isSelected = active && isCurrent;
+          const expanded = isCurrent && !layer.collapsed;
           const summary = layerSummary(layer);
           return (
             <div
@@ -348,9 +398,6 @@ export function PromptLayersEditor({
             >
               <div
                 onContextMenu={(e) => {
-                  if ((e.target as HTMLElement).closest("input, textarea")) {
-                    return;
-                  }
                   e.preventDefault();
                   e.stopPropagation();
                   openLayerMenu(layer, e.clientX, e.clientY);

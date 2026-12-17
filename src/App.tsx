@@ -2930,11 +2930,19 @@ export default function App() {
           createTab: "prompt",
         });
         const onlyTab = tabsRef.current.length === 1 ? tabsRef.current[0] : null;
+        const onlyHistory = onlyTab?.history ?? null;
         if (
           onlyTab &&
+          onlyHistory &&
           !onlyTab.path &&
-          (onlyTab.history?.past.length ?? 0) === 0 &&
-          (onlyTab.history?.future.length ?? 0) === 0
+          onlyTab.savedKey === onlyTab.currentKey &&
+          onlyTab.currentKey === onlyHistory.presentKey &&
+          onlyHistory.past.length === 0 &&
+          onlyHistory.future.length === 0 &&
+          onlyTab.mode === "create" &&
+          onlyTab.createTab === "prompt" &&
+          JSON.stringify(onlyTab.attachments) ===
+            JSON.stringify(createDefaultAttachments())
         ) {
           // Reuse a pristine untitled tab instead of leaving it beside the file.
           tabsRef.current = [];
@@ -3552,12 +3560,14 @@ export default function App() {
           showMcp ||
           showApplyMenu ||
           showPromptHelp ||
-          openMenu !== null;
+          openMenu !== null ||
+          contextMenu !== null;
         setShowComponents(false);
         setShowMcp(false);
         setShowApplyMenu(false);
         setShowPromptHelp(false);
         setOpenMenu(null);
+        setContextMenu(null);
 
         const target = e.target as HTMLElement | null;
         const inField =
@@ -3605,6 +3615,7 @@ export default function App() {
     showApplyMenu,
     showPromptHelp,
     openMenu,
+    contextMenu,
   ]);
 
   useEffect(() => {
@@ -4175,13 +4186,16 @@ export default function App() {
         onSelect: () => void copyImageToClipboard(src),
       });
     }
-    items.push({
-      label: t.clearPreview,
-      onSelect: () => {
-        setPreviewB64(null);
-        setActiveItem(null);
-      },
-    });
+    const mcpPreviewActive = Boolean(mcpRunning && mcpActivity?.previewB64);
+    if (!mcpPreviewActive) {
+      items.push({
+        label: t.clearPreview,
+        onSelect: () => {
+          setPreviewB64(null);
+          setActiveItem(null);
+        },
+      });
+    }
     openContextMenu(x, y, items);
   };
 
@@ -4997,6 +5011,7 @@ export default function App() {
                       active={activeLayerSection === "positive"}
                       onActivate={() => setActiveLayerSection("positive")}
                       onOpenContextMenu={openContextMenu}
+                      onFeedback={showApplyFeedback}
                       headerLeftExtra={
                         <div
                           ref={promptHelpRef}
@@ -5085,6 +5100,7 @@ export default function App() {
                       active={activeLayerSection === "negative"}
                       onActivate={() => setActiveLayerSection("negative")}
                       onOpenContextMenu={openContextMenu}
+                      onFeedback={showApplyFeedback}
                     />
                     <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0c0d11]">
                       <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-zinc-400">
@@ -7789,6 +7805,7 @@ export default function App() {
           onSelect={(next) => setActiveItem(next)}
           onClose={() => setLightboxOpen(false)}
           onItemContextMenu={(item, x, y) => openGalleryItemMenu(item, x, y)}
+          menuOpen={contextMenu !== null}
         />
       )}
 
