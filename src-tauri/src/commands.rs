@@ -319,6 +319,139 @@ pub async fn refresh_catalog(state: State<'_, AppState>) -> Result<CatalogRespon
     get_catalog(state).await
 }
 
+async fn engine_capabilities_loras(state: &State<'_, AppState>) -> Vec<Value> {
+    let Ok(base) = engine_base_url(state).await else {
+        return Vec::new();
+    };
+    let Ok(resp) = state
+        .client
+        .get(format!("{base}/sdcpp/v1/capabilities"))
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    let Ok(cap) = resp.json::<Value>().await else {
+        return Vec::new();
+    };
+    cap.get("loras")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn build_lora_index_for_config(
+    cfg: &AppConfig,
+    engine_loras: &[Value],
+    force: bool,
+) -> crate::lora::LoraIndex {
+    crate::lora::build_index(cfg, engine_loras, force)
+}
+
+#[tauri::command]
+pub async fn get_lora_index(
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> Result<crate::lora::LoraIndex, String> {
+    let cfg = state.config.lock().await.clone();
+    let engine_loras = engine_capabilities_loras(&state).await;
+    let force = force.unwrap_or(false);
+    tokio::task::spawn_blocking(move || build_lora_index_for_config(&cfg, &engine_loras, force))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_lora_thumbnail(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Option<String>, String> {
+    let cfg = state.config.lock().await.clone();
+    tokio::task::spawn_blocking(move || crate::lora::get_thumbnail_data_url(&cfg, &path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_lora_favorite(
+    state: State<'_, AppState>,
+    path: String,
+    favorite: bool,
+) -> Result<Vec<String>, String> {
+    let mut cfg = state.config.lock().await;
+    let key = crate::lora::normalize_key(&path);
+    cfg.lora_favorites
+        .retain(|p| crate::lora::normalize_key(p) != key);
+    if favorite {
+        cfg.lora_favorites.push(path);
+    }
+    cfg.save()?;
+    Ok(cfg.lora_favorites.clone())
+}
+
+#[tauri::command]
+pub async fn set_lora_cover(
+    state: State<'_, AppState>,
+    path: String,
+    cover_path: Option<String>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().await;
+    let key = crate::lora::normalize_key(&path);
+    cfg.lora_covers.remove(&key);
+    if let Some(cover) = cover_path.filter(|c| !c.trim().is_empty()) {
+        cfg.lora_covers.insert(key, cover);
+    }
+    cfg.save()
+}
+
+#[tauri::command]
+pub async fn get_lora_civitai_info(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Option<crate::civitai::CivitaiInfo>, String> {
+    let cfg = state.config.lock().await.clone();
+    if !cfg.civitai_enabled {
+        return Ok(None);
+    }
+    crate::civitai::get_info(&cfg, &state.client, &path).await
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http(s) URLs are allowed".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("Unsupported platform".into())
+}
+
 #[tauri::command]
 pub async fn submit_generation(
     state: State<'_, AppState>,
@@ -368,6 +501,17 @@ pub async fn submit_generation(
     }
 
     if let Some(job_id) = payload.get("id").and_then(|v| v.as_str()) {
+        let used_lora_paths: Vec<String> = req
+            .loras
+            .iter()
+            .filter(|l| l.multiplier.abs() > 0.001)
+            .map(|l| l.path.clone())
+            .collect();
+        if !used_lora_paths.is_empty() {
+            let mut cfg_mut = state.config.lock().await;
+            crate::lora::record_recent(&mut cfg_mut, &used_lora_paths);
+            let _ = cfg_mut.save();
+        }
         let control_net_label = req.model_slots.get("control_net").cloned();
         let meta = GenerationMeta {
             prompt: req.prompt,

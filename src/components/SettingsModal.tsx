@@ -421,6 +421,29 @@ export function SettingsModal({
                   </div>
                 </section>
 
+                <section className="rounded-xl border border-white/8 bg-[#0e1015]">
+                  <div className="border-b border-white/6 px-4 py-3 text-sm font-semibold text-zinc-100">
+                    {t.settingsCivitai}
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-4 py-3">
+                    <div className="min-w-0">
+                      <div className="text-sm text-zinc-200">
+                        {t.civitaiEnabledLabel}
+                      </div>
+                      <div className="mt-0.5 text-xs text-zinc-500">
+                        {t.civitaiEnabledHint}
+                      </div>
+                    </div>
+                    <Switch
+                      checked={draft.civitaiEnabled !== false}
+                      onChange={(v) =>
+                        setDraft({ ...draft, civitaiEnabled: v })
+                      }
+                      label={t.civitaiEnabledLabel}
+                    />
+                  </div>
+                </section>
+
                 <section className="space-y-4 rounded-xl border border-white/8 bg-[#0e1015] p-4">
                   <h3 className="text-sm font-semibold text-zinc-100">
                     {t.settingsOutput}

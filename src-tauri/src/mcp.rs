@@ -203,27 +203,57 @@ async fn handle_tool_call(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_lowercase();
-            let loras: Vec<Value> = cap
+            let engine_loras: Vec<Value> = cap
                 .get("loras")
                 .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter(|l| {
-                            if lora_filter.is_empty() {
-                                true
-                            } else {
-                                l.get("path")
-                                    .and_then(|p| p.as_str())
-                                    .unwrap_or("")
-                                    .to_lowercase()
-                                    .contains(&lora_filter)
-                            }
-                        })
-                        .take(50)
-                        .cloned()
-                        .collect()
-                })
+                .cloned()
                 .unwrap_or_default();
+            // Enrich the engine's LoRA list with the same metadata index the UI
+            // browser uses (base model, triggers, size, favorites, missing state).
+            let cfg_for_index = cfg.clone();
+            let index = tokio::task::spawn_blocking(move || {
+                crate::lora::build_index(&cfg_for_index, &engine_loras, false)
+            })
+            .await
+            .unwrap_or_default();
+            let loras: Vec<Value> = index
+                .entries
+                .into_iter()
+                .filter(|l| {
+                    if lora_filter.is_empty() {
+                        true
+                    } else {
+                        let hay = format!(
+                            "{} {} {} {}",
+                            l.name,
+                            l.path,
+                            l.display_path,
+                            l.triggers.join(" ")
+                        )
+                        .to_lowercase();
+                        hay.contains(&lora_filter)
+                    }
+                })
+                .take(50)
+                .map(|l| {
+                    json!({
+                        "name": l.name,
+                        "path": l.path,
+                        "display_path": l.display_path,
+                        "relativePath": l.relative_path,
+                        "folder": l.folder,
+                        "baseModel": l.base_model,
+                        "sizeBytes": l.size_bytes,
+                        "modified": l.modified,
+                        "triggers": l.triggers,
+                        "outputName": l.output_name,
+                        "hasThumbnail": l.has_thumbnail,
+                        "favorite": l.favorite,
+                        "missing": l.missing,
+                        "lastUsed": l.last_used,
+                    })
+                })
+                .collect();
 
             let upscalers = cap.get("upscalers").cloned().unwrap_or(json!([]));
             let files_val: Value = ctx

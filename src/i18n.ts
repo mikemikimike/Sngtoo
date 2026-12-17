@@ -87,6 +87,46 @@ export interface TranslationDict {
   searchLoras: string;
   match: string;
   all: string;
+  loraBrowser: string;
+  loraOpenBrowser: string;
+  loraSearchPlaceholder: string;
+  loraLibrary: string;
+  loraFavorites: string;
+  loraRecent: string;
+  loraBaseModel: string;
+  loraBaseUnknown: string;
+  loraFolder: string;
+  loraFolderRoot: string;
+  loraMatchCurrent: string;
+  loraSortRecent: string;
+  loraSortName: string;
+  loraSortSize: string;
+  loraSortModified: string;
+  loraGrid: string;
+  loraList: string;
+  loraRescan: string;
+  loraDetails: string;
+  loraCompatible: string;
+  loraIncompatible: string;
+  loraMissing: string;
+  loraMissingHint: string;
+  loraTriggers: string;
+  loraNoTriggers: string;
+  loraWeight: string;
+  loraAdd: string;
+  loraRemove: string;
+  loraSelected: string;
+  loraDone: string;
+  loraEmpty: string;
+  loraLoading: string;
+  loraScanInfo: string;
+  loraShowLeft: string;
+  loraShowRight: string;
+  loraMissingInSelection: string;
+  loraOpenCivitai: string;
+  settingsCivitai: string;
+  civitaiEnabledLabel: string;
+  civitaiEnabledHint: string;
   img2img: string;
   active: string;
   chooseInitImage: string;
@@ -418,6 +458,46 @@ const en: TranslationDict = {
   searchLoras: "Search LoRAs...",
   match: "Match",
   all: "All",
+  loraBrowser: "LoRA Browser",
+  loraOpenBrowser: "Browse LoRA library…",
+  loraSearchPlaceholder: "Search name, folder, or trigger words…",
+  loraLibrary: "Library",
+  loraFavorites: "Favorites",
+  loraRecent: "Recent",
+  loraBaseModel: "Base model",
+  loraBaseUnknown: "Unknown",
+  loraFolder: "Folder",
+  loraFolderRoot: "(root)",
+  loraMatchCurrent: "Match current model",
+  loraSortRecent: "Recently used",
+  loraSortName: "Name A→Z",
+  loraSortSize: "File size",
+  loraSortModified: "Modified",
+  loraGrid: "Grid",
+  loraList: "List",
+  loraRescan: "Rescan LoRA folder",
+  loraDetails: "Details",
+  loraCompatible: "Compatible",
+  loraIncompatible: "Incompatible",
+  loraMissing: "File missing",
+  loraMissingHint: "File not found — it may have been moved or deleted.",
+  loraTriggers: "Trigger words",
+  loraNoTriggers: "No trigger word metadata",
+  loraWeight: "Weight",
+  loraAdd: "Add",
+  loraRemove: "Remove",
+  loraSelected: "Selected",
+  loraDone: "Done",
+  loraEmpty: "No LoRAs match the current filters",
+  loraLoading: "Scanning LoRA folder…",
+  loraScanInfo: "Index updated",
+  loraShowLeft: "Toggle filters",
+  loraShowRight: "Toggle details",
+  loraMissingInSelection: "Missing file",
+  loraOpenCivitai: "Open on Civitai",
+  settingsCivitai: "Civitai",
+  civitaiEnabledLabel: "Fetch LoRA info from Civitai",
+  civitaiEnabledHint: "Adds remote preview images, model info, and links using file hashes.",
   img2img: "Img2Img",
   active: "Active",
   chooseInitImage: "Choose init image",
@@ -736,6 +816,46 @@ const zhTW: TranslationDict = {
   searchLoras: "搜尋 LoRA...",
   match: "符合模型",
   all: "全部",
+  loraBrowser: "LoRA 瀏覽器",
+  loraOpenBrowser: "瀏覽 LoRA 圖庫…",
+  loraSearchPlaceholder: "搜尋名稱、資料夾或觸發詞…",
+  loraLibrary: "收藏庫",
+  loraFavorites: "收藏",
+  loraRecent: "最近使用",
+  loraBaseModel: "基底模型",
+  loraBaseUnknown: "未知",
+  loraFolder: "資料夾",
+  loraFolderRoot: "(根目錄)",
+  loraMatchCurrent: "符合目前模型",
+  loraSortRecent: "最近使用",
+  loraSortName: "名稱 A→Z",
+  loraSortSize: "檔案大小",
+  loraSortModified: "修改時間",
+  loraGrid: "卡片",
+  loraList: "清單",
+  loraRescan: "重新掃描 LoRA 目錄",
+  loraDetails: "詳情",
+  loraCompatible: "相容",
+  loraIncompatible: "不相容",
+  loraMissing: "檔案遺失",
+  loraMissingHint: "找不到檔案，可能已被移動或刪除。",
+  loraTriggers: "觸發詞",
+  loraNoTriggers: "無觸發詞中繼資料",
+  loraWeight: "權重",
+  loraAdd: "加入選取",
+  loraRemove: "移除",
+  loraSelected: "已選取",
+  loraDone: "完成",
+  loraEmpty: "沒有符合條件的 LoRA",
+  loraLoading: "正在掃描 LoRA 目錄…",
+  loraScanInfo: "索引更新於",
+  loraShowLeft: "收合／展開篩選",
+  loraShowRight: "收合／展開詳情",
+  loraMissingInSelection: "檔案遺失",
+  loraOpenCivitai: "在 Civitai 開啟",
+  settingsCivitai: "Civitai",
+  civitaiEnabledLabel: "從 Civitai 取得 LoRA 資訊與預覽圖",
+  civitaiEnabledHint: "依檔案雜湊補上遠端預覽圖、模型資訊與連結。",
   img2img: "以圖生圖",
   active: "啟用中",
   chooseInitImage: "選擇參考底圖",
@@ -1054,6 +1174,46 @@ const ja: TranslationDict = {
   searchLoras: "LoRA を検索...",
   match: "一致のみ",
   all: "すべて",
+  loraBrowser: "LoRA ブラウザー",
+  loraOpenBrowser: "LoRA ライブラリを開く…",
+  loraSearchPlaceholder: "名前・フォルダー・トリガーワードで検索…",
+  loraLibrary: "ライブラリ",
+  loraFavorites: "お気に入り",
+  loraRecent: "最近使用",
+  loraBaseModel: "ベースモデル",
+  loraBaseUnknown: "不明",
+  loraFolder: "フォルダー",
+  loraFolderRoot: "(ルート)",
+  loraMatchCurrent: "現在のモデルに一致",
+  loraSortRecent: "最近使用順",
+  loraSortName: "名前 A→Z",
+  loraSortSize: "ファイルサイズ",
+  loraSortModified: "更新日時",
+  loraGrid: "グリッド",
+  loraList: "リスト",
+  loraRescan: "LoRA フォルダーを再スキャン",
+  loraDetails: "詳細",
+  loraCompatible: "互換",
+  loraIncompatible: "非互換",
+  loraMissing: "ファイルなし",
+  loraMissingHint: "ファイルが見つかりません。移動または削除された可能性があります。",
+  loraTriggers: "トリガーワード",
+  loraNoTriggers: "トリガーワードのメタデータなし",
+  loraWeight: "重み",
+  loraAdd: "選択に追加",
+  loraRemove: "削除",
+  loraSelected: "選択中",
+  loraDone: "完了",
+  loraEmpty: "条件に合う LoRA がありません",
+  loraLoading: "LoRA フォルダーをスキャン中…",
+  loraScanInfo: "インデックス更新",
+  loraShowLeft: "フィルターの表示切替",
+  loraShowRight: "詳細の表示切替",
+  loraMissingInSelection: "ファイルなし",
+  loraOpenCivitai: "Civitai で開く",
+  settingsCivitai: "Civitai",
+  civitaiEnabledLabel: "Civitai から LoRA 情報とプレビューを取得",
+  civitaiEnabledHint: "ファイルハッシュで遠隔プレビュー・モデル情報・リンクを補います。",
   img2img: "Img2Img",
   active: "有効",
   chooseInitImage: "元画像を選択",
