@@ -7,6 +7,7 @@ pub mod lora;
 pub mod mcp;
 pub mod pipeline;
 pub mod png_meta;
+pub mod preprocessors;
 pub mod project;
 pub mod taesd_convert;
 
@@ -97,6 +98,9 @@ pub fn run() {
             commands::poll_job,
             commands::cancel_job,
             commands::refine_image,
+            commands::remove_background,
+            commands::generate_depth_map,
+            commands::open_preprocessors_folder,
             commands::list_gallery,
             commands::delete_gallery_item,
             commands::open_output_folder,

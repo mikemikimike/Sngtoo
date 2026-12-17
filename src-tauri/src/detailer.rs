@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tract_onnx::prelude::*;
 
-type RunnableYolo = SimplePlan<TypedFact, Box<dyn TypedOp>, Graph<TypedFact, Box<dyn TypedOp>>>;
+type RunnableYolo = TypedRunnableModel;
 
 static MODEL_CACHE: OnceLock<Mutex<HashMap<PathBuf, std::sync::Arc<RunnableYolo>>>> =
     OnceLock::new();
@@ -110,10 +110,9 @@ fn load_yolo_model(onnx_path: &Path) -> Result<std::sync::Arc<RunnableYolo>, Str
         .into_runnable()
         .map_err(|e| format!("ONNX runnable error: {e}"))?;
 
-    let arc = std::sync::Arc::new(model);
     let mut guard = cache.lock().map_err(|e| e.to_string())?;
-    guard.insert(onnx_path.to_path_buf(), std::sync::Arc::clone(&arc));
-    Ok(arc)
+    guard.insert(onnx_path.to_path_buf(), std::sync::Arc::clone(&model));
+    Ok(model)
 }
 
 pub fn detect_boxes(
@@ -167,7 +166,7 @@ pub fn detect_boxes(
         .map_err(|e| format!("ONNX inference failed: {e}"))?;
 
     let out = outputs[0]
-        .to_array_view::<f32>()
+        .to_plain_array_view::<f32>()
         .map_err(|e| format!("ONNX output decode error: {e}"))?;
     let shape = out.shape();
 

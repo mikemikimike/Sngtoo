@@ -12,6 +12,7 @@ Designed for fast, zero-bloat local generation with **Anima**, **IllustriousXL /
 - **Family-Aware LoRA Picker** — searches local LoRAs and filters by active model family with per-LoRA strength sliders.
 - **Optional Hires Fix** — native second-pass upscaling via `sd-server` (`4x-AnimeSharp`, `RealESRGAN_x2`, `RealESRGAN_x4`, `Latent`, etc.).
 - **Pure-Rust Face Fix & Hand Fix** — YOLOv8 ONNX detection (`tract-onnx`) + padded crop img2img refinement + smooth feathered blending (usable automatically after generation or on demand in **Refine** mode).
+- **ONNX Preprocessors** — one-click **Select subject** auto mask (RMBG-1.4) in Inpaint, plus a **Depth (ONNX)** preprocessor (Depth Anything Small) for SDXL ControlNet `depth`.
 - **Interactive Inpaint Canvas** — paint/erase masks directly over any generated or uploaded image.
 - **Standalone Upscale & Presets** — crisp ESRGAN/AnimeSharp upscaling via `sd-cli` and reusable prompt/parameter presets.
 - **Configurable Save Templates** — defaults to `{date}/{seq:5d}_{seed}` (e.g. `2026-12-15/00001_17473910.png`) with recursive gallery scanning and live preview in Settings.
@@ -33,7 +34,13 @@ Place YOLOv8n ONNX detector weights in `engine/detectors/`:
 - `engine/detectors/face_yolov8n.onnx`
 - `engine/detectors/hand_yolov8n.onnx`
 
-### 3. Build
+### 3. Optional: ONNX Preprocessors
+Place the preprocessor ONNX models in `engine/preprocessors/`:
+
+- `engine/preprocessors/rmbg.onnx` — [RMBG-1.4](https://huggingface.co/briaai/RMBG-1.4/blob/main/onnx/model.onnx) (auto background removal / subject mask)
+- `engine/preprocessors/depth_anything_small.onnx` — [Depth Anything Small](https://huggingface.co/yuvraj108c/Depth-Anything-Onnx/blob/main/depth_anything_vits14.onnx) (depth map for ControlNet)
+
+### 4. Build
 
 ```bash
 npm install

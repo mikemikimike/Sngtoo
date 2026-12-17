@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Eraser,
   Expand,
+  Loader2,
   Paintbrush,
   RotateCcw,
+  Sparkles,
   Undo2,
   Upload,
 } from "lucide-react";
+import { api } from "../api";
 import type { TranslationDict } from "../i18n";
 
 export interface OutpaintPadding {
@@ -31,6 +34,7 @@ interface Props {
   padding: OutpaintPadding;
   invertMask: boolean;
   maskFeather: number;
+  rmbgReady?: boolean;
   onPaddingChange: (p: OutpaintPadding) => void;
   onUploadImage: (dataUrl: string, width: number, height: number) => void;
   onExportChange: (payload: InpaintExportPayload) => void;
@@ -44,6 +48,7 @@ export function InpaintCanvas({
   padding,
   invertMask,
   maskFeather,
+  rmbgReady = true,
   onPaddingChange,
   onUploadImage,
   onExportChange,
@@ -64,6 +69,8 @@ export function InpaintCanvas({
   const [naturalSize, setNaturalSize] = useState({ w: 0, h: 0 });
   const [showExpandBar, setShowExpandBar] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [autoMaskBusy, setAutoMaskBusy] = useState(false);
+  const [autoMaskError, setAutoMaskError] = useState<string | null>(null);
   const lastPos = useRef<{ x: number; y: number } | null>(null);
 
   const hasExpansion =
@@ -394,6 +401,7 @@ export function InpaintCanvas({
     img.onload = () => {
       if (cancelled) return;
       loadedImgRef.current = img;
+      setAutoMaskError(null);
       const origW = img.naturalWidth;
       const origH = img.naturalHeight;
       setNaturalSize({ w: origW, h: origH });
@@ -508,8 +516,70 @@ export function InpaintCanvas({
       pushUndo();
       ctx.clearRect(0, 0, s.width, s.height);
     }
+    setAutoMaskError(null);
     renderOverlay(padding, naturalSize.w, naturalSize.h, invertMask);
     emitExport(loadedImgRef.current, padding, invertMask, maskFeather);
+  };
+
+  const applySubjectMask = async () => {
+    if (!imageSrc || autoMaskBusy) return;
+    if (!rmbgReady) {
+      setAutoMaskError(t.rmbgModelMissing);
+      return;
+    }
+    setAutoMaskBusy(true);
+    setAutoMaskError(null);
+    try {
+      let sourceDataUrl = imageSrc;
+      if (!imageSrc.startsWith("data:")) {
+        const blob = await fetch(imageSrc).then((r) => r.blob());
+        sourceDataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error("Failed to read image"));
+          reader.readAsDataURL(blob);
+        });
+      }
+      const maskUrl = await api.removeBackground(sourceDataUrl);
+      const img = loadedImgRef.current;
+      const strokes = strokesCanvasRef.current;
+      if (!img || !strokes) return;
+      const maskImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const m = new Image();
+        m.onload = () => resolve(m);
+        m.onerror = () => reject(new Error("Failed to load generated mask"));
+        m.src = maskUrl;
+      });
+      const origW = img.naturalWidth;
+      const origH = img.naturalHeight;
+      const tmp = document.createElement("canvas");
+      tmp.width = origW;
+      tmp.height = origH;
+      const tctx = tmp.getContext("2d", { willReadFrequently: true });
+      if (!tctx) throw new Error("Canvas not available");
+      tctx.drawImage(maskImg, 0, 0, origW, origH);
+      const md = tctx.getImageData(0, 0, origW, origH).data;
+      const out = tctx.createImageData(origW, origH);
+      for (let i = 0; i < origW * origH; i++) {
+        const luma = md[i * 4];
+        const o = i * 4;
+        out.data[o] = 239;
+        out.data[o + 1] = 68;
+        out.data[o + 2] = 68;
+        out.data[o + 3] = Math.round((luma / 255) * 0.72 * 255);
+      }
+      pushUndo();
+      const ctx = strokes.getContext("2d");
+      if (!ctx) throw new Error("Canvas not available");
+      ctx.clearRect(0, 0, strokes.width, strokes.height);
+      ctx.putImageData(out, padding.left, padding.top);
+      renderOverlay(padding, naturalSize.w, naturalSize.h, invertMask);
+      emitExport(img, padding, invertMask, maskFeather);
+    } catch (e) {
+      setAutoMaskError(String(e));
+    } finally {
+      setAutoMaskBusy(false);
+    }
   };
 
   const getCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -704,6 +774,26 @@ export function InpaintCanvas({
 
           <div className="mx-1 h-4 w-px bg-white/10" />
 
+          <button
+            onClick={() => void applySubjectMask()}
+            disabled={autoMaskBusy}
+            title={!rmbgReady ? t.rmbgModelMissing : t.autoMaskSubject}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              rmbgReady
+                ? "border border-indigo-400/45 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+                : "border border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+            }`}
+          >
+            {autoMaskBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            {autoMaskBusy ? t.autoMaskRunning : t.autoMaskSubject}
+          </button>
+
+          <div className="mx-1 h-4 w-px bg-white/10" />
+
           <span className="text-sm text-zinc-400">{t.brush}</span>
           <input
             type="range"
@@ -787,6 +877,19 @@ export function InpaintCanvas({
           </button>
         </div>
       </div>
+
+      {autoMaskError && (
+        <div className="flex items-center justify-between gap-2 border-b border-red-500/20 bg-red-500/10 px-4 py-1.5 text-xs text-red-300">
+          <span className="min-w-0 break-words">{autoMaskError}</span>
+          <button
+            type="button"
+            onClick={() => setAutoMaskError(null)}
+            className="shrink-0 text-red-300/70 hover:text-red-200"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* Collapsible Outpainting Expansion Bar */}
       {(showExpandBar || hasExpansion) && (

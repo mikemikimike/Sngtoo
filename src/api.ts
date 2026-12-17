@@ -49,6 +49,12 @@ export const api = {
   cancelJob: (jobId: string) => invoke<unknown>("cancel_job", { jobId }),
   refineImage: (req: RefineRequest) =>
     invoke<RefineResponse>("refine_image", { req }),
+  removeBackground: (image: string) =>
+    invoke<string>("remove_background", { image }),
+  generateDepthMap: (image: string) =>
+    invoke<string>("generate_depth_map", { image }),
+  openPreprocessorsFolder: () =>
+    invoke<void>("open_preprocessors_folder"),
   listGallery: () => invoke<GalleryItem[]>("list_gallery"),
   deleteGalleryItem: (filePath: string) =>
     invoke<void>("delete_gallery_item", { filePath }),

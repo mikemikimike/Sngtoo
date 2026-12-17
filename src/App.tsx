@@ -1137,6 +1137,23 @@ export default function App() {
       setProcessedControlUrl(raw);
       return;
     }
+    if (controlPreprocessor === "depth") {
+      let cancelled = false;
+      const timer = setTimeout(() => {
+        api
+          .generateDepthMap(raw)
+          .then((out) => {
+            if (!cancelled) setProcessedControlUrl(out);
+          })
+          .catch(() => {
+            if (!cancelled) setProcessedControlUrl(raw);
+          });
+      }, 150);
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+      };
+    }
     let cancelled = false;
     const timer = setTimeout(() => {
       preprocessControlImage(raw, controlPreprocessor, {
@@ -5263,9 +5280,27 @@ export default function App() {
                                         {t.prepInvertLineart}
                                       </option>
                                       <option value="scribble">{t.prepScribble}</option>
+                                      <option value="depth">{t.prepDepth}</option>
                                     </select>
                                   </div>
                                 </div>
+
+                                {controlPreprocessor === "depth" &&
+                                  catalog &&
+                                  !catalog.preprocessorsReady?.depth && (
+                                    <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-200">
+                                      <span className="min-w-0">
+                                        {t.depthModelMissing}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setShowSettings(true)}
+                                        className="shrink-0 rounded bg-amber-500/25 px-2 py-0.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/40"
+                                      >
+                                        {t.settings}
+                                      </button>
+                                    </div>
+                                  )}
 
                                 {controlPreprocessor === "canny" && (
                                   <div className="grid grid-cols-2 gap-2 rounded-md border border-white/6 bg-black/25 p-2">
@@ -6539,6 +6574,7 @@ export default function App() {
               padding={inpaintPadding}
               invertMask={inpaintInvertMask}
               maskFeather={inpaintMaskFeather}
+              rmbgReady={Boolean(catalog?.preprocessorsReady?.rmbg)}
               onPaddingChange={setInpaintPadding}
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
@@ -7293,6 +7329,7 @@ export default function App() {
         <SettingsModal
           config={config}
           t={t}
+          preprocessorsReady={catalog?.preprocessorsReady}
           appVersion={appVersion}
           updateStatus={updateStatus}
           updateInfo={updateInfo}
