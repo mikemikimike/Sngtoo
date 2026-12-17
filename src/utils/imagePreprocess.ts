@@ -2,7 +2,8 @@ export type ControlPreprocessor =
   | "none"
   | "canny"
   | "invert_lineart"
-  | "scribble";
+  | "scribble"
+  | "depth";
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {

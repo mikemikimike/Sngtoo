@@ -315,6 +315,12 @@ export interface TranslationDict {
   prepCanny: string;
   prepInvertLineart: string;
   prepScribble: string;
+  prepDepth: string;
+  autoMaskSubject: string;
+  autoMaskRunning: string;
+  rmbgModelMissing: string;
+  depthModelMissing: string;
+  depthProcessing: string;
   cannyLow: string;
   cannyHigh: string;
   refImagesTitle: string;
@@ -325,6 +331,12 @@ export interface TranslationDict {
 
   // Settings Modal
   settingsTitle: string;
+  settingsPreprocessors: string;
+  prepRmbg: string;
+  prepDepthName: string;
+  prepInstalled: string;
+  prepDownload: string;
+  prepOpenFolder: string;
   settingsTabGeneral: string;
   settingsTabPaths: string;
   settingsTabEngine: string;
@@ -693,6 +705,12 @@ const en: TranslationDict = {
   prepCanny: "Canny Edge",
   prepInvertLineart: "Invert Lineart (Sketch)",
   prepScribble: "Binary Scribble",
+  prepDepth: "Depth (ONNX)",
+  autoMaskSubject: "Select subject",
+  autoMaskRunning: "Analyzing…",
+  rmbgModelMissing: "RMBG model is not installed. Add it in Settings → Paths.",
+  depthModelMissing: "Depth model is not installed. Add it in Settings → Paths.",
+  depthProcessing: "Generating depth map… Please wait.",
   cannyLow: "Low",
   cannyHigh: "High",
   refImagesTitle: "Reference Images",
@@ -702,6 +720,12 @@ const en: TranslationDict = {
   img2imgNeedInput: "Add a draft image, draw a sketch/pose, enable ControlNet, or add a reference image first.",
 
   settingsTitle: "Settings",
+  settingsPreprocessors: "ONNX Preprocessors",
+  prepRmbg: "Auto background removal",
+  prepDepthName: "Depth map",
+  prepInstalled: "Installed",
+  prepDownload: "Download",
+  prepOpenFolder: "Open folder",
   settingsTabGeneral: "General",
   settingsTabPaths: "Paths",
   settingsTabEngine: "Engine",
@@ -1067,6 +1091,12 @@ const zhTW: TranslationDict = {
   prepCanny: "Canny 邊緣線",
   prepInvertLineart: "反白線稿（適用白底鉛筆草稿）",
   prepScribble: "二值塗鴉（Scribble）",
+  prepDepth: "深度 (ONNX)",
+  autoMaskSubject: "選取主體",
+  autoMaskRunning: "分析中…",
+  rmbgModelMissing: "尚未安裝 RMBG 模型，請至設定 → 路徑安裝。",
+  depthModelMissing: "尚未安裝 Depth 模型，請至設定 → 路徑安裝。",
+  depthProcessing: "正在產生深度圖，請稍候。",
   cannyLow: "低閾值",
   cannyHigh: "高閾值",
   refImagesTitle: "參考圖（Reference Images）",
@@ -1076,6 +1106,12 @@ const zhTW: TranslationDict = {
   img2imgNeedInput: "請先載入草稿圖片、繪製塗鴉／骨架、啟用 ControlNet，或加入參考圖。",
 
   settingsTitle: "設定",
+  settingsPreprocessors: "ONNX 前處理器",
+  prepRmbg: "自動去背",
+  prepDepthName: "深度圖",
+  prepInstalled: "已安裝",
+  prepDownload: "下載",
+  prepOpenFolder: "開啟資料夾",
   settingsTabGeneral: "一般",
   settingsTabPaths: "路徑",
   settingsTabEngine: "引擎",
@@ -1441,6 +1477,12 @@ const ja: TranslationDict = {
   prepCanny: "Canny エッジ抽出",
   prepInvertLineart: "線画反転（白背景スケッチ向け）",
   prepScribble: "二値化スクリブル",
+  prepDepth: "深度 (ONNX)",
+  autoMaskSubject: "被写体を選択",
+  autoMaskRunning: "解析中…",
+  rmbgModelMissing: "RMBG モデルが未インストールです。設定 → パスから追加してください。",
+  depthModelMissing: "Depth モデルが未インストールです。設定 → パスから追加してください。",
+  depthProcessing: "深度マップを生成中です。しばらくお待ちください。",
   cannyLow: "下限",
   cannyHigh: "上限",
   refImagesTitle: "参照画像 (Ref Images)",
@@ -1450,6 +1492,12 @@ const ja: TranslationDict = {
   img2imgNeedInput: "下書き画像、スケッチ／ポーズ、ControlNet、または参照画像を用意してください。",
 
   settingsTitle: "設定",
+  settingsPreprocessors: "ONNX 前処理",
+  prepRmbg: "自動背景除去",
+  prepDepthName: "深度マップ",
+  prepInstalled: "インストール済み",
+  prepDownload: "ダウンロード",
+  prepOpenFolder: "フォルダーを開く",
   settingsTabGeneral: "一般",
   settingsTabPaths: "パス",
   settingsTabEngine: "エンジン",

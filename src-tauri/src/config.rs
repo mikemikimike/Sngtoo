@@ -117,6 +117,10 @@ impl AppConfig {
         PathBuf::from(&self.engine_dir).join("detectors")
     }
 
+    pub fn preprocessors_dir(&self) -> PathBuf {
+        PathBuf::from(&self.engine_dir).join("preprocessors")
+    }
+
     pub fn default_config() -> Self {
         let base = Self::resolve_base_dir();
         let engine_dir = base.join("engine").to_string_lossy().to_string();

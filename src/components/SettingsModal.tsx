@@ -21,6 +21,7 @@ import {
   type LanguageCode,
   type TranslationDict,
 } from "../i18n";
+import { api } from "../api";
 import type { AppConfig } from "../types";
 import {
   applyUiScale,
@@ -45,6 +46,13 @@ export type UpdateStatus =
 interface Props {
   config: AppConfig;
   t: TranslationDict;
+  initialTab?: SettingsTab;
+  preprocessorsReady?: {
+    rmbg: boolean;
+    depth: boolean;
+    dir: string;
+  };
+  onRefreshPreprocessors?: () => void | Promise<void>;
   appVersion: string;
   updateStatus: UpdateStatus;
   updateInfo: UpdateSummary | null;
@@ -56,7 +64,7 @@ interface Props {
   onSave: (config: AppConfig, restart: boolean) => Promise<void>;
 }
 
-type SettingsTab = "general" | "paths" | "engine" | "mcp" | "about";
+export type SettingsTab = "general" | "paths" | "engine" | "mcp" | "about";
 
 const TEMPLATE_TOKENS = [
   "{date}",
@@ -113,6 +121,9 @@ function cleanVersion(v: string): string {
 export function SettingsModal({
   config,
   t,
+  initialTab = "general",
+  preprocessorsReady,
+  onRefreshPreprocessors,
   appVersion,
   updateStatus,
   updateInfo,
@@ -123,7 +134,19 @@ export function SettingsModal({
   onClose,
   onSave,
 }: Props) {
-  const [tab, setTab] = useState<SettingsTab>("general");
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+
+  useEffect(() => {
+    if (tab === "paths") void onRefreshPreprocessors?.();
+  }, [tab, onRefreshPreprocessors]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (tab === "paths") void onRefreshPreprocessors?.();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [tab, onRefreshPreprocessors]);
   const [draft, setDraft] = useState<AppConfig>({
     ...config,
     modelDirs: [...config.modelDirs],
@@ -518,6 +541,73 @@ export function SettingsModal({
             {/* TAB 2: Paths */}
             {tab === "paths" && (
               <div className="space-y-5">
+                <section className="rounded-xl border border-white/8 bg-[#0e1015]">
+                  <div className="border-b border-white/6 px-4 py-3 text-sm font-semibold text-zinc-100">
+                    {t.settingsPreprocessors}
+                  </div>
+                  <div className="divide-y divide-white/6">
+                    {[
+                      {
+                        name: t.prepRmbg,
+                        file: "rmbg.onnx",
+                        model: "RMBG-1.4",
+                        installed: Boolean(preprocessorsReady?.rmbg),
+                        url: "https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model.onnx",
+                      },
+                      {
+                        name: t.prepDepthName,
+                        file: "depth_anything_small.onnx",
+                        model: "Depth Anything Small",
+                        installed: Boolean(preprocessorsReady?.depth),
+                        url: "https://huggingface.co/yuvraj108c/Depth-Anything-Onnx/resolve/main/depth_anything_vits14.onnx",
+                      },
+                    ].map((item) => (
+                      <div
+                        key={item.file}
+                        className="flex items-center gap-3 px-4 py-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm text-zinc-200">
+                            {item.name}
+                          </div>
+                          <div className="mt-0.5 truncate text-xs text-zinc-500">
+                            {item.model} ·{" "}
+                            <span className="font-mono">{item.file}</span>
+                          </div>
+                        </div>
+                        {item.installed ? (
+                          <span className="shrink-0 text-xs text-emerald-300">
+                            {t.prepInstalled}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void api.openExternalUrl(item.url)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/20"
+                          >
+                            <Download className="h-3 w-3" />
+                            {t.prepDownload}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 border-t border-white/6 bg-[#0c0d11] px-4 py-2.5">
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-400">
+                      {preprocessorsReady?.dir ||
+                        `${draft.engineDir}\\preprocessors`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void api.openPreprocessorsFolder()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs text-zinc-300 transition hover:bg-white/10"
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      {t.prepOpenFolder}
+                    </button>
+                  </div>
+                </section>
+
                 <section className="space-y-3 rounded-xl border border-white/8 bg-[#0e1015] p-4">
                   <label className="block text-sm font-semibold text-zinc-100">
                     {t.modelDirsLabel}

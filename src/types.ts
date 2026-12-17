@@ -211,6 +211,11 @@ export interface CatalogResponse {
     face: boolean;
     hand: boolean;
   };
+  preprocessorsReady: {
+    rmbg: boolean;
+    depth: boolean;
+    dir: string;
+  };
 }
 
 export interface LoraSelection {

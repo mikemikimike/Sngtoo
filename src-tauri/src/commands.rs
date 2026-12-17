@@ -40,6 +40,7 @@ pub struct CatalogResponse {
     pub capabilities: Value,
     pub model_status: Value,
     pub detectors_ready: DetectorsReady,
+    pub preprocessors_ready: crate::preprocessors::PreprocessorsStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -261,11 +262,13 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
         .await
         .map_err(|e| e.to_string())?;
 
-    let det_dir = state.config.lock().await.detectors_dir();
+    let cfg = state.config.lock().await.clone();
+    let det_dir = cfg.detectors_dir();
     let detectors_ready = DetectorsReady {
         face: det_dir.join("face_yolov8n.onnx").exists(),
         hand: det_dir.join("hand_yolov8n.onnx").exists(),
     };
+    let preprocessors_ready = crate::preprocessors::status(&cfg);
 
     Ok(CatalogResponse {
         recipes,
@@ -273,6 +276,7 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
         capabilities,
         model_status,
         detectors_ready,
+        preprocessors_ready,
     })
 }
 
@@ -1024,6 +1028,70 @@ pub async fn delete_gallery_item(
         let _ = std::fs::remove_file(&json_path);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn remove_background(
+    state: State<'_, AppState>,
+    image: String,
+) -> Result<String, String> {
+    let cfg = state.config.lock().await.clone();
+    tokio::task::spawn_blocking(move || crate::preprocessors::run_bg_removal(&cfg, &image))
+        .await
+        .map_err(|e| format!("Background removal thread failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn generate_depth_map(
+    state: State<'_, AppState>,
+    image: String,
+) -> Result<String, String> {
+    let cfg = state.config.lock().await.clone();
+    tokio::task::spawn_blocking(move || crate::preprocessors::run_depth_map(&cfg, &image))
+        .await
+        .map_err(|e| format!("Depth map thread failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_preprocessors_status(
+    state: State<'_, AppState>,
+) -> Result<crate::preprocessors::PreprocessorsStatus, String> {
+    let cfg = state.config.lock().await.clone();
+    Ok(crate::preprocessors::status(&cfg))
+}
+
+#[tauri::command]
+pub async fn open_preprocessors_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.config.lock().await.preprocessors_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("Unsupported platform".into())
 }
 
 #[tauri::command]
