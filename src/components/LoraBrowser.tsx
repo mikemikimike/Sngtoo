@@ -336,6 +336,13 @@ export function LoraBrowser({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    setLeftOpen(leftOpenDefault);
+  }, [leftOpenDefault]);
+  useEffect(() => {
+    setRightOpen(rightOpenDefault);
+  }, [rightOpenDefault]);
+
+  useEffect(() => {
     searchRef.current?.focus();
   }, []);
 

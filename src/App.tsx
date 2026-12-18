@@ -3479,8 +3479,8 @@ export default function App() {
     let closing = false;
     win
       .onCloseRequested(async (event) => {
-        if (closing) return;
         event.preventDefault();
+        if (closing) return;
         closing = true;
         try {
           if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
