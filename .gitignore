@@ -5,5 +5,7 @@ outputs/
 cache/
 src-tauri/target/
 sngtoo.json
+sngtoo.session.json
+.sngtoo.session.json.tmp-*
 *.log
 .tauri-keys/

@@ -34,6 +34,7 @@ export interface SngtooDocument {
   clipSkip: number;
   seed: number;
   batchCount: number;
+  previewMode?: string;
   hires: HiresOptions;
   faceFix: DetailerOptions;
   handFix: DetailerOptions;
@@ -87,6 +88,23 @@ export interface AppConfig {
   loraRecent?: LoraRecentEntry[];
   loraCovers?: Record<string, string>;
   civitaiEnabled?: boolean;
+  recentFiles?: string[];
+  sidebarWidth?: number;
+  filmstripCollapsed?: boolean;
+  showMergedPreview?: boolean;
+  loraBrowserLeftOpen?: boolean;
+  loraBrowserRightOpen?: boolean;
+  previewMode?: string;
+}
+
+export interface UiPrefsPatch {
+  recentFiles?: string[];
+  sidebarWidth?: number;
+  filmstripCollapsed?: boolean;
+  showMergedPreview?: boolean;
+  loraBrowserLeftOpen?: boolean;
+  loraBrowserRightOpen?: boolean;
+  previewMode?: string;
 }
 
 export interface CivitaiInfo {

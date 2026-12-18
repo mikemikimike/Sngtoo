@@ -9,7 +9,15 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     watch: {
-      ignored: ["**/src-tauri/**", "**/engine/**", "**/outputs/**"],
+      ignored: [
+        "**/src-tauri/**",
+        "**/engine/**",
+        "**/outputs/**",
+        "**/cache/**",
+        "**/sngtoo.json",
+        "**/sngtoo.session.json",
+        "**/.sngtoo.session.json.tmp-*",
+      ],
     },
   },
 });

@@ -28,7 +28,6 @@ import {
   ListOrdered,
   Loader2,
   Maximize2,
-  Minus,
   Network,
   Paintbrush,
   Plug,
@@ -106,6 +105,7 @@ import {
   type ServerStatus,
   type SmartModelOption,
   type SngtooDocument,
+  type UiPrefsPatch,
 } from "./types";
 
 function formatStatusStage(raw: string): string {
@@ -176,6 +176,7 @@ interface EditorSnapshot {
   clipSkip: number;
   seed: number;
   batchCount: number;
+  previewMode: string;
   hires: HiresOptions;
   faceFix: DetailerOptions;
   handFix: DetailerOptions;
@@ -276,9 +277,7 @@ interface PersistedSession {
 
 const MAX_EDITOR_HISTORY = 100;
 const HISTORY_DEBOUNCE_MS = 350;
-const RECENT_FILES_KEY = "sngtoo.recentFiles";
 const MAX_RECENT_FILES = 6;
-const SESSION_STORAGE_KEY = "sngtoo.session";
 const RESTORED_DIRTY_KEY = "__restored_dirty__";
 const MAX_CLOSED_TABS = 20;
 let nextDocumentTabSeq = 1;
@@ -357,11 +356,8 @@ function isCreateTab(v: unknown): v is CreateTab {
   return v === "prompt" || v === "params" || v === "enhance";
 }
 
-function loadPersistedSession(): PersistedSession | null {
+function parsePersistedSession(parsed: unknown): PersistedSession | null {
   try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
     if (!isPlainObject(parsed) || parsed.version !== 1) return null;
     if (!Array.isArray(parsed.tabs) || parsed.tabs.length === 0) return null;
     const tabs: PersistedSessionTab[] = [];
@@ -463,6 +459,12 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
 
+function normalizePreviewMode(value: unknown, fallback: string): string {
+  return value === "none" || value === "proj" || value === "tae" || value === "vae"
+    ? value
+    : fallback;
+}
+
 const CONTROL_TYPES = [
   { id: "openpose", label: "OpenPose" },
   { id: "scribble", label: "Scribble" },
@@ -510,6 +512,10 @@ export default function App() {
 
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [configLoadDone, setConfigLoadDone] = useState(false);
+  const persistUiPrefs = useCallback((patch: UiPrefsPatch) => {
+    setConfig((prev) => (prev ? { ...prev, ...patch } : prev));
+    void api.updateUiPrefs(patch).catch(() => {});
+  }, []);
   const [serverStatus, setServerStatus] = useState<ServerStatus>({
     state: "starting",
     port: 17860,
@@ -530,23 +536,12 @@ export default function App() {
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [gallerySearch, setGallerySearch] = useState("");
   const [activeItem, setActiveItem] = useState<GalleryItem | null>(null);
-  const [filmstripCollapsed, setFilmstripCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("sngtoo.filmstripCollapsed") === "true";
-    } catch {
-      return false;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("sngtoo.filmstripCollapsed", String(filmstripCollapsed));
-    } catch {
-      // ignore storage errors
-    }
-  }, [filmstripCollapsed]);
+  const [filmstripCollapsed, setFilmstripCollapsed] = useState(false);
   const toggleFilmstrip = useCallback(() => {
-    setFilmstripCollapsed((prev) => !prev);
-  }, []);
+    const next = !filmstripCollapsed;
+    setFilmstripCollapsed(next);
+    persistUiPrefs({ filmstripCollapsed: next });
+  }, [filmstripCollapsed, persistUiPrefs]);
 
   // Model & Components
   const [selectedModelKey, setSelectedModelKey] = useState<string>("");
@@ -564,23 +559,12 @@ export default function App() {
     ),
   ]);
   const [layerJoiner, setLayerJoiner] = useState<PromptLayerJoiner>("comma");
-  const [showMergedPreview, setShowMergedPreview] = useState(() => {
-    try {
-      return localStorage.getItem("sngtoo.showMergedPreview") !== "false";
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        "sngtoo.showMergedPreview",
-        String(showMergedPreview)
-      );
-    } catch {
-      // ignore storage errors
-    }
-  }, [showMergedPreview]);
+  const [showMergedPreview, setShowMergedPreview] = useState(true);
+  const toggleMergedPreview = useCallback(() => {
+    const next = !showMergedPreview;
+    setShowMergedPreview(next);
+    persistUiPrefs({ showMergedPreview: next });
+  }, [showMergedPreview, persistUiPrefs]);
   const [activeLayerSection, setActiveLayerSection] = useState<
     "positive" | "negative"
   >("positive");
@@ -609,24 +593,7 @@ export default function App() {
   const [clipSkip, setClipSkip] = useState(-1);
   const [seed, setSeed] = useState(-1);
   const [batchCount, setBatchCount] = useState(1);
-  const [previewMode, setPreviewMode] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem("sngtoo.previewMode");
-      if (saved === "none" || saved === "proj" || saved === "tae" || saved === "vae") {
-        return saved;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return "proj";
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("sngtoo.previewMode", previewMode);
-    } catch {
-      // ignore storage errors
-    }
-  }, [previewMode]);
+  const [previewMode, setPreviewMode] = useState("proj");
   const [vaeTiling, setVaeTiling] = useState(false);
   const [circularMode, setCircularMode] = useState<CircularMode>("none");
 
@@ -865,45 +832,25 @@ export default function App() {
   const [savingDoc, setSavingDoc] = useState(false);
   const savingDocRef = useRef(false);
   const pendingSessionRef = useRef<PersistedSession | null>(null);
-  const sessionLoadedRef = useRef(false);
-  if (!sessionLoadedRef.current) {
-    sessionLoadedRef.current = true;
-    pendingSessionRef.current = loadPersistedSession();
-  }
+  const [sessionLoadDone, setSessionLoadDone] = useState(false);
   const sessionRestoreStartedRef = useRef(false);
   const [sessionRestoreDone, setSessionRestoreDone] = useState(false);
   const sessionRestoreDoneRef = useRef(false);
   sessionRestoreDoneRef.current = sessionRestoreDone;
   const sessionPersistBlockedRef = useRef(false);
-  const [recentFiles, setRecentFiles] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(RECENT_FILES_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return parsed.filter((x): x is string => typeof x === "string");
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return [];
-  });
-  const pushRecentFile = useCallback((path: string) => {
-    setRecentFiles((prev) => {
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const pushRecentFile = useCallback(
+    (path: string) => {
       const norm = path.toLowerCase();
-      const next = [path, ...prev.filter((p) => p.toLowerCase() !== norm)].slice(
-        0,
-        MAX_RECENT_FILES
-      );
-      try {
-        localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  }, []);
+      const next = [
+        path,
+        ...recentFiles.filter((p) => p.toLowerCase() !== norm),
+      ].slice(0, MAX_RECENT_FILES);
+      setRecentFiles(next);
+      persistUiPrefs({ recentFiles: next });
+    },
+    [recentFiles, persistUiPrefs]
+  );
   const bootBaselinePendingRef = useRef(false);
   const initialCatalogLoadRef = useRef(true);
   const isApplyingHistoryRef = useRef(false);
@@ -942,17 +889,7 @@ export default function App() {
     );
     return Math.round(Math.min(maxW, Math.max(MIN_SIDEBAR_WIDTH, w)));
   }, []);
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem("sngtoo.sidebarWidth"));
-      if (Number.isFinite(saved) && saved >= MIN_SIDEBAR_WIDTH) {
-        return Math.min(saved, Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - 72 - MIN_PREVIEW_WIDTH));
-      }
-    } catch {
-      // ignore
-    }
-    return DEFAULT_SIDEBAR_WIDTH;
-  });
+  const [sidebarWidth, setSidebarWidth] = useState<number>(DEFAULT_SIDEBAR_WIDTH);
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [applyNotice, setApplyNotice] = useState<{
     text: string;
@@ -1033,11 +970,7 @@ export default function App() {
         setResizingSidebar(false);
         document.body.style.cursor = "";
         document.body.style.userSelect = "";
-        try {
-          localStorage.setItem("sngtoo.sidebarWidth", String(latest));
-        } catch {
-          // ignore
-        }
+        persistUiPrefs({ sidebarWidth: latest });
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
@@ -1046,7 +979,7 @@ export default function App() {
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onUp);
     },
-    [clampSidebarWidth, sidebarWidth]
+    [clampSidebarWidth, persistUiPrefs, sidebarWidth]
   );
 
   // Track window maximized state for the custom title bar restore/maximize icon.
@@ -1380,8 +1313,89 @@ export default function App() {
             bootBaselinePendingRef.current = true;
           }
         }
-        setConfig(c);
-        setVaeTiling(Boolean(c.vaeTiling));
+        // One-time migration/cleanup of legacy localStorage keys. New data is
+        // only stored in sngtoo.json / sngtoo.session.json.
+        const legacyPatch: UiPrefsPatch = {};
+        let hasLegacyPatch = false;
+        const takeLegacy = (key: string): string | null => {
+          const value = localStorage.getItem(key);
+          if (value !== null) localStorage.removeItem(key);
+          return value;
+        };
+        try {
+          const rawRecent = takeLegacy("sngtoo.recentFiles");
+          if (rawRecent !== null) {
+            try {
+              const parsedRecent: unknown = JSON.parse(rawRecent);
+              if (Array.isArray(parsedRecent)) {
+                legacyPatch.recentFiles = parsedRecent.filter(
+                  (x): x is string => typeof x === "string"
+                );
+                hasLegacyPatch = true;
+              }
+            } catch {
+              // ignore malformed legacy value
+            }
+          }
+          const rawSidebar = takeLegacy("sngtoo.sidebarWidth");
+          if (rawSidebar !== null) {
+            const parsedWidth = Number(rawSidebar);
+            if (
+              Number.isFinite(parsedWidth) &&
+              parsedWidth >= MIN_SIDEBAR_WIDTH
+            ) {
+              legacyPatch.sidebarWidth = parsedWidth;
+              hasLegacyPatch = true;
+            }
+          }
+          const rawFilmstrip = takeLegacy("sngtoo.filmstripCollapsed");
+          if (rawFilmstrip !== null) {
+            legacyPatch.filmstripCollapsed = rawFilmstrip === "true";
+            hasLegacyPatch = true;
+          }
+          const rawMerged = takeLegacy("sngtoo.showMergedPreview");
+          if (rawMerged !== null) {
+            legacyPatch.showMergedPreview = rawMerged !== "false";
+            hasLegacyPatch = true;
+          }
+          const rawLoraLeft = takeLegacy("sngtoo.loraBrowser.leftOpen");
+          if (rawLoraLeft !== null) {
+            legacyPatch.loraBrowserLeftOpen = rawLoraLeft === "1";
+            hasLegacyPatch = true;
+          }
+          const rawLoraRight = takeLegacy("sngtoo.loraBrowser.rightOpen");
+          if (rawLoraRight !== null) {
+            legacyPatch.loraBrowserRightOpen = rawLoraRight === "1";
+            hasLegacyPatch = true;
+          }
+          const rawPreview = takeLegacy("sngtoo.previewMode");
+          if (rawPreview !== null) {
+            const normalizedPreview = normalizePreviewMode(rawPreview, "proj");
+            legacyPatch.previewMode = normalizedPreview;
+            hasLegacyPatch = true;
+            setPreviewMode(normalizedPreview);
+          } else {
+            setPreviewMode(normalizePreviewMode(c.previewMode, "proj"));
+          }
+        } catch {
+          // ignore storage errors
+        }
+        const mergedConfig = hasLegacyPatch ? { ...c, ...legacyPatch } : c;
+        if (hasLegacyPatch) {
+          void api.updateUiPrefs(legacyPatch).catch(() => {});
+        }
+        setConfig(mergedConfig);
+        setVaeTiling(Boolean(mergedConfig.vaeTiling));
+        setRecentFiles(mergedConfig.recentFiles ?? []);
+        setFilmstripCollapsed(Boolean(mergedConfig.filmstripCollapsed));
+        setShowMergedPreview(mergedConfig.showMergedPreview !== false);
+        if (
+          typeof mergedConfig.sidebarWidth === "number" &&
+          Number.isFinite(mergedConfig.sidebarWidth) &&
+          mergedConfig.sidebarWidth >= MIN_SIDEBAR_WIDTH
+        ) {
+          setSidebarWidth(clampSidebarWidth(mergedConfig.sidebarWidth));
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -2095,6 +2109,7 @@ export default function App() {
       clipSkip,
       seed,
       batchCount,
+      previewMode,
       hires,
       faceFix,
       handFix,
@@ -2131,6 +2146,7 @@ export default function App() {
       clipSkip,
       seed,
       batchCount,
+      previewMode,
       hires,
       faceFix,
       handFix,
@@ -2211,6 +2227,7 @@ export default function App() {
     setClipSkip(snap.clipSkip);
     setSeed(snap.seed);
     setBatchCount(snap.batchCount);
+    setPreviewMode((prev) => normalizePreviewMode(snap.previewMode, prev));
     setHires(snap.hires);
     setFaceFix(snap.faceFix);
     setHandFix(snap.handFix);
@@ -2552,6 +2569,7 @@ export default function App() {
       clipSkip: snap.clipSkip,
       seed: snap.seed,
       batchCount: snap.batchCount,
+      previewMode: snap.previewMode,
       hires: { ...snap.hires },
       faceFix: { ...snap.faceFix },
       handFix: { ...snap.handFix },
@@ -2815,6 +2833,7 @@ export default function App() {
             typeof d.batchCount === "number" && d.batchCount >= 1
               ? d.batchCount
               : 1,
+          previewMode: normalizePreviewMode(d.previewMode, cur.previewMode),
           hires: nextHires,
           faceFix: nextFaceFix,
           handFix: nextHandFix,
@@ -3350,7 +3369,45 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!catalog || !configLoadDone || sessionRestoreStartedRef.current) return;
+    let alive = true;
+    api
+      .readSession()
+      .then(async (raw) => {
+        if (!alive) return;
+        let parsed = parsePersistedSession(raw);
+        // One-time migration/cleanup of the legacy localStorage session.
+        try {
+          const legacy = localStorage.getItem("sngtoo.session");
+          if (legacy !== null) {
+            localStorage.removeItem("sngtoo.session");
+            if (!parsed) {
+              parsed = parsePersistedSession(JSON.parse(legacy));
+              if (parsed) await api.writeSession(parsed);
+            }
+          }
+        } catch {
+          // ignore malformed legacy session
+        }
+        if (alive) pendingSessionRef.current = parsed;
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setSessionLoadDone(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      !catalog ||
+      !configLoadDone ||
+      !sessionLoadDone ||
+      sessionRestoreStartedRef.current
+    ) {
+      return;
+    }
     sessionRestoreStartedRef.current = true;
     const pending = pendingSessionRef.current;
     pendingSessionRef.current = null;
@@ -3363,7 +3420,7 @@ export default function App() {
         setSessionRestoreDone(true);
       }
     })();
-  }, [catalog, configLoadDone, config, restoreSession]);
+  }, [catalog, configLoadDone, sessionLoadDone, config, restoreSession]);
 
   const buildPersistedSession = useCallback((): PersistedSession => {
     const activeId = activeTabIdRef.current;
@@ -3398,14 +3455,7 @@ export default function App() {
 
   const persistSession = useCallback(() => {
     if (sessionPersistBlockedRef.current) return;
-    try {
-      localStorage.setItem(
-        SESSION_STORAGE_KEY,
-        JSON.stringify(buildPersistedSession())
-      );
-    } catch {
-      // ignore storage quota errors
-    }
+    void api.writeSession(buildPersistedSession()).catch(() => {});
   }, [buildPersistedSession]);
 
   useEffect(() => {
@@ -3423,12 +3473,34 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    const onUnload = () => {
-      if (sessionRestoreDoneRef.current) persistSession();
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    let closing = false;
+    win
+      .onCloseRequested(async (event) => {
+        event.preventDefault();
+        if (closing) return;
+        closing = true;
+        try {
+          if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
+            await api.writeSession(buildPersistedSession());
+          }
+        } catch {
+          // ignore save errors on close
+        }
+        if (!disposed) await win.destroy();
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
     };
-    window.addEventListener("beforeunload", onUnload);
-    return () => window.removeEventListener("beforeunload", onUnload);
-  }, [persistSession]);
+  }, [buildPersistedSession]);
 
   // Open a .sngtoo file passed via OS launch argument once catalog is ready
   useEffect(() => {
@@ -4254,14 +4326,6 @@ export default function App() {
         <div className="flex h-full items-center border-l border-white/8">
           <button
             type="button"
-            onClick={() => getCurrentWindow().minimize()}
-            aria-label="Minimize"
-            className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
             onClick={() => getCurrentWindow().toggleMaximize()}
             aria-label={isMaximized ? "Restore" : "Maximize"}
             className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
@@ -5046,7 +5110,7 @@ export default function App() {
                       <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-zinc-400">
                         <button
                           type="button"
-                          onClick={() => setShowMergedPreview((v) => !v)}
+                          onClick={toggleMergedPreview}
                           aria-expanded={showMergedPreview}
                           className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition hover:text-zinc-200"
                         >
@@ -5077,7 +5141,7 @@ export default function App() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => setShowMergedPreview((v) => !v)}
+                          onClick={toggleMergedPreview}
                           aria-label={t.promptLayersMergedPreview}
                           className="rounded p-0.5 text-zinc-500 transition hover:text-zinc-200"
                         >
@@ -5183,13 +5247,7 @@ export default function App() {
                   {/* LoRAs */}
                   <div className="rounded-lg border border-white/8 bg-[#0c0d11]/70 p-2.5">
                     <div className="flex items-center justify-between">
-                      <button
-                        onClick={() => {
-                          setShowLoraBrowser(true);
-                          if (loraEntries.length === 0) void loadLoraIndex(false);
-                        }}
-                        className="flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white"
-                      >
+                      <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
                         <Layers className="h-3.5 w-3.5 text-indigo-400" />
                         {t.loras}
                         {selectedLoras.length > 0 && (
@@ -5197,11 +5255,11 @@ export default function App() {
                             {selectedLoras.length}
                           </span>
                         )}
-                      </button>
+                      </span>
                       {selectedLoras.length > 0 && (
                         <button
                           onClick={() => setSelectedLoras([])}
-                          className="text-sm text-zinc-500 hover:text-zinc-300"
+                          className="text-xs text-zinc-500 hover:text-zinc-300"
                         >
                           {t.clear}
                         </button>
@@ -5225,53 +5283,31 @@ export default function App() {
                           return (
                             <div
                               key={l.path}
-                              className={`rounded-md border px-2 py-1.5 ${
+                              className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 ${
                                 missing
                                   ? "border-red-500/30 bg-red-500/5"
                                   : "border-white/6 bg-[#151821]"
                               }`}
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <span
-                                  className={`flex min-w-0 items-center gap-1 truncate text-sm ${
-                                    missing
-                                      ? "text-red-300 line-through"
-                                      : "text-zinc-200"
-                                  }`}
-                                  title={
-                                    missing
-                                      ? `${l.path} — ${t.loraMissingHint}`
-                                      : l.path
-                                  }
-                                >
-                                  {missing && (
-                                    <span className="shrink-0 text-red-400 no-underline">
-                                      ⚠
-                                    </span>
-                                  )}
-                                  <span className="truncate">{displayName}</span>
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <LoraWeightInput
-                                    value={l.multiplier}
-                                    onChange={(nextVal) =>
-                                      setSelectedLoras((prev) =>
-                                        prev.map((x) =>
-                                          x.path === l.path
-                                            ? { ...x, multiplier: nextVal }
-                                            : x
-                                        )
-                                      )
-                                    }
-                                  />
-                                  <button
-                                    onClick={() => toggleLora(l.path)}
-                                    className="text-zinc-500 hover:text-red-400"
-                                  >
-                                    <X className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              </div>
+                              <span
+                                className={`flex min-w-0 flex-1 items-center gap-1 truncate text-xs font-semibold ${
+                                  missing
+                                    ? "text-red-300 line-through"
+                                    : "text-zinc-200"
+                                }`}
+                                title={
+                                  missing
+                                    ? `${l.path} — ${t.loraMissingHint}`
+                                    : l.path
+                                }
+                              >
+                                {missing && (
+                                  <span className="shrink-0 text-red-400 no-underline">
+                                    ⚠
+                                  </span>
+                                )}
+                                <span className="truncate">{displayName}</span>
+                              </span>
                               <input
                                 type="range"
                                 min={-1.5}
@@ -5287,8 +5323,27 @@ export default function App() {
                                     )
                                   )
                                 }
-                                className="mt-1 h-1 w-full cursor-pointer"
+                                className="h-1 w-16 shrink-0 cursor-pointer"
                               />
+                              <LoraWeightInput
+                                value={l.multiplier}
+                                onChange={(nextVal) =>
+                                  setSelectedLoras((prev) =>
+                                    prev.map((x) =>
+                                      x.path === l.path
+                                        ? { ...x, multiplier: nextVal }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="w-12 shrink-0 rounded border border-white/8 bg-[#0c0d11] px-1 py-0.5 text-right font-mono text-2xs text-indigo-300 outline-none focus:border-indigo-400/60"
+                              />
+                              <button
+                                onClick={() => toggleLora(l.path)}
+                                className="shrink-0 text-zinc-500 hover:text-red-400"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
                             </div>
                           );
                         })}
@@ -5925,7 +5980,11 @@ export default function App() {
                         </span>
                         <select
                           value={previewMode}
-                          onChange={(e) => setPreviewMode(e.target.value)}
+                          onChange={(e) => {
+                            const next = normalizePreviewMode(e.target.value, "proj");
+                            setPreviewMode(next);
+                            persistUiPrefs({ previewMode: next });
+                          }}
                           className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none"
                         >
                           <option value="proj">{t.previewProj}</option>
@@ -6641,11 +6700,7 @@ export default function App() {
             onDoubleClick={() => {
               const next = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
               setSidebarWidth(next);
-              try {
-                localStorage.setItem("sngtoo.sidebarWidth", String(next));
-              } catch {
-                // ignore
-              }
+              persistUiPrefs({ sidebarWidth: next });
             }}
             className="group relative flex w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center bg-[#0a0b0e]"
           >
@@ -7565,17 +7620,15 @@ export default function App() {
           currentModelLabel={currentModel?.label}
           civitaiEnabled={civitaiEnabled}
           selectedLoras={selectedLoras}
+          leftOpenDefault={config?.loraBrowserLeftOpen !== false}
+          rightOpenDefault={config?.loraBrowserRightOpen !== false}
+          onPanelPrefsChange={(leftOpen, rightOpen) =>
+            persistUiPrefs({
+              loraBrowserLeftOpen: leftOpen,
+              loraBrowserRightOpen: rightOpen,
+            })
+          }
           onToggle={toggleLora}
-          onWeightChange={(path, value) =>
-            setSelectedLoras((prev) =>
-              prev.map((x) =>
-                x.path === path ? { ...x, multiplier: value } : x
-              )
-            )
-          }
-          onRemove={(path) =>
-            setSelectedLoras((prev) => prev.filter((x) => x.path !== path))
-          }
           onInsertTrigger={insertLoraTrigger}
           onFavoriteChange={handleLoraFavorite}
           onRefresh={() => void loadLoraIndex(true)}

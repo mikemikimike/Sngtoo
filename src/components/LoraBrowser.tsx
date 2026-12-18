@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   ExternalLink,
   Grid2x2,
   List,
@@ -22,7 +23,6 @@ import {
   fetchCivitaiInfo,
   getCachedCivitai,
 } from "../utils/civitai";
-import { LoraWeightInput } from "./LoraWeightInput";
 
 interface Props {
   t: TranslationDict;
@@ -34,9 +34,10 @@ interface Props {
   currentModelLabel?: string;
   civitaiEnabled?: boolean;
   selectedLoras: LoraSelection[];
+  leftOpenDefault?: boolean;
+  rightOpenDefault?: boolean;
+  onPanelPrefsChange?: (leftOpen: boolean, rightOpen: boolean) => void;
   onToggle: (path: string) => void;
-  onWeightChange: (path: string, value: number) => void;
-  onRemove: (path: string) => void;
   onInsertTrigger: (trigger: string) => void;
   onFavoriteChange: (path: string, favorite: boolean) => void;
   onRefresh: () => void;
@@ -191,12 +192,14 @@ function LoraThumb({
   entry,
   rounded = "rounded-lg",
   large = false,
+  selected = false,
   civitaiEnabled = false,
   children,
 }: {
   entry: LoraIndexEntry;
   rounded?: string;
   large?: boolean;
+  selected?: boolean;
   civitaiEnabled?: boolean;
   children?: React.ReactNode;
 }) {
@@ -287,21 +290,15 @@ function LoraThumb({
           </div>
         </>
       )}
+      {selected && (
+        <>
+          <div className="pointer-events-none absolute inset-0 bg-indigo-500/15" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-indigo-950/75 via-indigo-950/10 to-transparent shadow-[inset_0_0_0_2px_rgba(199,210,254,0.75)]" />
+        </>
+      )}
       {children}
     </div>
   );
-}
-
-const LEFT_PREF_KEY = "sngtoo.loraBrowser.leftOpen";
-const RIGHT_PREF_KEY = "sngtoo.loraBrowser.rightOpen";
-
-function readPref(key: string): boolean {
-  try {
-    const v = localStorage.getItem(key);
-    return v === null ? true : v === "1";
-  } catch {
-    return true;
-  }
 }
 
 export function LoraBrowser({
@@ -314,9 +311,10 @@ export function LoraBrowser({
   currentModelLabel,
   civitaiEnabled = false,
   selectedLoras,
+  leftOpenDefault = true,
+  rightOpenDefault = true,
+  onPanelPrefsChange,
   onToggle,
-  onWeightChange,
-  onRemove,
   onInsertTrigger,
   onFavoriteChange,
   onRefresh,
@@ -333,24 +331,16 @@ export function LoraBrowser({
   );
   const [view, setView] = useState<"grid" | "list">("grid");
   const [detailPath, setDetailPath] = useState<string | null>(null);
-  const [leftOpen, setLeftOpen] = useState(() => readPref(LEFT_PREF_KEY));
-  const [rightOpen, setRightOpen] = useState(() => readPref(RIGHT_PREF_KEY));
+  const [leftOpen, setLeftOpen] = useState(leftOpenDefault);
+  const [rightOpen, setRightOpen] = useState(rightOpenDefault);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(LEFT_PREF_KEY, leftOpen ? "1" : "0");
-    } catch {
-      // ignore storage errors
-    }
-  }, [leftOpen]);
+    setLeftOpen(leftOpenDefault);
+  }, [leftOpenDefault]);
   useEffect(() => {
-    try {
-      localStorage.setItem(RIGHT_PREF_KEY, rightOpen ? "1" : "0");
-    } catch {
-      // ignore storage errors
-    }
-  }, [rightOpen]);
+    setRightOpen(rightOpenDefault);
+  }, [rightOpenDefault]);
 
   useEffect(() => {
     searchRef.current?.focus();
@@ -465,18 +455,6 @@ export function LoraBrowser({
       : activeCivitai?.trainedWords ?? []
     : [];
 
-  const selectedItems = useMemo(() => {
-    return selectedLoras.map((l) => {
-      const entry = entryByPath.get(l.path);
-      return {
-        selection: l,
-        entry,
-        name: entry?.name ?? l.path.split(/[\\/]/).pop()?.replace(/\.safetensors$/i, "") ?? l.path,
-        missing: entry ? entry.missing : false,
-      };
-    });
-  }, [selectedLoras, entryByPath]);
-
   const handleCardClick = (entry: LoraIndexEntry) => {
     setDetailPath(entry.path);
     if (!entry.missing) onToggle(entry.path);
@@ -495,9 +473,13 @@ export function LoraBrowser({
         <div className="flex shrink-0 items-center gap-2 border-b border-white/8 px-4 py-2.5">
           <button
             type="button"
-            onClick={() => setLeftOpen((v) => !v)}
+            onClick={() => {
+              const next = !leftOpen;
+              setLeftOpen(next);
+              onPanelPrefsChange?.(next, rightOpen);
+            }}
             title={t.loraShowLeft}
-            className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-white"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-zinc-400 transition hover:bg-white/5 hover:text-white"
           >
             {leftOpen ? (
               <PanelLeftClose className="h-4 w-4" />
@@ -518,60 +500,66 @@ export function LoraBrowser({
             </span>
           )}
           <div className="flex-1" />
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            title={t.loraRescan}
-            className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-white disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-          <div className="inline-flex overflow-hidden rounded-md border border-white/10">
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              title={t.loraGrid}
-              onClick={() => setView("grid")}
-              className={`px-2 py-1 ${
-                view === "grid"
-                  ? "bg-indigo-500/25 text-indigo-200"
-                  : "bg-white/[0.02] text-zinc-400 hover:text-zinc-200"
-              }`}
+              onClick={onRefresh}
+              disabled={loading}
+              title={t.loraRescan}
+              className="grid h-7 w-7 place-items-center rounded-md text-zinc-400 transition hover:bg-white/5 hover:text-white disabled:opacity-50"
             >
-              <Grid2x2 className="h-3.5 w-3.5" />
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            </button>
+            <div className="inline-flex h-7 overflow-hidden rounded-md border border-white/10">
+              <button
+                type="button"
+                title={t.loraGrid}
+                onClick={() => setView("grid")}
+                className={`grid h-full w-7 place-items-center transition ${
+                  view === "grid"
+                    ? "bg-indigo-500/25 text-indigo-200"
+                    : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                }`}
+              >
+                <Grid2x2 className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                title={t.loraList}
+                onClick={() => setView("list")}
+                className={`grid h-full w-7 place-items-center transition ${
+                  view === "list"
+                    ? "bg-indigo-500/25 text-indigo-200"
+                    : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                }`}
+              >
+                <List className="h-4 w-4" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !rightOpen;
+                setRightOpen(next);
+                onPanelPrefsChange?.(leftOpen, next);
+              }}
+              title={t.loraShowRight}
+              className="grid h-7 w-7 place-items-center rounded-md text-zinc-400 transition hover:bg-white/5 hover:text-white"
+            >
+              {rightOpen ? (
+                <PanelRightClose className="h-4 w-4" />
+              ) : (
+                <PanelRightOpen className="h-4 w-4" />
+              )}
             </button>
             <button
               type="button"
-              title={t.loraList}
-              onClick={() => setView("list")}
-              className={`px-2 py-1 ${
-                view === "list"
-                  ? "bg-indigo-500/25 text-indigo-200"
-                  : "bg-white/[0.02] text-zinc-400 hover:text-zinc-200"
-              }`}
+              onClick={onClose}
+              className="grid h-7 w-7 place-items-center rounded-md text-zinc-400 transition hover:bg-white/5 hover:text-white"
             >
-              <List className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setRightOpen((v) => !v)}
-            title={t.loraShowRight}
-            className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-white"
-          >
-            {rightOpen ? (
-              <PanelRightClose className="h-4 w-4" />
-            ) : (
-              <PanelRightOpen className="h-4 w-4" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
         {/* Body */}
@@ -732,7 +720,6 @@ export function LoraBrowser({
                           onFavoriteChange(entry.path, !entry.favorite)
                         }
                         onTrigger={onInsertTrigger}
-                        onWeight={(v) => onWeightChange(entry.path, v)}
                       />
                     );
                   })}
@@ -753,7 +740,6 @@ export function LoraBrowser({
                         onStar={() =>
                           onFavoriteChange(entry.path, !entry.favorite)
                         }
-                        onWeight={(v) => onWeightChange(entry.path, v)}
                       />
                     );
                   })}
@@ -767,12 +753,28 @@ export function LoraBrowser({
             <aside className="flex w-56 shrink-0 flex-col gap-2.5 overflow-y-auto border-l border-white/8 bg-[#0c0d11]/40 p-3">
               {activeEntry ? (
                 <>
-                  <LoraThumb
-                    entry={activeEntry}
-                    large
-                    rounded="rounded-lg"
-                    civitaiEnabled={civitaiEnabled}
-                  />
+                  <div
+                    className={
+                      activeSelection
+                        ? "rounded-lg ring-2 ring-indigo-400/70 ring-offset-2 ring-offset-[#15171d]"
+                        : ""
+                    }
+                  >
+                    <LoraThumb
+                      entry={activeEntry}
+                      large
+                      rounded="rounded-lg"
+                      selected={Boolean(activeSelection)}
+                      civitaiEnabled={civitaiEnabled}
+                    >
+                      {activeSelection && (
+                        <span className="absolute top-2 left-2 z-10 flex h-6 items-center gap-1 rounded-md border border-white bg-indigo-500 px-2 text-2xs font-bold text-white shadow-[0_2px_10px_rgba(49,46,129,0.85)]">
+                          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                          {t.loraSelected}
+                        </span>
+                      )}
+                    </LoraThumb>
+                  </div>
                   <div>
                     <div className="text-sm font-semibold break-words text-white">
                       {activeEntry.name}
@@ -874,57 +876,17 @@ export function LoraBrowser({
                     )}
                   </div>
                   {!activeEntry.missing && (
-                    <>
-                      <div className="rounded-lg border border-white/8 bg-[#101218] p-2">
-                        <div className="mb-1 flex items-center justify-between text-2xs text-zinc-500">
-                          <span>{t.loraWeight}</span>
-                          <span className="font-mono text-indigo-300">
-                            {(activeSelection?.multiplier ?? 0.8).toFixed(2)}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-1}
-                          max={2}
-                          step={0.05}
-                          value={activeSelection?.multiplier ?? 0.8}
-                          onChange={(e) => {
-                            const next = Number(e.target.value);
-                            if (activeSelection) {
-                              onWeightChange(activeEntry.path, next);
-                            } else {
-                              onToggle(activeEntry.path);
-                              onWeightChange(activeEntry.path, next);
-                            }
-                          }}
-                          className="h-1 w-full cursor-pointer"
-                        />
-                        <div className="mt-1.5 flex items-center justify-end">
-                          <LoraWeightInput
-                            value={activeSelection?.multiplier ?? 0.8}
-                            onChange={(next) => {
-                              if (activeSelection) {
-                                onWeightChange(activeEntry.path, next);
-                              } else {
-                                onToggle(activeEntry.path);
-                                onWeightChange(activeEntry.path, next);
-                              }
-                            }}
-                          />
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onToggle(activeEntry.path)}
-                        className={`w-full rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                          activeSelection
-                            ? "border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10"
-                            : "bg-indigo-500 text-white hover:bg-indigo-400"
-                        }`}
-                      >
-                        {activeSelection ? t.loraRemove : `+ ${t.loraAdd}`}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => onToggle(activeEntry.path)}
+                      className={`w-full rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                        activeSelection
+                          ? "border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10"
+                          : "bg-indigo-500 text-white hover:bg-indigo-400"
+                      }`}
+                    >
+                      {activeSelection ? t.loraRemove : `+ ${t.loraAdd}`}
+                    </button>
                   )}
                 </>
               ) : (
@@ -937,37 +899,7 @@ export function LoraBrowser({
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-white/8 bg-[#101218] px-3 py-2">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <span className="text-2xs whitespace-nowrap text-zinc-400">
-              {t.loraSelected}{" "}
-              <b className="text-indigo-200">{selectedItems.length}</b>
-            </span>
-            {selectedItems.map(({ selection, name, missing }) => (
-              <span
-                key={selection.path}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-2xs ${
-                  missing
-                    ? "border-red-400/40 bg-red-500/10 text-red-300"
-                    : "border-indigo-400/35 bg-indigo-500/15 text-indigo-200"
-                }`}
-                title={missing ? t.loraMissingHint : selection.path}
-              >
-                {missing && <AlertTriangle className="h-3 w-3" />}
-                <span className={missing ? "line-through" : ""}>{name}</span>
-                <b className="font-mono font-normal text-indigo-300">
-                  {selection.multiplier.toFixed(2)}
-                </b>
-                <button
-                  type="button"
-                  onClick={() => onRemove(selection.path)}
-                  className="text-indigo-300 hover:text-white"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
-          </div>
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/8 bg-[#101218] px-3 py-2">
           <button
             type="button"
             onClick={onClose}
@@ -1077,7 +1009,6 @@ function LoraCard({
   onCardClick,
   onStar,
   onTrigger,
-  onWeight,
 }: {
   entry: LoraIndexEntry;
   t: TranslationDict;
@@ -1087,34 +1018,34 @@ function LoraCard({
   onCardClick: () => void;
   onStar: () => void;
   onTrigger: (trigger: string) => void;
-  onWeight: (value: number) => void;
 }) {
   return (
     <div
       onClick={onCardClick}
       className={`group cursor-pointer rounded-lg border p-1 transition ${
         selected
-          ? "border-indigo-400/55 bg-indigo-500/10"
+          ? "border-indigo-300 bg-indigo-500/20 ring-2 ring-indigo-400/70 shadow-[0_0_0_4px_rgba(99,102,241,0.22),0_10px_24px_-8px_rgba(79,70,229,0.75)]"
           : "border-transparent bg-white/[0.025] hover:bg-white/[0.06]"
-      } ${active ? "ring-1 ring-white/20" : ""} ${
+      } ${active && !selected ? "ring-1 ring-white/20" : ""} ${
         entry.missing ? "opacity-80" : ""
       }`}
     >
-      <LoraThumb entry={entry} civitaiEnabled={civitaiEnabled}>
+      <LoraThumb entry={entry} selected={!!selected} civitaiEnabled={civitaiEnabled}>
         <StarButton entry={entry} onStar={onStar} />
         <span
-          className={`absolute top-1.5 left-1.5 z-10 grid h-5 w-5 place-items-center rounded-md border text-2xs font-bold ${
+          className={`absolute top-1.5 left-1.5 z-10 flex h-5 items-center justify-center rounded-md border text-2xs font-bold ${
             selected
-              ? "border-indigo-400 bg-indigo-500 text-white"
-              : "border-white/25 bg-black/50 text-transparent"
+              ? "gap-1 border-white bg-indigo-500 px-1.5 text-white shadow-[0_2px_10px_rgba(49,46,129,0.85)]"
+              : "w-5 border-white/25 bg-black/50 text-transparent"
           }`}
         >
-          ✓
+          <Check className="h-3 w-3" strokeWidth={3} />
+          {selected && <span>{t.loraSelected}</span>}
         </span>
         <span
-          className={`absolute bottom-1.5 left-1.5 z-10 rounded-full bg-black/60 px-1.5 py-0.5 text-2xs font-semibold backdrop-blur-sm ${
-            entry.missing ? "text-red-300" : baseTagClass(entry.baseModel)
-          }`}
+          className={`absolute bottom-1.5 left-1.5 z-10 rounded-full px-1.5 py-0.5 text-2xs font-semibold backdrop-blur-sm ${
+            selected ? "bg-indigo-950/75" : "bg-black/60"
+          } ${entry.missing ? "text-red-300" : baseTagClass(entry.baseModel)}`}
         >
           {entry.missing ? t.loraMissing : baseLabel(entry.baseModel, t)}
         </span>
@@ -1122,7 +1053,9 @@ function LoraCard({
       </LoraThumb>
       <div className="px-0.5 pt-1.5 pb-0.5">
         <div
-          className="truncate text-xs font-semibold text-zinc-100"
+          className={`truncate text-xs font-semibold ${
+            selected ? "text-indigo-50" : "text-zinc-100"
+          }`}
           title={entry.name}
         >
           {entry.name}
@@ -1131,23 +1064,6 @@ function LoraCard({
           <span className="truncate">{entry.folder || t.loraFolderRoot}/</span>
           <span className="shrink-0">{formatBytes(entry.sizeBytes)}</span>
         </div>
-        {selected && !entry.missing && (
-          <div className="mt-1 flex items-center gap-1.5">
-            <input
-              type="range"
-              min={-1.5}
-              max={2}
-              step={0.05}
-              value={selected.multiplier}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => onWeight(Number(e.target.value))}
-              className="h-1 min-w-0 flex-1 cursor-pointer"
-            />
-            <span className="w-8 text-right font-mono text-2xs text-indigo-300">
-              {selected.multiplier.toFixed(2)}
-            </span>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -1161,7 +1077,6 @@ function LoraListRow({
   active,
   onCardClick,
   onStar,
-  onWeight,
 }: {
   entry: LoraIndexEntry;
   t: TranslationDict;
@@ -1170,25 +1085,45 @@ function LoraListRow({
   active: boolean;
   onCardClick: () => void;
   onStar: () => void;
-  onWeight: (value: number) => void;
 }) {
   return (
     <div
       onClick={onCardClick}
       className={`flex cursor-pointer items-center gap-3 rounded-lg border p-1.5 transition ${
         selected
-          ? "border-indigo-400/55 bg-indigo-500/10"
+          ? "border-indigo-300 bg-indigo-500/20 ring-2 ring-indigo-400/70 shadow-[0_0_0_3px_rgba(99,102,241,0.22)]"
           : "border-transparent bg-white/[0.025] hover:bg-white/[0.06]"
-      } ${active ? "ring-1 ring-white/20" : ""}`}
+      } ${active && !selected ? "ring-1 ring-white/20" : ""}`}
     >
       <div className="relative w-11 shrink-0">
-        <LoraThumb entry={entry} rounded="rounded-md" civitaiEnabled={civitaiEnabled}>
+        <LoraThumb
+          entry={entry}
+          rounded="rounded-md"
+          selected={!!selected}
+          civitaiEnabled={civitaiEnabled}
+        >
           <StarButton entry={entry} onStar={onStar} />
+          <span
+            className={`absolute top-1 left-1 z-10 grid h-4 w-4 place-items-center rounded border ${
+              selected
+                ? "border-white bg-indigo-500 text-white shadow-[0_2px_8px_rgba(49,46,129,0.7)]"
+                : "border-white/25 bg-black/50 text-transparent"
+            }`}
+          >
+            <Check className="h-2.5 w-2.5" strokeWidth={3} />
+          </span>
         </LoraThumb>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-xs font-semibold text-zinc-100">
-          {entry.name}
+        <div
+          className={`flex items-center gap-1 truncate text-xs font-semibold ${
+            selected ? "text-indigo-100" : "text-zinc-100"
+          }`}
+        >
+          {selected && (
+            <Check className="h-3 w-3 shrink-0 text-indigo-300" strokeWidth={3} />
+          )}
+          <span className="truncate">{entry.name}</span>
         </div>
         <div className="truncate text-2xs text-zinc-500">
           {entry.folder || t.loraFolderRoot}/ · {formatBytes(entry.sizeBytes)} ·{" "}
@@ -1197,23 +1132,6 @@ function LoraListRow({
           </span>
         </div>
       </div>
-      {selected && !entry.missing && (
-        <div className="flex w-28 shrink-0 items-center gap-1.5">
-          <input
-            type="range"
-            min={-1.5}
-            max={2}
-            step={0.05}
-            value={selected.multiplier}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => onWeight(Number(e.target.value))}
-            className="h-1 min-w-0 flex-1 cursor-pointer"
-          />
-          <span className="w-8 text-right font-mono text-2xs text-indigo-300">
-            {selected.multiplier.toFixed(2)}
-          </span>
-        </div>
-      )}
     </div>
   );
 }

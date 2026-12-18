@@ -62,6 +62,35 @@ pub struct AppConfig {
     /// Allow fetching LoRA metadata, preview images, and links from Civitai.
     #[serde(default = "default_true")]
     pub civitai_enabled: bool,
+    /// Recently opened .sngtoo files, most recent first.
+    #[serde(default)]
+    pub recent_files: Vec<String>,
+    /// Width of the control sidebar in CSS pixels.
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: u32,
+    /// Whether the gallery filmstrip is collapsed.
+    #[serde(default)]
+    pub filmstrip_collapsed: bool,
+    /// Whether the merged prompt preview is expanded.
+    #[serde(default = "default_true")]
+    pub show_merged_preview: bool,
+    /// LoRA browser left filter panel visibility.
+    #[serde(default = "default_true")]
+    pub lora_browser_left_open: bool,
+    /// LoRA browser right detail panel visibility.
+    #[serde(default = "default_true")]
+    pub lora_browser_right_open: bool,
+    /// Default live preview mode for new documents.
+    #[serde(default = "default_preview_mode")]
+    pub preview_mode: String,
+}
+
+fn default_sidebar_width() -> u32 {
+    480
+}
+
+fn default_preview_mode() -> String {
+    "proj".to_string()
 }
 
 fn default_true() -> bool {
@@ -176,6 +205,13 @@ impl AppConfig {
             lora_recent: Vec::new(),
             lora_covers: HashMap::new(),
             civitai_enabled: true,
+            recent_files: Vec::new(),
+            sidebar_width: default_sidebar_width(),
+            filmstrip_collapsed: false,
+            show_merged_preview: true,
+            lora_browser_left_open: true,
+            lora_browser_right_open: true,
+            preview_mode: default_preview_mode(),
         }
     }
 

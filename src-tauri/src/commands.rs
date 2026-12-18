@@ -1,7 +1,8 @@
 use crate::config::AppConfig;
 use crate::project::{
     find_launch_sngtoo_file, pick_open_sngtoo_dialog, pick_save_sngtoo_dialog,
-    read_sngtoo_document, write_sngtoo_document, SngtooFilePayload,
+    read_session_document, read_sngtoo_document, write_session_document,
+    write_sngtoo_document, SngtooFilePayload,
 };
 use crate::detailer::{run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions};
 use crate::engine::{
@@ -120,12 +121,25 @@ pub async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String>
 #[tauri::command]
 pub async fn save_config(
     state: State<'_, AppState>,
-    config: AppConfig,
+    mut config: AppConfig,
     restart: bool,
 ) -> Result<ServerStatus, String> {
-    config.save()?;
     {
         let mut guard = state.config.lock().await;
+        // Preserve fields managed outside the settings modal so concurrent
+        // updates (UI prefs, LoRA favorites) are not overwritten by a stale
+        // frontend config snapshot.
+        config.recent_files = guard.recent_files.clone();
+        config.sidebar_width = guard.sidebar_width;
+        config.filmstrip_collapsed = guard.filmstrip_collapsed;
+        config.show_merged_preview = guard.show_merged_preview;
+        config.lora_browser_left_open = guard.lora_browser_left_open;
+        config.lora_browser_right_open = guard.lora_browser_right_open;
+        config.preview_mode = guard.preview_mode.clone();
+        config.lora_favorites = guard.lora_favorites.clone();
+        config.lora_recent = guard.lora_recent.clone();
+        config.lora_covers = guard.lora_covers.clone();
+        config.save()?;
         *guard = config.clone();
     }
     // Apply MCP enable/port changes immediately. Bind errors are surfaced via
@@ -1180,6 +1194,60 @@ pub async fn pick_sngtoo_save_path(
     })
     .await
     .map_err(|e| format!("Dialog task failed: {}", e))?
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiPrefsPatch {
+    pub recent_files: Option<Vec<String>>,
+    pub sidebar_width: Option<u32>,
+    pub filmstrip_collapsed: Option<bool>,
+    pub show_merged_preview: Option<bool>,
+    pub lora_browser_left_open: Option<bool>,
+    pub lora_browser_right_open: Option<bool>,
+    pub preview_mode: Option<String>,
+}
+
+#[tauri::command]
+pub async fn update_ui_prefs(
+    state: State<'_, AppState>,
+    patch: UiPrefsPatch,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().await;
+    if let Some(v) = patch.recent_files {
+        cfg.recent_files = v;
+    }
+    if let Some(v) = patch.sidebar_width {
+        cfg.sidebar_width = v;
+    }
+    if let Some(v) = patch.filmstrip_collapsed {
+        cfg.filmstrip_collapsed = v;
+    }
+    if let Some(v) = patch.show_merged_preview {
+        cfg.show_merged_preview = v;
+    }
+    if let Some(v) = patch.lora_browser_left_open {
+        cfg.lora_browser_left_open = v;
+    }
+    if let Some(v) = patch.lora_browser_right_open {
+        cfg.lora_browser_right_open = v;
+    }
+    if let Some(v) = patch.preview_mode {
+        if matches!(v.as_str(), "none" | "proj" | "tae" | "vae") {
+            cfg.preview_mode = v;
+        }
+    }
+    cfg.save()
+}
+
+#[tauri::command]
+pub fn read_session() -> Result<Option<Value>, String> {
+    read_session_document()
+}
+
+#[tauri::command]
+pub fn write_session(data: Value) -> Result<(), String> {
+    write_session_document(&data)
 }
 
 #[tauri::command]
