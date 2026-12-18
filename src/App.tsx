@@ -1370,7 +1370,12 @@ export default function App() {
           }
           const rawPreview = takeLegacy("sngtoo.previewMode");
           if (rawPreview !== null) {
-            setPreviewMode(normalizePreviewMode(rawPreview, "proj"));
+            const normalizedPreview = normalizePreviewMode(rawPreview, "proj");
+            legacyPatch.previewMode = normalizedPreview;
+            hasLegacyPatch = true;
+            setPreviewMode(normalizedPreview);
+          } else {
+            setPreviewMode(normalizePreviewMode(c.previewMode, "proj"));
           }
         } catch {
           // ignore storage errors
@@ -3468,12 +3473,34 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    const onUnload = () => {
-      if (sessionRestoreDoneRef.current) persistSession();
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    let closing = false;
+    win
+      .onCloseRequested(async (event) => {
+        if (closing) return;
+        event.preventDefault();
+        closing = true;
+        try {
+          if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
+            await api.writeSession(buildPersistedSession());
+          }
+        } catch {
+          // ignore save errors on close
+        }
+        if (!disposed) await win.destroy();
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
     };
-    window.addEventListener("beforeunload", onUnload);
-    return () => window.removeEventListener("beforeunload", onUnload);
-  }, [persistSession]);
+  }, [buildPersistedSession]);
 
   // Open a .sngtoo file passed via OS launch argument once catalog is ready
   useEffect(() => {
@@ -5953,7 +5980,11 @@ export default function App() {
                         </span>
                         <select
                           value={previewMode}
-                          onChange={(e) => setPreviewMode(e.target.value)}
+                          onChange={(e) => {
+                            const next = normalizePreviewMode(e.target.value, "proj");
+                            setPreviewMode(next);
+                            persistUiPrefs({ previewMode: next });
+                          }}
                           className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-100 outline-none"
                         >
                           <option value="proj">{t.previewProj}</option>

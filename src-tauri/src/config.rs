@@ -80,10 +80,17 @@ pub struct AppConfig {
     /// LoRA browser right detail panel visibility.
     #[serde(default = "default_true")]
     pub lora_browser_right_open: bool,
+    /// Default live preview mode for new documents.
+    #[serde(default = "default_preview_mode")]
+    pub preview_mode: String,
 }
 
 fn default_sidebar_width() -> u32 {
     480
+}
+
+fn default_preview_mode() -> String {
+    "proj".to_string()
 }
 
 fn default_true() -> bool {
@@ -204,6 +211,7 @@ impl AppConfig {
             show_merged_preview: true,
             lora_browser_left_open: true,
             lora_browser_right_open: true,
+            preview_mode: default_preview_mode(),
         }
     }
 

@@ -94,6 +94,7 @@ export interface AppConfig {
   showMergedPreview?: boolean;
   loraBrowserLeftOpen?: boolean;
   loraBrowserRightOpen?: boolean;
+  previewMode?: string;
 }
 
 export interface UiPrefsPatch {
@@ -103,6 +104,7 @@ export interface UiPrefsPatch {
   showMergedPreview?: boolean;
   loraBrowserLeftOpen?: boolean;
   loraBrowserRightOpen?: boolean;
+  previewMode?: string;
 }
 
 export interface CivitaiInfo {

@@ -290,7 +290,7 @@ function LoraThumb({
           </div>
         </>
       )}
-      {selected && !large && (
+      {selected && (
         <>
           <div className="pointer-events-none absolute inset-0 bg-indigo-500/15" />
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-indigo-950/75 via-indigo-950/10 to-transparent shadow-[inset_0_0_0_2px_rgba(199,210,254,0.75)]" />
@@ -746,12 +746,28 @@ export function LoraBrowser({
             <aside className="flex w-56 shrink-0 flex-col gap-2.5 overflow-y-auto border-l border-white/8 bg-[#0c0d11]/40 p-3">
               {activeEntry ? (
                 <>
-                  <LoraThumb
-                    entry={activeEntry}
-                    large
-                    rounded="rounded-lg"
-                    civitaiEnabled={civitaiEnabled}
-                  />
+                  <div
+                    className={
+                      activeSelection
+                        ? "rounded-lg ring-2 ring-indigo-400/70 ring-offset-2 ring-offset-[#15171d]"
+                        : ""
+                    }
+                  >
+                    <LoraThumb
+                      entry={activeEntry}
+                      large
+                      rounded="rounded-lg"
+                      selected={Boolean(activeSelection)}
+                      civitaiEnabled={civitaiEnabled}
+                    >
+                      {activeSelection && (
+                        <span className="absolute top-2 left-2 z-10 flex h-6 items-center gap-1 rounded-md border border-white bg-indigo-500 px-2 text-2xs font-bold text-white shadow-[0_2px_10px_rgba(49,46,129,0.85)]">
+                          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                          {t.loraSelected}
+                        </span>
+                      )}
+                    </LoraThumb>
+                  </div>
                   <div>
                     <div className="text-sm font-semibold break-words text-white">
                       {activeEntry.name}
