@@ -53,6 +53,54 @@ impl McpServerContext {
     }
 }
 
+struct GenerationActivityGuard<F: Fn(Value)> {
+    emit: F,
+    terminal: Value,
+}
+
+impl<F: Fn(Value)> GenerationActivityGuard<F> {
+    fn new(emit: F) -> Self {
+        Self {
+            emit,
+            terminal: json!({"active": false, "tool": "generate_image"}),
+        }
+    }
+}
+
+impl<F: Fn(Value)> Drop for GenerationActivityGuard<F> {
+    fn drop(&mut self) {
+        // Also release the UI when the request future is dropped or unwinds.
+        (self.emit)(self.terminal.take());
+    }
+}
+
+#[test]
+fn generation_activity_ends_once_even_during_unwind() {
+    let events = std::sync::Mutex::new(Vec::new());
+    let emit = |event| events.lock().unwrap().push(event);
+    {
+        let mut activity = GenerationActivityGuard::new(emit);
+        activity.terminal["savedItems"] = json!(["image"]);
+    }
+    {
+        let mut activity = GenerationActivityGuard::new(emit);
+        activity.terminal["error"] = json!("job lost");
+    }
+    let result = std::panic::catch_unwind(|| {
+        let _activity = GenerationActivityGuard::new(emit);
+        panic!("generation interrupted");
+    });
+    assert!(result.is_err());
+    let events = events.into_inner().unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["savedItems"], json!(["image"]));
+    assert_eq!(events[1]["error"], "job lost");
+    for event in events {
+        assert_eq!(event["active"], false);
+        assert_eq!(event["tool"], "generate_image");
+    }
+}
+
 pub fn tool_definitions() -> Value {
     json!([
         {
@@ -576,6 +624,7 @@ async fn handle_tool_call(
                 circular_mode,
             };
 
+            let mut activity_guard = GenerationActivityGuard::new(|event| ctx.emit_activity(event));
             ctx.emit_activity(json!({
                 "active": true,
                 "tool": "generate_image",
@@ -622,21 +671,17 @@ async fn handle_tool_call(
 
             match res {
                 Ok(items) => {
-                    ctx.emit_activity(json!({
+                    activity_guard.terminal = json!({
                         "active": false,
                         "tool": "generate_image",
                         "model": model_name_for_ui,
                         "prompt": prompt_for_ui,
                         "savedItems": items,
-                    }));
+                    });
                     Ok(json!({ "images": items }))
                 }
                 Err(e) => {
-                    ctx.emit_activity(json!({
-                        "active": false,
-                        "tool": "generate_image",
-                        "error": e,
-                    }));
+                    activity_guard.terminal["error"] = json!(e);
                     Err(e)
                 }
             }
