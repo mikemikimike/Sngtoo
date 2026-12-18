@@ -82,6 +82,8 @@ export function InpaintCanvas({
   const naturalSizeRef = useRef(naturalSize);
   naturalSizeRef.current = naturalSize;
   const maskRequestRef = useRef(0);
+  const onExportChangeRef = useRef(onExportChange);
+  onExportChangeRef.current = onExportChange;
 
   const hasExpansion =
     padding.top > 0 || padding.bottom > 0 || padding.left > 0 || padding.right > 0;
@@ -198,7 +200,7 @@ export function InpaintCanvas({
     ) => {
       const strokes = strokesCanvasRef.current;
       if (!img || !strokes || img.naturalWidth === 0 || img.naturalHeight === 0) {
-        onExportChange({
+        onExportChangeRef.current({
           imageDataUrl: null,
           maskDataUrl: null,
           width: 0,
@@ -230,7 +232,7 @@ export function InpaintCanvas({
 
       const hasMask = expanded || painted;
       if (!hasMask) {
-        onExportChange({
+        onExportChangeRef.current({
           imageDataUrl: imageSrc,
           maskDataUrl: null,
           width: w,
@@ -374,7 +376,7 @@ export function InpaintCanvas({
         }
       }
 
-      onExportChange({
+      onExportChangeRef.current({
         imageDataUrl,
         maskDataUrl: finalMaskCanvas.toDataURL("image/png"),
         width: w,
@@ -383,7 +385,7 @@ export function InpaintCanvas({
         hasExpansion: expanded,
       });
     },
-    [imageSrc, onExportChange]
+    [imageSrc]
   );
 
   // Load new base image whenever imageSrc changes
@@ -395,7 +397,7 @@ export function InpaintCanvas({
       setHasStrokes(false);
       undoStackRef.current = [];
       setCanUndo(false);
-      onExportChange({
+      onExportChangeRef.current({
         imageDataUrl: null,
         maskDataUrl: null,
         width: 0,

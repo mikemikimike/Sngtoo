@@ -437,6 +437,13 @@ fn next_sequence_in_dir(dir: &std::path::Path) -> u64 {
     max_seq + 1
 }
 
+fn has_seq_token(template: &str) -> bool {
+    match template.find("{seq") {
+        Some(start) => template[start..].contains('}'),
+        None => false,
+    }
+}
+
 fn replace_seq_tokens(template: &str, seq: u64) -> String {
     let mut out = String::with_capacity(template.len() + 8);
     let bytes = template.as_bytes();
@@ -526,9 +533,34 @@ pub fn save_png_and_meta(
 
     let mut seq = next_sequence_in_dir(&target_dir);
     let has_suffix_token = tpl.contains("{suffix}");
+    let has_seq_token = has_seq_token(&file_tpl);
+    let base_render = replace_seq_tokens(&file_tpl, 0);
+    let base_candidate = if has_seq_token || base_render.is_empty() {
+        None
+    } else {
+        Some(base_render)
+    };
+    let mut collision_index: u64 = 1;
+    let mut attempts: u64 = 0;
+    const MAX_FILENAME_ATTEMPTS: u64 = 10_000;
 
     let (png_path, stem) = loop {
-        let mut candidate = replace_seq_tokens(&file_tpl, seq);
+        if attempts >= MAX_FILENAME_ATTEMPTS {
+            return Err(format!(
+                "Could not find a unique filename in {} after {} attempts",
+                target_dir.display(),
+                MAX_FILENAME_ATTEMPTS
+            ));
+        }
+        let mut candidate = match &base_candidate {
+            Some(base) if attempts == 0 => base.clone(),
+            Some(base) => {
+                let name = format!("{base}_{collision_index}");
+                collision_index += 1;
+                name
+            }
+            None => replace_seq_tokens(&file_tpl, seq),
+        };
         if !suffix.is_empty() && !has_suffix_token && suffix != "0" {
             candidate.push('_');
             candidate.push_str(suffix);
@@ -543,7 +575,10 @@ pub fn save_png_and_meta(
         if !p.exists() {
             break (p, candidate);
         }
-        seq += 1;
+        if base_candidate.is_none() {
+            seq += 1;
+        }
+        attempts += 1;
     };
 
     // Embed metadata directly into the PNG (iTXt chunk). Only fall back to a
@@ -1172,7 +1207,60 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::strip_prompt_comments;
+    use super::{save_png_and_meta, strip_prompt_comments};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn test_output_dir(name: &str) -> std::path::PathBuf {
+        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "sngtoo_pipeline_{name}_{}_{}",
+            std::process::id(),
+            seq
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn save_png_and_meta_appends_suffix_when_template_has_no_seq() {
+        let dir = test_output_dir("no_seq");
+        let output_dir = dir.to_string_lossy().to_string();
+
+        let first = save_png_and_meta(&output_dir, "{seed}", b"one", None, "0")
+            .expect("first save should succeed");
+        let second = save_png_and_meta(&output_dir, "{seed}", b"two", None, "0")
+            .expect("second save should succeed");
+        let third = save_png_and_meta(&output_dir, "{seed}", b"three", None, "0")
+            .expect("third save should succeed");
+
+        assert_eq!(first.file_name, "0.png");
+        assert_eq!(second.file_name, "0_1.png");
+        assert_eq!(third.file_name, "0_2.png");
+        assert_eq!(std::fs::read(dir.join("0.png")).unwrap(), b"one");
+        assert_eq!(std::fs::read(dir.join("0_1.png")).unwrap(), b"two");
+        assert_eq!(std::fs::read(dir.join("0_2.png")).unwrap(), b"three");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_and_meta_still_expands_seq_tokens() {
+        let dir = test_output_dir("with_seq");
+        let output_dir = dir.to_string_lossy().to_string();
+
+        let first = save_png_and_meta(&output_dir, "{seed}_{seq:5d}", b"one", None, "0")
+            .expect("first save should succeed");
+        let second = save_png_and_meta(&output_dir, "{seed}_{seq:5d}", b"two", None, "0")
+            .expect("second save should succeed");
+
+        assert_eq!(first.file_name, "0_00001.png");
+        assert_eq!(second.file_name, "0_00002.png");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn strips_line_hash_and_block_comments() {

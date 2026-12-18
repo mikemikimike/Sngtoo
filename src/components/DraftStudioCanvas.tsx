@@ -384,6 +384,7 @@ export function DraftStudioCanvas({
     (bg: "dark" | "light", preserveContent = false) => {
       const c = sketchCanvasRef.current;
       if (!c) return;
+      const sizeChanged = c.width !== exportW || c.height !== exportH;
       let prevImg: HTMLCanvasElement | null = null;
       if (preserveContent && c.width > 0 && c.height > 0) {
         prevImg = document.createElement("canvas");
@@ -399,6 +400,10 @@ export function DraftStudioCanvas({
       ctx.fillRect(0, 0, c.width, c.height);
       if (prevImg) {
         ctx.drawImage(prevImg, 0, 0, c.width, c.height);
+      }
+      if (sizeChanged) {
+        sketchUndoStack.current = [];
+        setCanUndo(false);
       }
       sketchInitialized.current = true;
       onDraftExport(c.toDataURL("image/png"));
@@ -491,6 +496,12 @@ export function DraftStudioCanvas({
     const ctx = c?.getContext("2d", { willReadFrequently: true });
     if (!c || !ctx || sketchUndoStack.current.length === 0) return;
     const snap = sketchUndoStack.current.pop()!;
+    if (snap.width !== c.width || snap.height !== c.height) {
+      // Snapshots from a previous canvas size cannot be restored safely.
+      sketchUndoStack.current = [];
+      setCanUndo(false);
+      return;
+    }
     ctx.putImageData(snap, 0, 0);
     setCanUndo(sketchUndoStack.current.length > 0);
     onDraftExport(c.toDataURL("image/png"));
@@ -663,6 +674,9 @@ export function DraftStudioCanvas({
 
   const showDraftPane = viewMode === "draft" || viewMode === "split";
   const showResultPane = viewMode === "result" || viewMode === "split";
+  const controlPreviewActive = Boolean(showControlPreview && controlPreviewUrl);
+  const sketchVisible = sourceMode === "sketch" && !controlPreviewActive;
+  const poseVisible = sourceMode === "openpose" && !controlPreviewActive;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -985,28 +999,28 @@ export function DraftStudioCanvas({
       {/* Main Split / Single Canvas Stage */}
       <div className="relative flex min-h-0 flex-1 gap-3 overflow-hidden p-4">
         {/* LEFT PANE: Interactive Draft / Sketch / OpenPose / Control Map */}
-        {showDraftPane && (
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              const f = e.dataTransfer.files?.[0];
-              if (f) {
-                onSourceModeChange("image");
-                handleFile(f);
-              }
-            }}
-            className={`relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border bg-[#0e1015]/80 p-3 transition ${
-              dragOver
-                ? "border-indigo-400 bg-indigo-500/10"
-                : "border-white/8"
-            }`}
-          >
+        {/* Kept mounted (hidden instead of unmounted) so the sketch canvas keeps its bitmap. */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            const f = e.dataTransfer.files?.[0];
+            if (f && f.type.startsWith("image/")) {
+              onSourceModeChange("image");
+              handleFile(f);
+            }
+          }}
+          className={`relative ${showDraftPane ? "flex" : "hidden"} min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border bg-[#0e1015]/80 p-3 transition ${
+            dragOver
+              ? "border-indigo-400 bg-indigo-500/10"
+              : "border-white/8"
+          }`}
+        >
             {/* Pane corner label */}
             <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-xs font-medium text-zinc-300 backdrop-blur-xs">
               {showControlPreview && controlPreviewUrl
@@ -1020,9 +1034,9 @@ export function DraftStudioCanvas({
               {exportW}×{exportH}
             </div>
 
-            {showControlPreview && controlPreviewUrl ? (
+            {controlPreviewActive ? (
               <img
-                src={controlPreviewUrl}
+                src={controlPreviewUrl!}
                 alt="ControlNet preview"
                 className="max-h-full max-w-full rounded-lg border border-fuchsia-400/40 object-contain shadow-xl"
               />
@@ -1062,45 +1076,48 @@ export function DraftStudioCanvas({
                   </div>
                 </div>
               )
-            ) : sourceMode === "sketch" ? (
-              <canvas
-                ref={sketchCanvasRef}
-                onPointerDown={(e) => {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  pushSketchUndo();
-                  setSketchDrawing(true);
-                  const pt = getSketchPos(e);
-                  sketchLastPos.current = pt;
-                  strokeSketch(pt.x, pt.y, null);
-                }}
-                onPointerMove={(e) => {
-                  if (!sketchDrawing) return;
-                  const pt = getSketchPos(e);
-                  strokeSketch(pt.x, pt.y, sketchLastPos.current);
-                  sketchLastPos.current = pt;
-                }}
-                onPointerUp={() => {
-                  if (!sketchDrawing) return;
-                  setSketchDrawing(false);
-                  sketchLastPos.current = null;
-                  const c = sketchCanvasRef.current;
-                  if (c) onDraftExport(c.toDataURL("image/png"));
-                }}
-                style={{ aspectRatio: `${exportW} / ${exportH}` }}
-                className="max-h-full max-w-full cursor-crosshair touch-none rounded-lg border border-white/15 shadow-xl"
-              />
-            ) : (
-              <canvas
-                ref={poseCanvasRef}
-                onPointerDown={handlePosePointerDown}
-                onPointerMove={handlePosePointerMove}
-                onPointerUp={() => setDragTarget(null)}
-                style={{ aspectRatio: `${exportW} / ${exportH}` }}
-                className="max-h-full max-w-full cursor-grab touch-none rounded-lg border border-white/15 shadow-xl active:cursor-grabbing"
-              />
-            )}
+            ) : null}
+            <canvas
+              ref={sketchCanvasRef}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                pushSketchUndo();
+                setSketchDrawing(true);
+                const pt = getSketchPos(e);
+                sketchLastPos.current = pt;
+                strokeSketch(pt.x, pt.y, null);
+              }}
+              onPointerMove={(e) => {
+                if (!sketchDrawing) return;
+                const pt = getSketchPos(e);
+                strokeSketch(pt.x, pt.y, sketchLastPos.current);
+                sketchLastPos.current = pt;
+              }}
+              onPointerUp={() => {
+                if (!sketchDrawing) return;
+                setSketchDrawing(false);
+                sketchLastPos.current = null;
+                const c = sketchCanvasRef.current;
+                if (c) onDraftExport(c.toDataURL("image/png"));
+              }}
+              style={{
+                aspectRatio: `${exportW} / ${exportH}`,
+                display: sketchVisible ? undefined : "none",
+              }}
+              className="max-h-full max-w-full cursor-crosshair touch-none rounded-lg border border-white/15 shadow-xl"
+            />
+            <canvas
+              ref={poseCanvasRef}
+              onPointerDown={handlePosePointerDown}
+              onPointerMove={handlePosePointerMove}
+              onPointerUp={() => setDragTarget(null)}
+              style={{
+                aspectRatio: `${exportW} / ${exportH}`,
+                display: poseVisible ? undefined : "none",
+              }}
+              className="max-h-full max-w-full cursor-grab touch-none rounded-lg border border-white/15 shadow-xl active:cursor-grabbing"
+            />
           </div>
-        )}
 
         {/* RIGHT PANE: Generated Result / Live Preview */}
         {showResultPane && (

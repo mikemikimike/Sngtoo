@@ -651,6 +651,21 @@ export default function App() {
     w: number;
     h: number;
   } | null>(null);
+  const handleInpaintExportChange = useCallback(
+    (payload: InpaintExportPayload) => {
+      setInpaintBaseDataUrl(payload.imageDataUrl);
+      setInpaintMaskDataUrl(payload.maskDataUrl);
+      setInpaintHasExpansion(payload.hasExpansion);
+      if (payload.width > 0 && payload.height > 0) {
+        setInpaintExportDims((prev) =>
+          prev && prev.w === payload.width && prev.h === payload.height
+            ? prev
+            : { w: payload.width, h: payload.height }
+        );
+      }
+    },
+    []
+  );
   const attachmentsRef = useRef<TabAttachments>(createDefaultAttachments());
   attachmentsRef.current = {
     draftSourceMode,
@@ -2031,21 +2046,21 @@ export default function App() {
     setRefineBusy(true);
     try {
       const m = activeItem.meta;
-      const cleanPrompt = finalPrompt;
-      const cleanNegative = finalNegativePrompt;
       const res = await api.refineImage({
         filePath: activeItem.filePath,
         recipe: m?.recipe ?? currentModel.recipeId,
         modelLabel: m?.modelLabel ?? currentModel.label,
         modelSlots: m?.modelSlots ?? effectiveSlots,
-        prompt: cleanPrompt || m?.prompt || "masterpiece, best quality, detailed",
-        negativePrompt: cleanNegative || m?.negativePrompt || "",
+        prompt: m
+          ? m.prompt || "masterpiece, best quality, detailed"
+          : finalPrompt || "masterpiece, best quality, detailed",
+        negativePrompt: m ? m.negativePrompt ?? "" : finalNegativePrompt,
         cfgScale: m?.cfgScale ?? cfgScale,
         samplingMethod: m?.samplingMethod ?? samplingMethod,
         scheduler: m?.scheduler ?? scheduler,
         clipSkip: m?.clipSkip ?? clipSkip,
         seed: m?.seed ?? seed,
-        loras: selectedLoras.length > 0 ? selectedLoras : m?.loras ?? [],
+        loras: m ? m.loras ?? [] : selectedLoras,
         faceFix: refineFace ? { ...faceFix, enabled: true } : null,
         handFix: refineHand ? { ...handFix, enabled: true } : null,
         upscaler: refineUpscaler !== "None" ? refineUpscaler : null,
@@ -2904,6 +2919,78 @@ export default function App() {
     [parsedCatalog.models, parsedCatalog.loras, t]
   );
 
+  const openSngtooDocument = useCallback(
+    (loaded: {
+      path: string | null;
+      fileName: string;
+      data: Partial<SngtooDocument> & Record<string, unknown>;
+    }) => {
+      if (loaded.path) {
+        const norm = normalizeFilePath(loaded.path);
+        const existing = tabsRef.current.find(
+          (tab) => tab.path && normalizeFilePath(tab.path) === norm
+        );
+        if (existing) {
+          switchToTab(existing.id);
+          return;
+        }
+      }
+      const { snapshot, docMode, modelMissingName } =
+        buildSnapshotFromDocument(loaded.data, latestSnapshotRef.current);
+      const history = makeTabHistory(snapshot);
+      const tab = createDocumentTab({
+        path: loaded.path,
+        fileName: loaded.fileName,
+        history,
+        savedKey: history.presentKey,
+        currentKey: history.presentKey,
+        mode: docMode,
+        createTab: "prompt",
+      });
+      const onlyTab = tabsRef.current.length === 1 ? tabsRef.current[0] : null;
+      const onlyHistory = onlyTab?.history ?? null;
+      if (onlyTab) captureTabUi(onlyTab);
+      if (
+        onlyTab &&
+        onlyHistory &&
+        !onlyTab.path &&
+        onlyTab.savedKey === onlyTab.currentKey &&
+        onlyTab.currentKey === onlyHistory.presentKey &&
+        onlyTab.currentKey === latestSnapshotKeyRef.current &&
+        onlyHistory.past.length === 0 &&
+        onlyHistory.future.length === 0 &&
+        onlyTab.mode === "create" &&
+        onlyTab.createTab === "prompt" &&
+        JSON.stringify(onlyTab.attachments) ===
+          JSON.stringify(createDefaultAttachments())
+      ) {
+        // Reuse a pristine untitled tab instead of leaving it beside the file.
+        tabsRef.current = [];
+      }
+      appendAndActivateTab(tab);
+      if (loaded.path) pushRecentFile(loaded.path);
+
+      if (modelMissingName) {
+        showApplyFeedback(
+          t.applyModelMissing.replace("{model}", modelMissingName),
+          true
+        );
+      } else {
+        showApplyFeedback(t.docOpened.replace("{name}", loaded.fileName));
+      }
+    },
+    [
+      appendAndActivateTab,
+      buildSnapshotFromDocument,
+      captureTabUi,
+      pushRecentFile,
+      showApplyFeedback,
+      switchToTab,
+      t.applyModelMissing,
+      t.docOpened,
+    ]
+  );
+
   const openSngtooFromPath = useCallback(
     async (path: string) => {
       try {
@@ -2917,71 +3004,16 @@ export default function App() {
           return;
         }
         const loaded = await api.readSngtooFile(path);
-        const existingAfter = tabsRef.current.find(
-          (tab) =>
-            tab.path && normalizeFilePath(tab.path) === normalizeFilePath(loaded.path)
-        );
-        if (existingAfter) {
-          switchToTab(existingAfter.id);
-          return;
-        }
-        const { snapshot, docMode, modelMissingName } =
-          buildSnapshotFromDocument(loaded.data, latestSnapshotRef.current);
-        const history = makeTabHistory(snapshot);
-        const tab = createDocumentTab({
+        openSngtooDocument({
           path: loaded.path,
           fileName: loaded.fileName,
-          history,
-          savedKey: history.presentKey,
-          currentKey: history.presentKey,
-          mode: docMode,
-          createTab: "prompt",
+          data: loaded.data,
         });
-        const onlyTab = tabsRef.current.length === 1 ? tabsRef.current[0] : null;
-        const onlyHistory = onlyTab?.history ?? null;
-        if (onlyTab) captureTabUi(onlyTab);
-        if (
-          onlyTab &&
-          onlyHistory &&
-          !onlyTab.path &&
-          onlyTab.savedKey === onlyTab.currentKey &&
-          onlyTab.currentKey === onlyHistory.presentKey &&
-          onlyTab.currentKey === latestSnapshotKeyRef.current &&
-          onlyHistory.past.length === 0 &&
-          onlyHistory.future.length === 0 &&
-          onlyTab.mode === "create" &&
-          onlyTab.createTab === "prompt" &&
-          JSON.stringify(onlyTab.attachments) ===
-            JSON.stringify(createDefaultAttachments())
-        ) {
-          // Reuse a pristine untitled tab instead of leaving it beside the file.
-          tabsRef.current = [];
-        }
-        appendAndActivateTab(tab);
-        pushRecentFile(loaded.path);
-
-        if (modelMissingName) {
-          showApplyFeedback(
-            t.applyModelMissing.replace("{model}", modelMissingName),
-            true
-          );
-        } else {
-          showApplyFeedback(t.docOpened.replace("{name}", loaded.fileName));
-        }
       } catch (e) {
         setErrorMsg(String(e));
       }
     },
-    [
-      appendAndActivateTab,
-      buildSnapshotFromDocument,
-      captureTabUi,
-      pushRecentFile,
-      showApplyFeedback,
-      switchToTab,
-      t.applyModelMissing,
-      t.docOpened,
-    ]
+    [openSngtooDocument, switchToTab]
   );
 
   const handleOpenDocument = useCallback(async () => {
@@ -3515,34 +3547,57 @@ export default function App() {
     openSngtooFromPath,
   ]);
 
-  // Open a .sngtoo file dropped onto the window from Windows Explorer
+  // Open a .sngtoo file dropped onto the window from Windows Explorer.
+  // HTML5 drag and drop is enabled via dragDropEnabled: false in tauri.conf.json,
+  // so dropped files arrive as standard File objects without filesystem paths.
   useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    getCurrentWindow()
-      .onDragDropEvent((event) => {
-        if (event.payload.type !== "drop") return;
-        const sngtooPath = event.payload.paths.find((p) =>
-          p.toLowerCase().endsWith(".sngtoo")
-        );
-        if (sngtooPath) {
-          // Queue through the same catalog/session gate as launch args.
-          setPendingLaunchFile(sngtooPath);
+    const openDroppedSngtoo = async (file: File) => {
+      try {
+        const raw = await file.text();
+        const trimmed = raw.replace(/^\uFEFF/, "");
+        let data: unknown;
+        try {
+          data = JSON.parse(trimmed);
+        } catch (e) {
+          throw new Error(
+            `Invalid .sngtoo file (${file.name}): ${
+              e instanceof Error ? e.message : String(e)
+            }`
+          );
         }
-      })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
+        if (!isPlainObject(data)) {
+          throw new Error("Invalid .sngtoo file: root must be a JSON object");
         }
-      })
-      .catch(() => {});
-    return () => {
-      disposed = true;
-      if (unlisten) unlisten();
+        openSngtooDocument({
+          path: null,
+          fileName: file.name || "Untitled.sngtoo",
+          data: data as Partial<SngtooDocument> & Record<string, unknown>,
+        });
+      } catch (e) {
+        setErrorMsg(String(e));
+      }
     };
-  }, []);
+    const onDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        e.preventDefault();
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      const files = e.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+      e.preventDefault();
+      const sngtoo = Array.from(files).find((f) =>
+        f.name.toLowerCase().endsWith(".sngtoo")
+      );
+      if (sngtoo) void openDroppedSngtoo(sngtoo);
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [openSngtooDocument]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -6830,14 +6885,7 @@ export default function App() {
                 setWidth(Math.round(w / 64) * 64 || 1024);
                 setHeight(Math.round(h / 64) * 64 || 1024);
               }}
-              onExportChange={(payload: InpaintExportPayload) => {
-                setInpaintBaseDataUrl(payload.imageDataUrl);
-                setInpaintMaskDataUrl(payload.maskDataUrl);
-                setInpaintHasExpansion(payload.hasExpansion);
-                if (payload.width > 0 && payload.height > 0) {
-                  setInpaintExportDims({ w: payload.width, h: payload.height });
-                }
-              }}
+              onExportChange={handleInpaintExportChange}
             />
           ) : (
             /* Create & Refine Image Viewport */
