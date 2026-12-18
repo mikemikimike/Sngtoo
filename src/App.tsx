@@ -223,6 +223,7 @@ interface TabAttachments {
   inpaintBaseSrc: string | null;
   inpaintBaseDataUrl: string | null;
   inpaintMaskDataUrl: string | null;
+  inpaintStrokesCanvas: HTMLCanvasElement | null;
   inpaintPadding: OutpaintPadding;
   inpaintHasExpansion: boolean;
   inpaintExportDims: { w: number; h: number } | null;
@@ -300,6 +301,7 @@ function createDefaultAttachments(): TabAttachments {
     inpaintBaseSrc: null,
     inpaintBaseDataUrl: null,
     inpaintMaskDataUrl: null,
+    inpaintStrokesCanvas: null,
     inpaintPadding: { top: 0, bottom: 0, left: 0, right: 0 },
     inpaintHasExpansion: false,
     inpaintExportDims: null,
@@ -557,6 +559,7 @@ export default function App() {
     preprocessorStatus ?? catalog?.preprocessorsReady;
   const [loadedModelStatus, setLoadedModelStatus] = useState<ModelStatus | null>(null);
   const [unloadingModel, setUnloadingModel] = useState(false);
+  const [restartingServer, setRestartingServer] = useState(false);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [gallerySearch, setGallerySearch] = useState("");
   const [activeItem, setActiveItem] = useState<GalleryItem | null>(null);
@@ -662,6 +665,8 @@ export default function App() {
   const [inpaintBaseSrc, setInpaintBaseSrc] = useState<string | null>(null);
   const [inpaintBaseDataUrl, setInpaintBaseDataUrl] = useState<string | null>(null);
   const [inpaintMaskDataUrl, setInpaintMaskDataUrl] = useState<string | null>(null);
+  const [inpaintStrokesCanvas, setInpaintStrokesCanvas] =
+    useState<HTMLCanvasElement | null>(null);
   const [inpaintStrength, setInpaintStrength] = useState(0.75);
   const [inpaintPadding, setInpaintPadding] = useState<OutpaintPadding>({
     top: 0,
@@ -704,6 +709,7 @@ export default function App() {
     inpaintBaseSrc,
     inpaintBaseDataUrl,
     inpaintMaskDataUrl,
+    inpaintStrokesCanvas,
     inpaintPadding,
     inpaintHasExpansion,
     inpaintExportDims,
@@ -884,7 +890,16 @@ export default function App() {
   const [historyApplySeq, setHistoryApplySeq] = useState(0);
   const historyTimerRef = useRef<number | null>(null);
   const docDialogOpenRef = useRef(false);
-  const [pendingLaunchFile, setPendingLaunchFile] = useState<string | null>(null);
+  const [pendingLaunchFiles, setPendingLaunchFiles] = useState<string[]>([]);
+  const enqueuePendingLaunchFiles = useCallback((paths: string[]) => {
+    setPendingLaunchFiles((prev) => {
+      const next = [...prev];
+      for (const p of paths) {
+        if (p && !next.includes(p)) next.push(p);
+      }
+      return next.length === prev.length ? prev : next;
+    });
+  }, []);
   const [pendingDroppedDocument, setPendingDroppedDocument] = useState<{
     fileName: string;
     data: Partial<SngtooDocument> & Record<string, unknown>;
@@ -1063,6 +1078,11 @@ export default function App() {
     setUpdateProgress(0);
     try {
       await api.prepareForUpdate().catch(() => {});
+      try {
+        setServerStatus(await api.getServerStatus());
+      } catch {
+        // keep polling will refresh status
+      }
       let downloaded = 0;
       let contentLength = 0;
       await update.downloadAndInstall((event) => {
@@ -1085,6 +1105,15 @@ export default function App() {
       setUpdateStatus("installing");
       await relaunch();
     } catch (e) {
+      try {
+        setServerStatus(await api.restartServer());
+      } catch {
+        try {
+          setServerStatus(await api.getServerStatus());
+        } catch {
+          // ignore status refresh errors
+        }
+      }
       setUpdateError(String(e));
       setUpdateStatus("error");
     }
@@ -1444,41 +1473,61 @@ export default function App() {
       .getLaunchFile()
       .then((launchPath) => {
         if (!alive || !launchPath) return;
-        setPendingLaunchFile(launchPath);
+        enqueuePendingLaunchFiles([launchPath]);
+      })
+      .catch(() => {});
+    api
+      .getStartupWarning()
+      .then((warning) => {
+        if (!alive || !warning) return;
+        setErrorMsg(warning);
       })
       .catch(() => {});
 
+    let lastPolledState = "";
     const pollStatus = async () => {
       try {
         const st = await api.getServerStatus();
-        if (!alive) return false;
-        setServerStatus(st);
+        if (!alive) return;
+        setServerStatus((prev) =>
+          prev.state === st.state &&
+          prev.port === st.port &&
+          prev.baseUrl === st.baseUrl &&
+          prev.error === st.error &&
+          prev.enginePath === st.enginePath &&
+          prev.circularMode === st.circularMode
+            ? prev
+            : st
+        );
         if (st.state === "ready") {
-          loadCatalogAndGallery();
-          return true;
+          if (lastPolledState !== "ready") loadCatalogAndGallery();
+        } else if (st.state === "error") {
+          if (lastPolledState !== "error") {
+            setErrorMsg(st.error ?? "Engine failed to start");
+          }
         }
-        if (st.state === "error") {
-          setErrorMsg(st.error ?? "Engine failed to start");
-          return true;
-        }
+        lastPolledState = st.state;
       } catch {
-        // retry
+        // retry on next poll
       }
-      return false;
     };
 
-    const timer = setInterval(async () => {
-      const done = await pollStatus();
-      if (done) clearInterval(timer);
-    }, 500);
-    pollStatus();
+    const timer = setInterval(() => {
+      void pollStatus();
+    }, 1000);
+    void pollStatus();
 
     return () => {
       alive = false;
       clearTimeout(updateTimer);
       clearInterval(timer);
     };
-  }, [loadCatalogAndGallery, handleCheckUpdate, getActiveTab]);
+  }, [
+    loadCatalogAndGallery,
+    handleCheckUpdate,
+    getActiveTab,
+    enqueuePendingLaunchFiles,
+  ]);
 
   // Listen for live AI Agent MCP activity
   useEffect(() => {
@@ -2305,6 +2354,7 @@ export default function App() {
     setInpaintBaseSrc(next.inpaintBaseSrc);
     setInpaintBaseDataUrl(next.inpaintBaseDataUrl);
     setInpaintMaskDataUrl(next.inpaintMaskDataUrl);
+    setInpaintStrokesCanvas(next.inpaintStrokesCanvas);
     setInpaintPadding(next.inpaintPadding);
     setInpaintHasExpansion(next.inpaintHasExpansion);
     setInpaintExportDims(next.inpaintExportDims);
@@ -3563,16 +3613,16 @@ export default function App() {
     };
   }, [buildPersistedSession]);
 
-  // Open a .sngtoo file passed via OS launch argument once catalog is ready
+  // Open .sngtoo files passed via OS launch argument or a second instance
   useEffect(() => {
-    if (!catalog || !sessionRestoreDone || !pendingLaunchFile) return;
-    const launchPath = pendingLaunchFile;
-    setPendingLaunchFile(null);
+    if (!catalog || !sessionRestoreDone || pendingLaunchFiles.length === 0) return;
+    const [launchPath, ...rest] = pendingLaunchFiles;
+    setPendingLaunchFiles(rest);
     void openSngtooFromPath(launchPath);
   }, [
     catalog,
     sessionRestoreDone,
-    pendingLaunchFile,
+    pendingLaunchFiles,
     openSngtooFromPath,
   ]);
 
@@ -3592,6 +3642,44 @@ export default function App() {
     pendingDroppedDocument,
     openSngtooDocument,
   ]);
+
+  // A second app launch forwards its .sngtoo argument to this instance.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const drainPending = (fallbackPath?: string) => {
+      api
+        .takePendingOpenFiles()
+        .then((paths) => {
+          if (disposed) return;
+          const next = paths.length > 0 ? paths : fallbackPath ? [fallbackPath] : [];
+          if (next.length > 0) enqueuePendingLaunchFiles(next);
+        })
+        .catch(() => {
+          if (!disposed && fallbackPath) enqueuePendingLaunchFiles([fallbackPath]);
+        });
+    };
+    listen<string>("open-sngtoo-file", (event) => {
+      drainPending(
+        typeof event.payload === "string" && event.payload
+          ? event.payload
+          : undefined
+      );
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+        drainPending();
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [enqueuePendingLaunchFiles]);
 
   // Open a .sngtoo file dropped onto the window from Windows Explorer.
   // HTML5 drag and drop is enabled via dragDropEnabled: false in tauri.conf.json,
@@ -3841,6 +3929,7 @@ export default function App() {
           setInpaintBaseSrc(url);
           setInpaintBaseDataUrl(reader.result);
           setInpaintMaskDataUrl(null);
+          setInpaintStrokesCanvas(null);
           setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
           setInpaintHasExpansion(false);
           setInpaintExportDims(null);
@@ -4049,6 +4138,26 @@ export default function App() {
     const tail = primary.replace(/\\/g, "/").split("/").pop() ?? primary;
     return tail.replace(/\.(safetensors|gguf|ckpt)$/i, "");
   }, [loadedModelStatus, parsedCatalog.models]);
+
+  const handleRestartServer = useCallback(async () => {
+    if (restartingServer || isBusy || serverStatus.state === "starting") return;
+    setRestartingServer(true);
+    setErrorMsg(null);
+    try {
+      const st = await api.restartServer();
+      setServerStatus(st);
+      if (st.state === "ready") await loadCatalogAndGallery();
+    } catch (e) {
+      try {
+        setServerStatus(await api.getServerStatus());
+      } catch {
+        // ignore status refresh errors
+      }
+      setErrorMsg(String(e));
+    } finally {
+      setRestartingServer(false);
+    }
+  }, [restartingServer, isBusy, serverStatus.state, loadCatalogAndGallery]);
 
   const handleUnloadModel = useCallback(async () => {
     if (unloadingModel || isBusy || serverStatus.state !== "ready") return;
@@ -6922,8 +7031,11 @@ export default function App() {
           ) : mode === "img2img" ? null : mode === "inpaint" ? (
             /* Inpaint & Outpaint Interactive Canvas */
             <InpaintCanvas
+              key={activeTabId}
               t={t}
               imageSrc={inpaintBaseSrc}
+              strokesCanvas={inpaintStrokesCanvas}
+              onStrokesCanvasChange={setInpaintStrokesCanvas}
               padding={inpaintPadding}
               invertMask={inpaintInvertMask}
               maskFeather={inpaintMaskFeather}
@@ -6934,6 +7046,8 @@ export default function App() {
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
                 setInpaintBaseDataUrl(dataUrl);
+                setInpaintStrokesCanvas(null);
+                setInpaintMaskDataUrl(null);
                 setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
                 setInpaintHasExpansion(false);
                 setInpaintExportDims({ w, h });
@@ -7489,6 +7603,22 @@ export default function App() {
                 : t.engineOffline}
             </span>
           </button>
+          {(serverStatus.state === "error" || serverStatus.state === "stopped") && (
+            <button
+              type="button"
+              onClick={() => void handleRestartServer()}
+              disabled={restartingServer || isBusy}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-xs text-zinc-300 transition hover:border-indigo-400/40 hover:bg-indigo-500/15 hover:text-indigo-200 disabled:cursor-not-allowed disabled:opacity-40"
+              title={t.restartEngine}
+            >
+              {restartingServer ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3 w-3" />
+              )}
+              <span>{restartingServer ? t.restarting : t.restartEngine}</span>
+            </button>
+          )}
         </div>
       </footer>
 
@@ -7583,12 +7713,21 @@ export default function App() {
             );
           }}
           onSave={async (nextCfg, restart) => {
-            const st = await api.saveConfig(nextCfg, restart);
-            setConfig(nextCfg);
-            setVaeTiling(Boolean(nextCfg.vaeTiling));
-            setServerStatus(st);
-            if (restart && st.state === "ready") {
-              await loadCatalogAndGallery();
+            try {
+              const st = await api.saveConfig(nextCfg, restart);
+              setConfig(nextCfg);
+              setVaeTiling(Boolean(nextCfg.vaeTiling));
+              setServerStatus(st);
+              if (restart && st.state === "ready") {
+                await loadCatalogAndGallery();
+              }
+            } catch (e) {
+              try {
+                setServerStatus(await api.getServerStatus());
+              } catch {
+                // ignore status refresh errors
+              }
+              throw e;
             }
           }}
         />

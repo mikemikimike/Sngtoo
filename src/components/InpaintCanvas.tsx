@@ -32,6 +32,8 @@ export interface InpaintExportPayload {
 interface Props {
   t: TranslationDict;
   imageSrc: string | null;
+  strokesCanvas: HTMLCanvasElement | null;
+  onStrokesCanvasChange: (canvas: HTMLCanvasElement | null) => void;
   padding: OutpaintPadding;
   invertMask: boolean;
   maskFeather: number;
@@ -46,6 +48,8 @@ const MAX_UNDO = 20;
 export function InpaintCanvas({
   t,
   imageSrc,
+  strokesCanvas,
+  onStrokesCanvasChange,
   padding,
   invertMask,
   maskFeather,
@@ -84,6 +88,8 @@ export function InpaintCanvas({
   const maskRequestRef = useRef(0);
   const onExportChangeRef = useRef(onExportChange);
   onExportChangeRef.current = onExportChange;
+  const onStrokesCanvasChangeRef = useRef(onStrokesCanvasChange);
+  onStrokesCanvasChangeRef.current = onStrokesCanvasChange;
 
   const hasExpansion =
     padding.top > 0 || padding.bottom > 0 || padding.left > 0 || padding.right > 0;
@@ -419,12 +425,24 @@ export function InpaintCanvas({
       const origH = img.naturalHeight;
       setNaturalSize({ w: origW, h: origH });
 
-      const initPad = { top: 0, bottom: 0, left: 0, right: 0 };
+      const initPad = { ...paddingRef.current };
       prevPaddingRef.current = initPad;
 
-      const sCanvas = document.createElement("canvas");
-      sCanvas.width = origW;
-      sCanvas.height = origH;
+      const canvasW = origW + initPad.left + initPad.right;
+      const canvasH = origH + initPad.top + initPad.bottom;
+      let sCanvas = strokesCanvas;
+      if (!sCanvas || sCanvas.width !== canvasW || sCanvas.height !== canvasH) {
+        const next = document.createElement("canvas");
+        next.width = canvasW;
+        next.height = canvasH;
+        if (strokesCanvas && strokesCanvas.width > 0 && strokesCanvas.height > 0) {
+          next
+            .getContext("2d")
+            ?.drawImage(strokesCanvas, 0, 0, canvasW, canvasH);
+        }
+        sCanvas = next;
+        onStrokesCanvasChangeRef.current(next);
+      }
       strokesCanvasRef.current = sCanvas;
       undoStackRef.current = [];
       setCanUndo(false);
@@ -470,6 +488,7 @@ export function InpaintCanvas({
         }
       }
       strokesCanvasRef.current = nextStrokes;
+      onStrokesCanvasChangeRef.current(nextStrokes);
       prevPaddingRef.current = { ...padding };
       undoStackRef.current = [];
       setCanUndo(false);

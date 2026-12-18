@@ -16,30 +16,57 @@ use config::AppConfig;
 use engine::{start_engine, stop_engine, EngineState};
 use mcp::{McpController, McpServerContext};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use tauri::{Manager, RunEvent};
 use tokio::sync::Mutex;
 
+static PENDING_OPEN_FILES: OnceLock<StdMutex<Vec<String>>> = OnceLock::new();
+
+fn pending_open_files() -> &'static StdMutex<Vec<String>> {
+    PENDING_OPEN_FILES.get_or_init(|| StdMutex::new(Vec::new()))
+}
+
+pub fn take_pending_open_files() -> Vec<String> {
+    pending_open_files()
+        .lock()
+        .map(|mut pending| std::mem::take(&mut *pending))
+        .unwrap_or_default()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let cfg = AppConfig::load();
-    let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
-    let config_arc = Arc::new(Mutex::new(cfg.clone()));
-    let client = reqwest::Client::new();
-    let mcp = Arc::new(Mutex::new(McpController::default()));
-
-    let state = AppState {
-        config: Arc::clone(&config_arc),
-        engine: Arc::clone(&engine),
-        client: client.clone(),
-        pending_meta: Arc::new(Mutex::new(HashMap::new())),
-        saved_jobs: Arc::new(Mutex::new(HashMap::new())),
-        saving_jobs: Arc::new(Mutex::new(HashSet::new())),
-        mcp: Arc::clone(&mcp),
-    };
-
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            use tauri::Emitter;
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            let cwd_path = std::path::Path::new(&cwd);
+            for arg in args.iter().skip(1) {
+                let p = std::path::Path::new(arg);
+                let resolved = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    cwd_path.join(p)
+                };
+                let is_sngtoo = resolved
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("sngtoo"))
+                    .unwrap_or(false);
+                if is_sngtoo {
+                    let path_str = resolved.to_string_lossy().to_string();
+                    if let Ok(mut pending) = pending_open_files().lock() {
+                        pending.push(path_str.clone());
+                    }
+                    let _ = app.emit("open-sngtoo-file", path_str);
+                    break;
+                }
+            }
+        }))
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
 
@@ -53,8 +80,24 @@ pub fn run() {
     }
 
     let app = builder
-        .manage(state)
         .setup(move |app| {
+            let (cfg, startup_warning) = AppConfig::load_with_warning();
+            let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
+            let config_arc = Arc::new(Mutex::new(cfg.clone()));
+            let client = reqwest::Client::new();
+            let mcp = Arc::new(Mutex::new(McpController::default()));
+            let state = AppState {
+                config: Arc::clone(&config_arc),
+                engine: Arc::clone(&engine),
+                client: client.clone(),
+                pending_meta: Arc::new(Mutex::new(HashMap::new())),
+                saved_jobs: Arc::new(Mutex::new(HashMap::new())),
+                saving_jobs: Arc::new(Mutex::new(HashSet::new())),
+                mcp: Arc::clone(&mcp),
+                startup_warning,
+            };
+            app.manage(state);
+
             let eng = Arc::clone(&engine);
             let cfg_clone = cfg.clone();
             let cli = client.clone();
@@ -77,6 +120,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
+            commands::get_startup_warning,
+            commands::take_pending_open_files,
             commands::save_config,
             commands::get_server_status,
             commands::restart_server,
