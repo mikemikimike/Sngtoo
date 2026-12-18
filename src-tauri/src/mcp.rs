@@ -998,19 +998,31 @@ async fn handle_jsonrpc(ctx: &McpServerContext, req: Value) -> Option<Value> {
 /// Browser origins allowed to talk to the embedded MCP server. Non-browser
 /// MCP clients (Claude Desktop, Claude Code, etc.) do not send an `Origin`
 /// header and are allowed separately.
-const ALLOWED_BROWSER_ORIGINS: &[&str] = &[
+const ALLOWED_APP_ORIGINS: &[&str] = &[
     "tauri://localhost",
     "http://tauri.localhost",
     "https://tauri.localhost",
-    "http://localhost:1420",
-    "http://127.0.0.1:1420",
 ];
+
+#[cfg(debug_assertions)]
+const ALLOWED_DEV_ORIGINS: &[&str] = &["http://localhost:1420", "http://127.0.0.1:1420"];
 
 fn is_allowed_origin(origin: &str) -> bool {
     let trimmed = origin.trim().trim_end_matches('/');
-    ALLOWED_BROWSER_ORIGINS
+    if ALLOWED_APP_ORIGINS
         .iter()
         .any(|allowed| trimmed.eq_ignore_ascii_case(allowed))
+    {
+        return true;
+    }
+    #[cfg(debug_assertions)]
+    if ALLOWED_DEV_ORIGINS
+        .iter()
+        .any(|allowed| trimmed.eq_ignore_ascii_case(allowed))
+    {
+        return true;
+    }
+    false
 }
 
 fn is_allowed_host(host: &str) -> bool {
@@ -1296,7 +1308,10 @@ mod tests {
         assert!(is_allowed_origin("tauri://localhost"));
         assert!(is_allowed_origin("http://tauri.localhost"));
         assert!(is_allowed_origin("https://tauri.localhost"));
-        assert!(is_allowed_origin("http://localhost:1420"));
+        assert_eq!(
+            is_allowed_origin("http://localhost:1420"),
+            cfg!(debug_assertions)
+        );
     }
 
     #[test]

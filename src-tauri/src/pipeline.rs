@@ -444,6 +444,17 @@ fn has_seq_token(template: &str) -> bool {
     }
 }
 
+fn seq_token_width(token: &str) -> usize {
+    if let Some(spec) = token.strip_prefix("seq:") {
+        spec.trim_end_matches('d')
+            .parse::<usize>()
+            .unwrap_or(5)
+            .clamp(1, 10)
+    } else {
+        5
+    }
+}
+
 fn replace_seq_tokens(template: &str, seq: u64) -> String {
     let mut out = String::with_capacity(template.len() + 8);
     let bytes = template.as_bytes();
@@ -452,11 +463,7 @@ fn replace_seq_tokens(template: &str, seq: u64) -> String {
         if template[i..].starts_with("{seq") {
             if let Some(rel_end) = template[i..].find('}') {
                 let token = &template[i + 1..i + rel_end]; // e.g. "seq" or "seq:5d"
-                let width: usize = if let Some(spec) = token.strip_prefix("seq:") {
-                    spec.trim_end_matches('d').parse::<usize>().unwrap_or(5).clamp(1, 10)
-                } else {
-                    5
-                };
+                let width = seq_token_width(token);
                 out.push_str(&format!("{seq:0>width$}"));
                 i += rel_end + 1;
                 continue;
@@ -467,6 +474,119 @@ fn replace_seq_tokens(template: &str, seq: u64) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+enum SeqTemplatePart {
+    Literal(String),
+    Seq(usize),
+}
+
+fn parse_seq_template(template: &str) -> Vec<SeqTemplatePart> {
+    let mut parts = Vec::new();
+    let mut literal = String::new();
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if template[i..].starts_with("{seq") {
+            if let Some(rel_end) = template[i..].find('}') {
+                if !literal.is_empty() {
+                    parts.push(SeqTemplatePart::Literal(std::mem::take(&mut literal)));
+                }
+                let token = &template[i + 1..i + rel_end];
+                parts.push(SeqTemplatePart::Seq(seq_token_width(token)));
+                i += rel_end + 1;
+                continue;
+            }
+        }
+        let ch = template[i..].chars().next().unwrap();
+        literal.push(ch);
+        i += ch.len_utf8();
+    }
+    if !literal.is_empty() {
+        parts.push(SeqTemplatePart::Literal(literal));
+    }
+    parts
+}
+
+fn match_seq_template(
+    parts: &[SeqTemplatePart],
+    rest: &str,
+    captured: Option<u64>,
+) -> Option<u64> {
+    match parts.split_first() {
+        None => {
+            if rest.is_empty() {
+                captured
+            } else {
+                None
+            }
+        }
+        Some((SeqTemplatePart::Literal(lit), tail)) => rest
+            .strip_prefix(lit.as_str())
+            .and_then(|remaining| match_seq_template(tail, remaining, captured)),
+        Some((SeqTemplatePart::Seq(width), tail)) => {
+            let min_digits = (*width).max(1);
+            if rest.len() < min_digits {
+                return None;
+            }
+            for len in min_digits..=rest.len() {
+                let (digits, remaining) = rest.split_at(len);
+                if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    break;
+                }
+                let Ok(value) = digits.parse::<u64>() else {
+                    continue;
+                };
+                if let Some(prev) = captured {
+                    if prev != value {
+                        continue;
+                    }
+                }
+                if let Some(found) = match_seq_template(tail, remaining, Some(value)) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+    }
+}
+
+fn next_sequence_for_template(
+    dir: &std::path::Path,
+    file_tpl: &str,
+    suffix: &str,
+    has_suffix_token: bool,
+) -> u64 {
+    let mut parts = parse_seq_template(file_tpl);
+    if !suffix.is_empty() && !has_suffix_token && suffix != "0" {
+        parts.push(SeqTemplatePart::Literal(format!("_{suffix}")));
+    }
+    let mut max_seq = 0u64;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if ext != "png" {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if let Some(seq) = match_seq_template(&parts, stem, None) {
+                if seq > max_seq {
+                    max_seq = seq;
+                }
+            }
+        }
+    }
+    max_seq + 1
 }
 
 pub fn save_png_and_meta(
@@ -531,9 +651,13 @@ pub fn save_png_and_meta(
     std::fs::create_dir_all(&target_dir)
         .map_err(|e| format!("Failed to create output directory {}: {e}", target_dir.display()))?;
 
-    let mut seq = next_sequence_in_dir(&target_dir);
     let has_suffix_token = tpl.contains("{suffix}");
     let has_seq_token = has_seq_token(&file_tpl);
+    let mut seq = if has_seq_token {
+        next_sequence_for_template(&target_dir, &file_tpl, suffix, has_suffix_token)
+    } else {
+        next_sequence_in_dir(&target_dir)
+    };
     let base_render = replace_seq_tokens(&file_tpl, 0);
     let base_candidate = if has_seq_token || base_render.is_empty() {
         None
@@ -1259,6 +1383,20 @@ mod tests {
         assert_eq!(first.file_name, "0_00001.png");
         assert_eq!(second.file_name, "0_00002.png");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_and_meta_continues_non_leading_seq_from_existing_files() {
+        let dir = test_output_dir("non_leading_seq");
+        let output_dir = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("0_00001.png"), b"old").unwrap();
+        std::fs::write(dir.join("0_00005.png"), b"old").unwrap();
+
+        let next = save_png_and_meta(&output_dir, "{seed}_{seq:5d}", b"new", None, "0")
+            .expect("save should succeed");
+
+        assert_eq!(next.file_name, "0_00006.png");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

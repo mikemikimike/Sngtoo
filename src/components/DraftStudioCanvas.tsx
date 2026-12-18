@@ -260,6 +260,7 @@ function drawOpenPoseCanvas(
 
 interface Props {
   t: TranslationDict;
+  active?: boolean;
   sourceMode: DraftSourceMode;
   onSourceModeChange: (m: DraftSourceMode) => void;
   targetWidth: number;
@@ -286,6 +287,7 @@ interface Props {
 
 export function DraftStudioCanvas({
   t,
+  active = true,
   sourceMode,
   onSourceModeChange,
   targetWidth,
@@ -360,6 +362,7 @@ export function DraftStudioCanvas({
 
   // Global clipboard paste support (Ctrl+V) in Image mode
   useEffect(() => {
+    if (!active) return;
     const onPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
@@ -377,7 +380,7 @@ export function DraftStudioCanvas({
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [handleFile, onSourceModeChange]);
+  }, [active, handleFile, onSourceModeChange]);
 
   // --- Sketch helpers ---
   const initSketchCanvas = useCallback(

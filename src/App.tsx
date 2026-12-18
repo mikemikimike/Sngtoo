@@ -506,6 +506,28 @@ const DEFAULT_SCHEDULERS = [
   "ays",
 ];
 
+const DEFAULT_FACE_FIX: DetailerOptions = {
+  enabled: false,
+  confidence: 0.35,
+  denoisingStrength: 0.38,
+  steps: 16,
+  padding: 1.55,
+  cropSize: 768,
+  maxDetections: 3,
+  promptOverride: "",
+};
+
+const DEFAULT_HAND_FIX: DetailerOptions = {
+  enabled: false,
+  confidence: 0.3,
+  denoisingStrength: 0.42,
+  steps: 18,
+  padding: 1.75,
+  cropSize: 768,
+  maxDetections: 4,
+  promptOverride: "",
+};
+
 export default function App() {
   const [mode, setMode] = useState<WorkspaceMode>("create");
   const [createTab, setCreateTab] = useState<CreateTab>("prompt");
@@ -694,25 +716,11 @@ export default function App() {
   });
 
   const [faceFix, setFaceFix] = useState<DetailerOptions>({
-    enabled: false,
-    confidence: 0.35,
-    denoisingStrength: 0.38,
-    steps: 16,
-    padding: 1.55,
-    cropSize: 768,
-    maxDetections: 3,
-    promptOverride: "",
+    ...DEFAULT_FACE_FIX,
   });
 
   const [handFix, setHandFix] = useState<DetailerOptions>({
-    enabled: false,
-    confidence: 0.3,
-    denoisingStrength: 0.42,
-    steps: 18,
-    padding: 1.75,
-    cropSize: 768,
-    maxDetections: 4,
-    promptOverride: "",
+    ...DEFAULT_HAND_FIX,
   });
 
   // Refine Workbench state
@@ -873,6 +881,10 @@ export default function App() {
   const historyTimerRef = useRef<number | null>(null);
   const docDialogOpenRef = useRef(false);
   const [pendingLaunchFile, setPendingLaunchFile] = useState<string | null>(null);
+  const [pendingDroppedDocument, setPendingDroppedDocument] = useState<{
+    fileName: string;
+    data: Partial<SngtooDocument> & Record<string, unknown>;
+  } | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [, setIsDocDirty] = useState(false);
@@ -2061,8 +2073,20 @@ export default function App() {
         clipSkip: m?.clipSkip ?? clipSkip,
         seed: m?.seed ?? seed,
         loras: m ? m.loras ?? [] : selectedLoras,
-        faceFix: refineFace ? { ...faceFix, enabled: true } : null,
-        handFix: refineHand ? { ...handFix, enabled: true } : null,
+        faceFix: refineFace
+          ? {
+              ...(m ? m.faceFix ?? DEFAULT_FACE_FIX : faceFix),
+              enabled: true,
+              denoisingStrength: faceFix.denoisingStrength,
+            }
+          : null,
+        handFix: refineHand
+          ? {
+              ...(m ? m.handFix ?? DEFAULT_HAND_FIX : handFix),
+              enabled: true,
+              denoisingStrength: handFix.denoisingStrength,
+            }
+          : null,
         upscaler: refineUpscaler !== "None" ? refineUpscaler : null,
         upscaleTileSize: 128,
       });
@@ -3547,6 +3571,23 @@ export default function App() {
     openSngtooFromPath,
   ]);
 
+  // Open a dropped .sngtoo document after catalog and session restore are ready
+  useEffect(() => {
+    if (!catalog || !sessionRestoreDone || !pendingDroppedDocument) return;
+    const pending = pendingDroppedDocument;
+    setPendingDroppedDocument(null);
+    openSngtooDocument({
+      path: null,
+      fileName: pending.fileName,
+      data: pending.data,
+    });
+  }, [
+    catalog,
+    sessionRestoreDone,
+    pendingDroppedDocument,
+    openSngtooDocument,
+  ]);
+
   // Open a .sngtoo file dropped onto the window from Windows Explorer.
   // HTML5 drag and drop is enabled via dragDropEnabled: false in tauri.conf.json,
   // so dropped files arrive as standard File objects without filesystem paths.
@@ -3568,8 +3609,7 @@ export default function App() {
         if (!isPlainObject(data)) {
           throw new Error("Invalid .sngtoo file: root must be a JSON object");
         }
-        openSngtooDocument({
-          path: null,
+        setPendingDroppedDocument({
           fileName: file.name || "Untitled.sngtoo",
           data: data as Partial<SngtooDocument> & Record<string, unknown>,
         });
@@ -3597,7 +3637,7 @@ export default function App() {
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("drop", onDrop);
     };
-  }, [openSngtooDocument]);
+  }, []);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -6776,51 +6816,17 @@ export default function App() {
             mcpRunning ? "ring-1 ring-inset ring-violet-500/40" : ""
           }`}
         >
-          {mode === "gallery" ? (
-            /* Full Gallery Library */
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex items-center justify-between border-b border-white/8 bg-[#12141a] px-4 py-2.5">
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-semibold text-white">
-                    {t.galleryTitle} ({filteredGallery.length})
-                  </span>
-                  <div className="relative w-64">
-                    <Search className="pointer-events-none absolute top-1.5 left-2.5 h-3.5 w-3.5 text-zinc-500" />
-                    <input
-                      value={gallerySearch}
-                      onChange={(e) => setGallerySearch(e.target.value)}
-                      placeholder={t.filterGallery}
-                      className="w-full rounded-md border border-white/10 bg-[#0c0d11] py-1 pr-2.5 pl-8 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
-                    />
-                  </div>
-                </div>
-                <button
-                  onClick={() => api.openOutputFolder()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/10"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" /> {t.openFolder}
-                </button>
-              </div>
-
-              <GalleryMasonry
-                items={filteredGallery}
-                activeId={activeItem?.id ?? null}
-                t={t}
-                onOpen={(item) => {
-                  setPreviewB64(null);
-                  setActiveItem(item);
-                  setMode("create");
-                  if (isBusy) setBrowseWhileBusy(true);
-                }}
-                onItemContextMenu={(item, x, y) =>
-                  openGalleryItemMenu(item, x, y)
-                }
-              />
-            </div>
-          ) : mode === "img2img" ? (
-            /* Dedicated Img2Img / Sketch / OpenPose / ControlNet Workspace */
+          {/* Kept mounted so the Sketch Pad bitmap survives workspace switches */}
+          <div
+            className={
+              mode === "img2img"
+                ? "flex min-h-0 flex-1 flex-col"
+                : "hidden"
+            }
+          >
             <DraftStudioCanvas
               t={t}
+              active={mode === "img2img"}
               sourceMode={draftSourceMode}
               onSourceModeChange={handleDraftSourceModeChange}
               targetWidth={width}
@@ -6864,7 +6870,49 @@ export default function App() {
               browsingDuringBusy={browsingDuringBusy}
               onReturnToLivePreview={() => setBrowseWhileBusy(false)}
             />
-          ) : mode === "inpaint" ? (
+          </div>
+          {mode === "gallery" ? (
+            /* Full Gallery Library */
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center justify-between border-b border-white/8 bg-[#12141a] px-4 py-2.5">
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-semibold text-white">
+                    {t.galleryTitle} ({filteredGallery.length})
+                  </span>
+                  <div className="relative w-64">
+                    <Search className="pointer-events-none absolute top-1.5 left-2.5 h-3.5 w-3.5 text-zinc-500" />
+                    <input
+                      value={gallerySearch}
+                      onChange={(e) => setGallerySearch(e.target.value)}
+                      placeholder={t.filterGallery}
+                      className="w-full rounded-md border border-white/10 bg-[#0c0d11] py-1 pr-2.5 pl-8 text-xs text-zinc-100 outline-none focus:border-indigo-400/50"
+                    />
+                  </div>
+                </div>
+                <button
+                  onClick={() => api.openOutputFolder()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/10"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" /> {t.openFolder}
+                </button>
+              </div>
+
+              <GalleryMasonry
+                items={filteredGallery}
+                activeId={activeItem?.id ?? null}
+                t={t}
+                onOpen={(item) => {
+                  setPreviewB64(null);
+                  setActiveItem(item);
+                  setMode("create");
+                  if (isBusy) setBrowseWhileBusy(true);
+                }}
+                onItemContextMenu={(item, x, y) =>
+                  openGalleryItemMenu(item, x, y)
+                }
+              />
+            </div>
+          ) : mode === "img2img" ? null : mode === "inpaint" ? (
             /* Inpaint & Outpaint Interactive Canvas */
             <InpaintCanvas
               t={t}
