@@ -144,7 +144,6 @@ export interface TranslationDict {
   loraMissingHint: string;
   loraTriggers: string;
   loraNoTriggers: string;
-  loraWeight: string;
   loraAdd: string;
   loraRemove: string;
   loraSelected: string;
@@ -556,7 +555,6 @@ const en: TranslationDict = {
   loraMissingHint: "File not found — it may have been moved or deleted.",
   loraTriggers: "Trigger words",
   loraNoTriggers: "No trigger word metadata",
-  loraWeight: "Weight",
   loraAdd: "Add",
   loraRemove: "Remove",
   loraSelected: "Selected",
@@ -955,7 +953,6 @@ const zhTW: TranslationDict = {
   loraMissingHint: "找不到檔案，可能已被移動或刪除。",
   loraTriggers: "觸發詞",
   loraNoTriggers: "無觸發詞中繼資料",
-  loraWeight: "權重",
   loraAdd: "加入選取",
   loraRemove: "移除",
   loraSelected: "已選取",
@@ -1354,7 +1351,6 @@ const ja: TranslationDict = {
   loraMissingHint: "ファイルが見つかりません。移動または削除された可能性があります。",
   loraTriggers: "トリガーワード",
   loraNoTriggers: "トリガーワードのメタデータなし",
-  loraWeight: "重み",
   loraAdd: "選択に追加",
   loraRemove: "削除",
   loraSelected: "選択中",
