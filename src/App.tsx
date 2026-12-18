@@ -890,7 +890,16 @@ export default function App() {
   const [historyApplySeq, setHistoryApplySeq] = useState(0);
   const historyTimerRef = useRef<number | null>(null);
   const docDialogOpenRef = useRef(false);
-  const [pendingLaunchFile, setPendingLaunchFile] = useState<string | null>(null);
+  const [pendingLaunchFiles, setPendingLaunchFiles] = useState<string[]>([]);
+  const enqueuePendingLaunchFiles = useCallback((paths: string[]) => {
+    setPendingLaunchFiles((prev) => {
+      const next = [...prev];
+      for (const p of paths) {
+        if (p && !next.includes(p)) next.push(p);
+      }
+      return next.length === prev.length ? prev : next;
+    });
+  }, []);
   const [pendingDroppedDocument, setPendingDroppedDocument] = useState<{
     fileName: string;
     data: Partial<SngtooDocument> & Record<string, unknown>;
@@ -1464,7 +1473,7 @@ export default function App() {
       .getLaunchFile()
       .then((launchPath) => {
         if (!alive || !launchPath) return;
-        setPendingLaunchFile(launchPath);
+        enqueuePendingLaunchFiles([launchPath]);
       })
       .catch(() => {});
     api
@@ -1513,7 +1522,12 @@ export default function App() {
       clearTimeout(updateTimer);
       clearInterval(timer);
     };
-  }, [loadCatalogAndGallery, handleCheckUpdate, getActiveTab]);
+  }, [
+    loadCatalogAndGallery,
+    handleCheckUpdate,
+    getActiveTab,
+    enqueuePendingLaunchFiles,
+  ]);
 
   // Listen for live AI Agent MCP activity
   useEffect(() => {
@@ -3599,16 +3613,16 @@ export default function App() {
     };
   }, [buildPersistedSession]);
 
-  // Open a .sngtoo file passed via OS launch argument once catalog is ready
+  // Open .sngtoo files passed via OS launch argument or a second instance
   useEffect(() => {
-    if (!catalog || !sessionRestoreDone || !pendingLaunchFile) return;
-    const launchPath = pendingLaunchFile;
-    setPendingLaunchFile(null);
+    if (!catalog || !sessionRestoreDone || pendingLaunchFiles.length === 0) return;
+    const [launchPath, ...rest] = pendingLaunchFiles;
+    setPendingLaunchFiles(rest);
     void openSngtooFromPath(launchPath);
   }, [
     catalog,
     sessionRestoreDone,
-    pendingLaunchFile,
+    pendingLaunchFiles,
     openSngtooFromPath,
   ]);
 
@@ -3633,10 +3647,24 @@ export default function App() {
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
+    const drainPending = (fallbackPath?: string) => {
+      api
+        .takePendingOpenFiles()
+        .then((paths) => {
+          if (disposed) return;
+          const next = paths.length > 0 ? paths : fallbackPath ? [fallbackPath] : [];
+          if (next.length > 0) enqueuePendingLaunchFiles(next);
+        })
+        .catch(() => {
+          if (!disposed && fallbackPath) enqueuePendingLaunchFiles([fallbackPath]);
+        });
+    };
     listen<string>("open-sngtoo-file", (event) => {
-      if (typeof event.payload === "string" && event.payload) {
-        setPendingLaunchFile(event.payload);
-      }
+      drainPending(
+        typeof event.payload === "string" && event.payload
+          ? event.payload
+          : undefined
+      );
     })
       .then((fn) => {
         if (disposed) {
@@ -3644,21 +3672,14 @@ export default function App() {
           return;
         }
         unlisten = fn;
-        return api
-          .takePendingOpenFiles()
-          .then((paths) => {
-            if (!disposed && paths.length > 0) {
-              setPendingLaunchFile(paths[0]);
-            }
-          })
-          .catch(() => {});
+        drainPending();
       })
       .catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [enqueuePendingLaunchFiles]);
 
   // Open a .sngtoo file dropped onto the window from Windows Explorer.
   // HTML5 drag and drop is enabled via dragDropEnabled: false in tauri.conf.json,
@@ -4119,7 +4140,7 @@ export default function App() {
   }, [loadedModelStatus, parsedCatalog.models]);
 
   const handleRestartServer = useCallback(async () => {
-    if (restartingServer || isBusy) return;
+    if (restartingServer || isBusy || serverStatus.state === "starting") return;
     setRestartingServer(true);
     setErrorMsg(null);
     try {
@@ -4136,7 +4157,7 @@ export default function App() {
     } finally {
       setRestartingServer(false);
     }
-  }, [restartingServer, isBusy, loadCatalogAndGallery]);
+  }, [restartingServer, isBusy, serverStatus.state, loadCatalogAndGallery]);
 
   const handleUnloadModel = useCallback(async () => {
     if (unloadingModel || isBusy || serverStatus.state !== "ready") return;

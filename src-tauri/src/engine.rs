@@ -220,6 +220,13 @@ pub async fn start_engine_with_circular(
     stop_engine(engine).await;
 
     let exe_path = PathBuf::from(&cfg.engine_dir).join("sd-server.exe");
+    {
+        let mut guard = engine.lock().await;
+        guard.state = "starting".to_string();
+        guard.error = None;
+        guard.port = cfg.port;
+        guard.engine_path = exe_path.to_string_lossy().to_string();
+    }
     if !exe_path.exists() {
         let msg = format!("sd-server.exe not found at {}", exe_path.display());
         let mut guard = engine.lock().await;

@@ -378,7 +378,15 @@ mod tests {
         let path = dir.join("sngtoo.json");
         write_config_atomic(&path, br#"{"ok":true}"#).expect("atomic save should succeed");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"ok":true}"#);
-        assert!(!dir.join("sngtoo.json.tmp").exists());
+        let mut entries: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        entries.sort();
+        assert_eq!(entries, vec!["sngtoo.json".to_string()]);
+        write_config_atomic(&path, br#"{"ok":false}"#).expect("overwrite should succeed");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"ok":false}"#);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

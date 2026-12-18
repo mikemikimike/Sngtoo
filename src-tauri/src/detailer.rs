@@ -372,6 +372,7 @@ async fn run_crop_img2img(
     let sub_resp = ctx
         .client
         .post(format!("{}/sdcpp/v1/img_gen", ctx.base_url))
+        .timeout(std::time::Duration::from_secs(60))
         .json(&body)
         .send()
         .await
@@ -387,19 +388,48 @@ async fn run_crop_img2img(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Detailer response missing job id".to_string())?;
 
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(180);
     for _ in 0..600 {
+        if tokio::time::Instant::now() >= deadline {
+            let _ = ctx
+                .client
+                .post(format!("{}/sdcpp/v1/jobs/{job_id}/cancel", ctx.base_url))
+                .timeout(std::time::Duration::from_secs(10))
+                .send()
+                .await;
+            return Err("Detailer timed out".to_string());
+        }
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let poll: Value = ctx
+        let poll_resp = ctx
             .client
             .get(format!("{}/sdcpp/v1/jobs/{job_id}", ctx.base_url))
+            .timeout(std::time::Duration::from_secs(30))
             .send()
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("Detailer poll failed: {e}"))?;
+        let poll_status = poll_resp.status();
+        if poll_status == reqwest::StatusCode::NOT_FOUND {
+            return Err(
+                "Detailer job disappeared (engine restarted or job expired)".to_string(),
+            );
+        }
+        if !poll_status.is_success() {
+            let body = poll_resp.text().await.unwrap_or_default();
+            return Err(format!("Detailer poll HTTP {poll_status}: {body}"));
+        }
+        let poll: Value = poll_resp
             .json()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("Invalid detailer job response: {e}"))?;
+        let poll_st = poll.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if poll_st.is_empty() {
+            return Err(
+                "Detailer job response is missing status (job may have disappeared)"
+                    .to_string(),
+            );
+        }
 
-        match poll.get("status").and_then(|v| v.as_str()).unwrap_or("") {
+        match poll_st {
             "completed" => {
                 let b64 = poll
                     .get("result")
