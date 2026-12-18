@@ -526,14 +526,15 @@ fn match_seq_template(
             .and_then(|remaining| match_seq_template(tail, remaining, captured)),
         Some((SeqTemplatePart::Seq(width), tail)) => {
             let min_digits = (*width).max(1);
-            if rest.len() < min_digits {
+            let digit_len = rest
+                .bytes()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            if digit_len < min_digits {
                 return None;
             }
-            for len in min_digits..=rest.len() {
+            for len in min_digits..=digit_len {
                 let (digits, remaining) = rest.split_at(len);
-                if !digits.bytes().all(|b| b.is_ascii_digit()) {
-                    break;
-                }
                 let Ok(value) = digits.parse::<u64>() else {
                     continue;
                 };
@@ -1392,6 +1393,7 @@ mod tests {
         let output_dir = dir.to_string_lossy().to_string();
         std::fs::write(dir.join("0_00001.png"), b"old").unwrap();
         std::fs::write(dir.join("0_00005.png"), b"old").unwrap();
+        std::fs::write(dir.join("猫猫.png"), b"other").unwrap();
 
         let next = save_png_and_meta(&output_dir, "{seed}_{seq:5d}", b"new", None, "0")
             .expect("save should succeed");

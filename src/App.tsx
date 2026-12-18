@@ -215,6 +215,7 @@ interface TabAttachments {
   draftSourceMode: DraftSourceMode;
   uploadedDraftUrl: string | null;
   draftCanvasDataUrl: string | null;
+  sketchDataUrl: string | null;
   controlUseSeparate: boolean;
   separateControlUrl: string | null;
   processedControlUrl: string | null;
@@ -291,6 +292,7 @@ function createDefaultAttachments(): TabAttachments {
     draftSourceMode: "image",
     uploadedDraftUrl: null,
     draftCanvasDataUrl: null,
+    sketchDataUrl: null,
     controlUseSeparate: false,
     separateControlUrl: null,
     processedControlUrl: null,
@@ -633,6 +635,7 @@ export default function App() {
   const [draftSourceMode, setDraftSourceMode] = useState<DraftSourceMode>("image");
   const [uploadedDraftUrl, setUploadedDraftUrl] = useState<string | null>(null);
   const [draftCanvasDataUrl, setDraftCanvasDataUrl] = useState<string | null>(null);
+  const [sketchDataUrl, setSketchDataUrl] = useState<string | null>(null);
   const [useInitImage, setUseInitImage] = useState(true);
   const [strength, setStrength] = useState(0.65);
 
@@ -693,6 +696,7 @@ export default function App() {
     draftSourceMode,
     uploadedDraftUrl,
     draftCanvasDataUrl,
+    sketchDataUrl,
     controlUseSeparate,
     separateControlUrl,
     processedControlUrl,
@@ -2293,6 +2297,7 @@ export default function App() {
     setDraftSourceMode(next.draftSourceMode);
     setUploadedDraftUrl(next.uploadedDraftUrl);
     setDraftCanvasDataUrl(next.draftCanvasDataUrl);
+    setSketchDataUrl(next.sketchDataUrl);
     setControlUseSeparate(next.controlUseSeparate);
     setSeparateControlUrl(next.separateControlUrl);
     setProcessedControlUrl(next.processedControlUrl);
@@ -6850,6 +6855,8 @@ export default function App() {
                   : null
               }
               onDraftExport={setDraftCanvasDataUrl}
+              sketchDataUrl={sketchDataUrl}
+              onSketchChange={setSketchDataUrl}
               controlPreviewUrl={
                 controlEnabled && controlPreprocessor !== "none"
                   ? processedControlUrl
