@@ -1,6 +1,28 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CONFIG_SAVE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn backup_corrupt_config(path: &Path) -> Result<PathBuf, String> {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    for attempt in 0..100 {
+        let name = if attempt == 0 {
+            format!("sngtoo.json.bak-{stamp}")
+        } else {
+            format!("sngtoo.json.bak-{stamp}-{attempt}")
+        };
+        let backup = path.with_file_name(name);
+        if backup.exists() {
+            continue;
+        }
+        std::fs::rename(path, &backup)
+            .map_err(|e| format!("Failed to back up corrupt config: {e}"))?;
+        return Ok(backup);
+    }
+    Err("Failed to choose a backup filename for corrupt config".to_string())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -216,53 +238,107 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
+        Self::load_with_warning().0
+    }
+
+    pub fn load_with_warning() -> (Self, Option<String>) {
         let base = Self::resolve_base_dir();
         let path = Self::config_path();
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Ok(mut cfg) = serde_json::from_str::<Self>(&content) {
-                let mut healed = false;
-                if !Path::new(&cfg.engine_dir).join("sd-server.exe").exists() {
-                    let fallback = base.join("engine");
-                    if fallback.join("sd-server.exe").exists() {
-                        cfg.engine_dir = fallback.to_string_lossy().to_string();
+        match std::fs::read_to_string(&path) {
+            Ok(content) => match serde_json::from_str::<Self>(&content) {
+                Ok(mut cfg) => {
+                    let mut healed = false;
+                    if !Path::new(&cfg.engine_dir).join("sd-server.exe").exists() {
+                        let fallback = base.join("engine");
+                        if fallback.join("sd-server.exe").exists() {
+                            cfg.engine_dir = fallback.to_string_lossy().to_string();
+                            healed = true;
+                        }
+                    }
+                    if cfg.output_dir.trim().is_empty() {
+                        cfg.output_dir = base.join("outputs").to_string_lossy().to_string();
                         healed = true;
+                    } else {
+                        let _ = std::fs::create_dir_all(&cfg.output_dir);
                     }
-                }
-                if !Path::new(&cfg.output_dir).exists()
-                    && !cfg.output_dir.starts_with(&base.to_string_lossy().to_string())
-                {
-                    cfg.output_dir = base.join("outputs").to_string_lossy().to_string();
-                    healed = true;
-                }
-                if cfg.upscaler_dir.is_empty()
-                    && Path::new(r"E:\Projects\ComfyUI\models\upscale_models").exists()
-                {
-                    cfg.upscaler_dir = r"E:\Projects\ComfyUI\models\upscale_models".to_string();
-                }
-                if cfg.embd_dir.is_empty() {
-                    if let Some(found) = cfg
-                        .model_dirs
-                        .iter()
-                        .map(|d| Path::new(d).join("embeddings"))
-                        .find(|p| p.exists())
+                    if cfg.upscaler_dir.is_empty()
+                        && Path::new(r"E:\Projects\ComfyUI\models\upscale_models").exists()
                     {
-                        cfg.embd_dir = found.to_string_lossy().to_string();
+                        cfg.upscaler_dir =
+                            r"E:\Projects\ComfyUI\models\upscale_models".to_string();
                     }
+                    if cfg.embd_dir.is_empty() {
+                        if let Some(found) = cfg
+                            .model_dirs
+                            .iter()
+                            .map(|d| Path::new(d).join("embeddings"))
+                            .find(|p| p.exists())
+                        {
+                            cfg.embd_dir = found.to_string_lossy().to_string();
+                        }
+                    }
+                    if healed {
+                        let _ = cfg.save();
+                    }
+                    (cfg, None)
                 }
-                if healed {
-                    let _ = cfg.save();
-                }
-                return cfg;
+                Err(e) => match backup_corrupt_config(&path) {
+                    Ok(backup) => {
+                        let cfg = Self::default_config();
+                        let _ = cfg.save();
+                        let msg = format!(
+                            "sngtoo.json could not be parsed ({e}); the corrupt file was backed up to {} and default settings were restored.",
+                            backup.display()
+                        );
+                        (cfg, Some(msg))
+                    }
+                    Err(backup_err) => {
+                        let msg = format!(
+                            "sngtoo.json could not be parsed ({e}) and could not be backed up ({backup_err}); using defaults without overwriting the file."
+                        );
+                        (Self::default_config(), Some(msg))
+                    }
+                },
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let cfg = Self::default_config();
+                let _ = cfg.save();
+                (cfg, None)
             }
+            Err(e) => (
+                Self::default_config(),
+                Some(format!(
+                    "Failed to read sngtoo.json: {e}. Using default settings."
+                )),
+            ),
         }
-        let cfg = Self::default_config();
-        let _ = cfg.save();
-        cfg
     }
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(&path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+        let seq = CONFIG_SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = path.with_file_name(format!(
+            ".sngtoo.json.tmp-{}-{}",
+            std::process::id(),
+            seq
+        ));
+        if let Err(e) = std::fs::write(&tmp_path, json.as_bytes()) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Failed to write {}: {e}", tmp_path.display()));
+        }
+        if let Err(rename_err) = std::fs::rename(&tmp_path, &path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            std::fs::write(&path, json.as_bytes()).map_err(|e| {
+                format!(
+                    "Failed to save {} (rename: {rename_err}; write: {e})",
+                    path.display()
+                )
+            })?;
+        }
+        Ok(())
     }
 }

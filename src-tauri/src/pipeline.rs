@@ -223,58 +223,72 @@ pub fn build_lora_json(loras: &[LoraSelection]) -> Value {
 /// - `// ...` line comments (preserving `://` such as URLs)
 /// - `# ...` full-line comments (leading optional whitespace)
 pub fn strip_prompt_comments(raw: &str) -> String {
-    // 1. Strip /* ... */ block comments.
-    let mut no_block = String::with_capacity(raw.len());
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                if bytes[i] == b'\n' {
-                    no_block.push('\n');
-                }
-                i += 1;
-            }
-            if i + 1 < bytes.len() {
-                i += 2; // consume */
-            } else {
-                break; // unclosed block comment runs to EOF
-            }
-        } else {
-            let ch = raw[i..].chars().next().unwrap();
-            no_block.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-
-    // 2. Strip // line comments (not ://) and full-line # comments.
+    // Single pass so comment openers inside // or # comments are ignored.
     let mut lines: Vec<String> = Vec::new();
-    for line in no_block.lines() {
-        let trimmed_start = line.trim_start();
-        if trimmed_start.starts_with('#') {
-            continue;
-        }
-        let mut cut = line.len();
-        let lb = line.as_bytes();
-        let mut j = 0;
-        while j + 1 < lb.len() {
-            if lb[j] == b'/' && lb[j + 1] == b'/' {
-                let is_url = j > 0 && lb[j - 1] == b':';
-                if !is_url {
-                    cut = j;
-                    break;
-                }
-            }
-            j += 1;
-        }
-        let cleaned = line[..cut].trim();
+    let mut current = String::new();
+    let mut in_block = false;
+    let mut i = 0;
+    let bytes = raw.as_bytes();
+    let flush_line = |lines: &mut Vec<String>, current: &mut String| {
+        let cleaned = current.trim();
         if !cleaned.is_empty() {
             lines.push(cleaned.to_string());
         }
+        current.clear();
+    };
+    while i < bytes.len() {
+        if in_block {
+            if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                in_block = false;
+                i += 2;
+                continue;
+            }
+            let ch = raw[i..].chars().next().unwrap();
+            if ch == '\n' {
+                flush_line(&mut lines, &mut current);
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+            flush_line(&mut lines, &mut current);
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'\n' {
+            flush_line(&mut lines, &mut current);
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'#' && current.trim().is_empty() {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            let is_url = i > 0 && bytes[i - 1] == b':';
+            if !is_url {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            in_block = true;
+            i += 2;
+            continue;
+        }
+        let ch = raw[i..].chars().next().unwrap();
+        if ch != '\r' {
+            current.push(ch);
+        }
+        i += ch.len_utf8();
     }
+    flush_line(&mut lines, &mut current);
 
-    // 3. Collapse accidental duplicate commas left by inline /* ... */ removals.
+    // Collapse accidental duplicate commas left by inline /* ... */ removals.
     let joined = lines.join("\n");
     let mut out = String::with_capacity(joined.len());
     let mut prev_comma = false;
@@ -755,6 +769,13 @@ pub struct ResolvedModelInfo {
     pub default_clip_skip: i32,
 }
 
+fn canonical_model_name(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '_' | '-' | '.' | ' '))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
 pub async fn fetch_resolved_models(
     base_url: &str,
     client: &reqwest::Client,
@@ -776,34 +797,39 @@ pub async fn fetch_resolved_models(
 
     let find_by_cat = |cats: &[&str], pats: &[&str]| -> Option<String> {
         for pat in pats {
+            let canon_pat = canonical_model_name(pat);
             for f in &files {
                 let cat = f.get("category").and_then(|v| v.as_str()).unwrap_or("");
                 if !cats.contains(&cat) {
                     continue;
                 }
-                let name = f
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                let id = f.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                if name.contains(pat) || id.to_lowercase().contains(pat) {
-                    return Some(id.to_string());
+                let raw_id = f.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let name = canonical_model_name(
+                    f.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                );
+                let id = canonical_model_name(raw_id);
+                if name.contains(&canon_pat) || id.contains(&canon_pat) {
+                    return Some(raw_id.to_string());
                 }
             }
         }
         None
     };
 
-    let anima_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_06b", "qwen3_06b", "qwen3"]);
+    let anima_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_06b", "qwen3"]);
+    let zimage_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_4b", "qwen3"]);
     let anima_vae = find_by_cat(&["vae"], &["qwen_image_vae", "wan_2.1_vae"]);
-    let qwen21_llm = find_by_cat(&["text_encoders", "clip"], &["qwen3.5", "qwen_image_2.1", "qwen3vl", "qwen2.5_vl", "qwen25"]);
+    let qwen21_llm = find_by_cat(
+        &["text_encoders", "clip"],
+        &["qwen3.5", "qwen_image_2.1", "qwen_2.5_vl", "qwen3vl", "qwen25"],
+    );
     let qwen21_vae = find_by_cat(&["vae"], &["qwen_image_2.1_vae", "qwen_image_vae"]);
     let clip_l = find_by_cat(&["text_encoders", "clip"], &["clip_l"]);
     let clip_g = find_by_cat(&["text_encoders", "clip"], &["clip_g"]);
     let t5xxl = find_by_cat(&["text_encoders", "clip"], &["t5xxl", "t5-v1_1", "umt5"]);
     let flux_vae = find_by_cat(&["vae"], &["ae.safetensors", "flux_vae", "flux-vae", "ae.sft"]);
-    let flux2_llm = find_by_cat(&["text_encoders", "clip"], &["mistral", "qwen3"]);
+    let flux2_dev_llm = find_by_cat(&["text_encoders", "clip"], &["mistral", "qwen3"]);
+    let flux2_klein_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_4b", "qwen3"]);
     let flux2_vae = find_by_cat(&["vae"], &["flux2", "ae.safetensors", "ae.sft"]);
     let sd3_vae = find_by_cat(&["vae"], &["sd3", "sd35"]);
 
@@ -865,7 +891,12 @@ pub async fn fetch_resolved_models(
             } else if lower.contains("flux2") || lower.contains("flux-2") || lower.contains("flux_2") || lower.contains("flux.2") {
                 let mut slots = HashMap::new();
                 slots.insert("diffusion_model".into(), id.clone());
-                if let Some(ref llm) = flux2_llm {
+                let flux2_llm = if lower.contains("klein") {
+                    flux2_klein_llm.as_ref()
+                } else {
+                    flux2_dev_llm.as_ref()
+                };
+                if let Some(llm) = flux2_llm {
                     slots.insert("llm".into(), llm.clone());
                 }
                 if let Some(ref vae) = flux2_vae {
@@ -982,7 +1013,7 @@ pub async fn fetch_resolved_models(
             } else if lower.contains("z-image") || lower.contains("z_image") || lower.contains("zimage") {
                 let mut slots = HashMap::new();
                 slots.insert("diffusion_model".into(), id.clone());
-                if let Some(ref llm) = anima_llm {
+                if let Some(ref llm) = zimage_llm {
                     slots.insert("llm".into(), llm.clone());
                 }
                 if let Some(ref vae) = flux_vae {
@@ -1148,18 +1179,56 @@ where
         .ok_or_else(|| "Missing job id".to_string())?;
 
     let started_wall = std::time::Instant::now();
+    let timeout_secs = 600u64
+        .saturating_add((req.steps as u64).saturating_mul(20))
+        .saturating_add(if req.batch_count > 1 {
+            (req.batch_count as u64 - 1).saturating_mul(180)
+        } else {
+            0
+        })
+        .saturating_add(if req.hires.as_ref().is_some_and(|h| h.enabled) { 300 } else { 0 })
+        .saturating_add(if req.face_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 })
+        .saturating_add(if req.hand_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     let final_job = loop {
+        if std::time::Instant::now() >= deadline {
+            let _ = client
+                .post(format!("{base_url}/sdcpp/v1/jobs/{job_id}/cancel"))
+                .send()
+                .await;
+            return Err(format!(
+                "Generation timed out after {timeout_secs}s (job {job_id} may have stalled or the engine restarted)"
+            ));
+        }
         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
-        let poll: Value = client
+        let poll_resp = client
             .get(format!("{base_url}/sdcpp/v1/jobs/{job_id}"))
             .send()
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("Failed to poll generation job: {e}"))?;
+        let poll_status = poll_resp.status();
+        if poll_status == reqwest::StatusCode::NOT_FOUND {
+            return Err(
+                "Generation job disappeared (engine restarted or job expired)".to_string(),
+            );
+        }
+        if !poll_status.is_success() {
+            let body = poll_resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "Failed to poll generation job (HTTP {poll_status}): {body}"
+            ));
+        }
+        let poll: Value = poll_resp
             .json()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("Invalid generation job response: {e}"))?;
 
         let st = poll.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if st.is_empty() {
+            return Err(
+                "Generation job response is missing status (job may have disappeared)".to_string(),
+            );
+        }
         let stage = poll
             .get("progress")
             .and_then(|p| p.get("stage"))
@@ -1430,5 +1499,21 @@ white shirt, /* red dress, */ purple hair,
     fn handles_all_comments_and_unclosed_block() {
         assert_eq!(strip_prompt_comments("// only comment\n# another"), "");
         assert_eq!(strip_prompt_comments("1girl /* unclosed"), "1girl");
+    }
+
+    #[test]
+    fn ignores_block_openers_inside_line_comments() {
+        assert_eq!(
+            strip_prompt_comments("// note: /* opens a block\n1girl, solo"),
+            "1girl, solo"
+        );
+        assert_eq!(
+            strip_prompt_comments("# see /*\n1girl, solo"),
+            "1girl, solo"
+        );
+        assert_eq!(
+            strip_prompt_comments("1girl // /* x\nsolo"),
+            "1girl\nsolo"
+        );
     }
 }

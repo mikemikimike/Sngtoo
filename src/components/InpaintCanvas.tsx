@@ -32,6 +32,8 @@ export interface InpaintExportPayload {
 interface Props {
   t: TranslationDict;
   imageSrc: string | null;
+  strokesDataUrl: string | null;
+  onStrokesChange: (dataUrl: string | null) => void;
   padding: OutpaintPadding;
   invertMask: boolean;
   maskFeather: number;
@@ -46,6 +48,8 @@ const MAX_UNDO = 20;
 export function InpaintCanvas({
   t,
   imageSrc,
+  strokesDataUrl,
+  onStrokesChange,
   padding,
   invertMask,
   maskFeather,
@@ -388,6 +392,12 @@ export function InpaintCanvas({
     [imageSrc]
   );
 
+  const reportStrokes = useCallback(() => {
+    const s = strokesCanvasRef.current;
+    if (!s) return;
+    onStrokesChange(s.toDataURL("image/png"));
+  }, [onStrokesChange]);
+
   // Load new base image whenever imageSrc changes
   useEffect(() => {
     maskRequestRef.current += 1;
@@ -419,20 +429,39 @@ export function InpaintCanvas({
       const origH = img.naturalHeight;
       setNaturalSize({ w: origW, h: origH });
 
-      const initPad = { top: 0, bottom: 0, left: 0, right: 0 };
+      const initPad = { ...paddingRef.current };
       prevPaddingRef.current = initPad;
 
       const sCanvas = document.createElement("canvas");
-      sCanvas.width = origW;
-      sCanvas.height = origH;
+      sCanvas.width = origW + initPad.left + initPad.right;
+      sCanvas.height = origH + initPad.top + initPad.bottom;
       strokesCanvasRef.current = sCanvas;
       undoStackRef.current = [];
       setCanUndo(false);
       setHasStrokes(false);
 
-      renderBaseCanvas(img, initPad);
-      renderOverlay(initPad, origW, origH, invertMask);
-      emitExport(img, initPad, invertMask, maskFeather);
+      const finishLoad = () => {
+        if (cancelled) return;
+        renderBaseCanvas(img, initPad);
+        renderOverlay(initPad, origW, origH, invertMask);
+        emitExport(img, initPad, invertMask, maskFeather);
+      };
+      if (strokesDataUrl) {
+        const saved = new Image();
+        saved.onload = () => {
+          if (cancelled) return;
+          const sctx = sCanvas.getContext("2d");
+          if (sctx) {
+            sctx.clearRect(0, 0, sCanvas.width, sCanvas.height);
+            sctx.drawImage(saved, 0, 0, sCanvas.width, sCanvas.height);
+          }
+          finishLoad();
+        };
+        saved.onerror = () => finishLoad();
+        saved.src = strokesDataUrl;
+      } else {
+        finishLoad();
+      }
     };
     img.src = imageSrc;
     return () => {
@@ -473,6 +502,7 @@ export function InpaintCanvas({
       prevPaddingRef.current = { ...padding };
       undoStackRef.current = [];
       setCanUndo(false);
+      reportStrokes();
     }
 
     renderBaseCanvas(img, padding);
@@ -487,6 +517,7 @@ export function InpaintCanvas({
     renderBaseCanvas,
     renderOverlay,
     emitExport,
+    reportStrokes,
   ]);
 
   const pushUndo = () => {
@@ -512,6 +543,7 @@ export function InpaintCanvas({
     setCanUndo(undoStackRef.current.length > 0);
     renderOverlay(padding, naturalSize.w, naturalSize.h, invertMask);
     emitExport(loadedImgRef.current, padding, invertMask, maskFeather);
+    reportStrokes();
   }, [
     padding,
     naturalSize.w,
@@ -520,6 +552,7 @@ export function InpaintCanvas({
     maskFeather,
     renderOverlay,
     emitExport,
+    reportStrokes,
   ]);
 
   const clearMask = () => {
@@ -533,6 +566,7 @@ export function InpaintCanvas({
     setAutoMaskError(null);
     renderOverlay(padding, naturalSize.w, naturalSize.h, invertMask);
     emitExport(loadedImgRef.current, padding, invertMask, maskFeather);
+    reportStrokes();
   };
 
   const applySubjectMask = async () => {
@@ -612,6 +646,7 @@ export function InpaintCanvas({
       ctx.putImageData(out, pad.left, pad.top);
       renderOverlay(pad, nat.w, nat.h, inv);
       emitExport(requestImg, pad, inv, feather);
+      reportStrokes();
     } catch (e) {
       setAutoMaskError(String(e));
     } finally {
@@ -1033,6 +1068,7 @@ export function InpaintCanvas({
               setDrawing(false);
               lastPos.current = null;
               emitExport(loadedImgRef.current, padding, invertMask, maskFeather);
+              reportStrokes();
             }}
             className="absolute inset-0 h-full w-full cursor-crosshair rounded-lg"
           />

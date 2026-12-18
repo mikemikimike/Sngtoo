@@ -223,6 +223,7 @@ interface TabAttachments {
   inpaintBaseSrc: string | null;
   inpaintBaseDataUrl: string | null;
   inpaintMaskDataUrl: string | null;
+  inpaintStrokesDataUrl: string | null;
   inpaintPadding: OutpaintPadding;
   inpaintHasExpansion: boolean;
   inpaintExportDims: { w: number; h: number } | null;
@@ -300,6 +301,7 @@ function createDefaultAttachments(): TabAttachments {
     inpaintBaseSrc: null,
     inpaintBaseDataUrl: null,
     inpaintMaskDataUrl: null,
+    inpaintStrokesDataUrl: null,
     inpaintPadding: { top: 0, bottom: 0, left: 0, right: 0 },
     inpaintHasExpansion: false,
     inpaintExportDims: null,
@@ -662,6 +664,7 @@ export default function App() {
   const [inpaintBaseSrc, setInpaintBaseSrc] = useState<string | null>(null);
   const [inpaintBaseDataUrl, setInpaintBaseDataUrl] = useState<string | null>(null);
   const [inpaintMaskDataUrl, setInpaintMaskDataUrl] = useState<string | null>(null);
+  const [inpaintStrokesDataUrl, setInpaintStrokesDataUrl] = useState<string | null>(null);
   const [inpaintStrength, setInpaintStrength] = useState(0.75);
   const [inpaintPadding, setInpaintPadding] = useState<OutpaintPadding>({
     top: 0,
@@ -704,6 +707,7 @@ export default function App() {
     inpaintBaseSrc,
     inpaintBaseDataUrl,
     inpaintMaskDataUrl,
+    inpaintStrokesDataUrl,
     inpaintPadding,
     inpaintHasExpansion,
     inpaintExportDims,
@@ -1063,6 +1067,11 @@ export default function App() {
     setUpdateProgress(0);
     try {
       await api.prepareForUpdate().catch(() => {});
+      try {
+        setServerStatus(await api.getServerStatus());
+      } catch {
+        // keep polling will refresh status
+      }
       let downloaded = 0;
       let contentLength = 0;
       await update.downloadAndInstall((event) => {
@@ -1085,6 +1094,11 @@ export default function App() {
       setUpdateStatus("installing");
       await relaunch();
     } catch (e) {
+      try {
+        setServerStatus(await api.getServerStatus());
+      } catch {
+        // ignore status refresh errors
+      }
       setUpdateError(String(e));
       setUpdateStatus("error");
     }
@@ -1447,31 +1461,37 @@ export default function App() {
         setPendingLaunchFile(launchPath);
       })
       .catch(() => {});
+    api
+      .getStartupWarning()
+      .then((warning) => {
+        if (!alive || !warning) return;
+        setErrorMsg(warning);
+      })
+      .catch(() => {});
 
+    let lastPolledState = "";
     const pollStatus = async () => {
       try {
         const st = await api.getServerStatus();
-        if (!alive) return false;
+        if (!alive) return;
         setServerStatus(st);
         if (st.state === "ready") {
-          loadCatalogAndGallery();
-          return true;
+          if (lastPolledState !== "ready") loadCatalogAndGallery();
+        } else if (st.state === "error") {
+          if (lastPolledState !== "error") {
+            setErrorMsg(st.error ?? "Engine failed to start");
+          }
         }
-        if (st.state === "error") {
-          setErrorMsg(st.error ?? "Engine failed to start");
-          return true;
-        }
+        lastPolledState = st.state;
       } catch {
-        // retry
+        // retry on next poll
       }
-      return false;
     };
 
-    const timer = setInterval(async () => {
-      const done = await pollStatus();
-      if (done) clearInterval(timer);
-    }, 500);
-    pollStatus();
+    const timer = setInterval(() => {
+      void pollStatus();
+    }, 1000);
+    void pollStatus();
 
     return () => {
       alive = false;
@@ -2305,6 +2325,7 @@ export default function App() {
     setInpaintBaseSrc(next.inpaintBaseSrc);
     setInpaintBaseDataUrl(next.inpaintBaseDataUrl);
     setInpaintMaskDataUrl(next.inpaintMaskDataUrl);
+    setInpaintStrokesDataUrl(next.inpaintStrokesDataUrl);
     setInpaintPadding(next.inpaintPadding);
     setInpaintHasExpansion(next.inpaintHasExpansion);
     setInpaintExportDims(next.inpaintExportDims);
@@ -3593,6 +3614,26 @@ export default function App() {
     openSngtooDocument,
   ]);
 
+  // A second app launch forwards its .sngtoo argument to this instance.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    listen<string>("open-sngtoo-file", (event) => {
+      if (typeof event.payload === "string" && event.payload) {
+        setPendingLaunchFile(event.payload);
+      }
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   // Open a .sngtoo file dropped onto the window from Windows Explorer.
   // HTML5 drag and drop is enabled via dragDropEnabled: false in tauri.conf.json,
   // so dropped files arrive as standard File objects without filesystem paths.
@@ -3841,6 +3882,7 @@ export default function App() {
           setInpaintBaseSrc(url);
           setInpaintBaseDataUrl(reader.result);
           setInpaintMaskDataUrl(null);
+          setInpaintStrokesDataUrl(null);
           setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
           setInpaintHasExpansion(false);
           setInpaintExportDims(null);
@@ -6922,8 +6964,11 @@ export default function App() {
           ) : mode === "img2img" ? null : mode === "inpaint" ? (
             /* Inpaint & Outpaint Interactive Canvas */
             <InpaintCanvas
+              key={activeTabId}
               t={t}
               imageSrc={inpaintBaseSrc}
+              strokesDataUrl={inpaintStrokesDataUrl}
+              onStrokesChange={setInpaintStrokesDataUrl}
               padding={inpaintPadding}
               invertMask={inpaintInvertMask}
               maskFeather={inpaintMaskFeather}
@@ -6934,6 +6979,8 @@ export default function App() {
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
                 setInpaintBaseDataUrl(dataUrl);
+                setInpaintStrokesDataUrl(null);
+                setInpaintMaskDataUrl(null);
                 setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
                 setInpaintHasExpansion(false);
                 setInpaintExportDims({ w, h });
@@ -7583,12 +7630,21 @@ export default function App() {
             );
           }}
           onSave={async (nextCfg, restart) => {
-            const st = await api.saveConfig(nextCfg, restart);
-            setConfig(nextCfg);
-            setVaeTiling(Boolean(nextCfg.vaeTiling));
-            setServerStatus(st);
-            if (restart && st.state === "ready") {
-              await loadCatalogAndGallery();
+            try {
+              const st = await api.saveConfig(nextCfg, restart);
+              setConfig(nextCfg);
+              setVaeTiling(Boolean(nextCfg.vaeTiling));
+              setServerStatus(st);
+              if (restart && st.state === "ready") {
+                await loadCatalogAndGallery();
+              }
+            } catch (e) {
+              try {
+                setServerStatus(await api.getServerStatus());
+              } catch {
+                // ignore status refresh errors
+              }
+              throw e;
             }
           }}
         />

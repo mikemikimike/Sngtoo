@@ -19,6 +19,7 @@ import type {
 
 export const api = {
   getConfig: () => invoke<AppConfig>("get_config"),
+  getStartupWarning: () => invoke<string | null>("get_startup_warning"),
   saveConfig: (config: AppConfig, restart: boolean) =>
     invoke<ServerStatus>("save_config", { config, restart }),
   updateUiPrefs: (patch: UiPrefsPatch) =>

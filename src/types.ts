@@ -535,16 +535,38 @@ export function buildSmartModels(catalog: CatalogResponse): {
     }
     return "";
   };
+  const canonicalModelName = (s: string) =>
+    s.toLowerCase().replace(/[\s._-]+/g, "");
+  const findCanonicalFile = (list: ModelFileEntry[], patterns: string[]) => {
+    for (const pat of patterns) {
+      const canonPat = canonicalModelName(pat);
+      const hit = list.find(
+        (f) =>
+          canonicalModelName(f.name).includes(canonPat) ||
+          canonicalModelName(f.id).includes(canonPat)
+      );
+      if (hit) return hit.id;
+    }
+    return "";
+  };
 
-  const animaLlm = findFile(textEncoders, [/qwen[_-]?3[_-]?0\.?6b/i, /qwen3/i]);
+  const animaLlm = findCanonicalFile(textEncoders, ["qwen_3_06b", "qwen3"]);
+  const zimageLlm = findCanonicalFile(textEncoders, ["qwen_3_4b", "qwen3"]);
   const animaVae = findFile(vaes, [/qwen[_-]?image[_-]?vae/i, /wan[_-]?2\.?1[_-]?vae/i]);
-  const qwen21Llm = findFile(textEncoders, [/qwen3\.5|qwen[_-]?image[_-]?2\.1/i, /qwen3vl/i, /qwen2\.?5[_-]?vl/i]);
+  const qwen21Llm = findCanonicalFile(textEncoders, [
+    "qwen3.5",
+    "qwen_image_2.1",
+    "qwen_2.5_vl",
+    "qwen3vl",
+    "qwen25",
+  ]);
   const qwen21Vae = findFile(vaes, [/qwen[_-]?image[_-]?2\.1[_-]?vae/i, /qwen[_-]?image[_-]?vae/i]);
   const clipL = findFile(textEncoders, [/clip[_-]?l/i]);
   const clipG = findFile(textEncoders, [/clip[_-]?g/i]);
   const t5xxl = findFile(textEncoders, [/t5xxl/i, /t5[-_]?v1/i, /umt5/i]);
   const fluxVae = findFile(vaes, [/(^|[\\/])ae\.(safetensors|sft)$/i, /flux[_-]?vae/i, /\bae\b/i]);
-  const flux2Llm = findFile(textEncoders, [/mistral/i, /qwen3/i]);
+  const flux2DevLlm = findCanonicalFile(textEncoders, ["mistral", "qwen3"]);
+  const flux2KleinLlm = findCanonicalFile(textEncoders, ["qwen_3_4b", "qwen3"]);
   const flux2Vae = findFile(vaes, [/flux2/i, /(^|[\\/])ae\.(safetensors|sft)$/i]);
   const sd3Vae = findFile(vaes, [/sd3(\.?5)?/i]);
 
@@ -596,6 +618,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       });
     } else if (/flux[-_. ]?2/i.test(lower)) {
       const slots: Record<string, string> = { diffusion_model: f.id };
+      const flux2Llm = lower.includes("klein") ? flux2KleinLlm : flux2DevLlm;
       if (flux2Llm) slots.llm = flux2Llm;
       if (flux2Vae) slots.vae = flux2Vae;
       if (taeFlux2) slots.tae = taeFlux2;
@@ -709,7 +732,7 @@ export function buildSmartModels(catalog: CatalogResponse): {
       });
     } else if (/z[-_]?image/i.test(lower)) {
       const slots: Record<string, string> = { diffusion_model: f.id };
-      if (animaLlm) slots.llm = animaLlm;
+      if (zimageLlm) slots.llm = zimageLlm;
       if (fluxVae) slots.vae = fluxVae;
       if (taeFlux1) slots.tae = taeFlux1;
       const isTurbo = lower.includes("turbo");

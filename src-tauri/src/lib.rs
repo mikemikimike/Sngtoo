@@ -22,7 +22,7 @@ use tokio::sync::Mutex;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let cfg = AppConfig::load();
+    let (cfg, startup_warning) = AppConfig::load_with_warning();
     let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
     let config_arc = Arc::new(Mutex::new(cfg.clone()));
     let client = reqwest::Client::new();
@@ -36,10 +36,40 @@ pub fn run() {
         saved_jobs: Arc::new(Mutex::new(HashMap::new())),
         saving_jobs: Arc::new(Mutex::new(HashSet::new())),
         mcp: Arc::clone(&mcp),
+        startup_warning,
     };
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            use tauri::Emitter;
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            let cwd_path = std::path::Path::new(&cwd);
+            for arg in args.iter().skip(1) {
+                let p = std::path::Path::new(arg);
+                let resolved = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    cwd_path.join(p)
+                };
+                let is_sngtoo = resolved
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("sngtoo"))
+                    .unwrap_or(false);
+                if is_sngtoo {
+                    let _ = app.emit(
+                        "open-sngtoo-file",
+                        resolved.to_string_lossy().to_string(),
+                    );
+                    break;
+                }
+            }
+        }))
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
 
@@ -77,6 +107,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
+            commands::get_startup_warning,
             commands::save_config,
             commands::get_server_status,
             commands::restart_server,

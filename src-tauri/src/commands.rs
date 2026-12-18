@@ -31,6 +31,7 @@ pub struct AppState {
     pub saved_jobs: Arc<Mutex<HashMap<String, Vec<GalleryItem>>>>,
     pub saving_jobs: Arc<Mutex<HashSet<String>>>,
     pub mcp: crate::mcp::SharedMcpController,
+    pub startup_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -116,6 +117,11 @@ async fn engine_base_url(state: &State<'_, AppState>) -> Result<String, String> 
 #[tauri::command]
 pub async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
     Ok(state.config.lock().await.clone())
+}
+
+#[tauri::command]
+pub async fn get_startup_warning(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    Ok(state.startup_warning.clone())
 }
 
 #[tauri::command]
@@ -411,17 +417,31 @@ pub async fn get_lora_civitai_info(
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c.is_control())
+        || !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+    {
         return Err("Only http(s) URLs are allowed".into());
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
-            .creation_flags(0x08000000)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let target: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1, // SW_SHOWNORMAL
+            )
+        };
+        let code = result as isize;
+        if code <= 32 {
+            return Err(format!("Failed to open URL (ShellExecuteW returned {code})"));
+        }
         return Ok(());
     }
     #[cfg(target_os = "macos")]

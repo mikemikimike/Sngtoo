@@ -36,6 +36,37 @@ pub struct McpServerContext {
     pub client: reqwest::Client,
 }
 
+struct McpActivityGuard {
+    ctx: McpServerContext,
+    active: bool,
+    tool: &'static str,
+}
+
+impl McpActivityGuard {
+    fn new(ctx: &McpServerContext, tool: &'static str) -> Self {
+        Self {
+            ctx: ctx.clone(),
+            active: true,
+            tool,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for McpActivityGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.ctx.emit_activity(json!({
+                "active": false,
+                "tool": self.tool,
+            }));
+        }
+    }
+}
+
 impl McpServerContext {
     fn emit_activity(&self, payload: Value) {
         let _ = self.app.emit("mcp-activity", payload);
@@ -599,6 +630,7 @@ async fn handle_tool_call(
             let p_prog = prompt_for_ui.clone();
             let n_prog = neg_for_ui.clone();
             let l_prog = loras_for_ui.clone();
+            let mut activity_guard = McpActivityGuard::new(ctx, "generate_image");
             let res = run_full_generation_sync(&cfg, &base, &ctx.client, req, move |upd| {
                 ctx_prog.emit_activity(json!({
                     "active": true,
@@ -619,6 +651,7 @@ async fn handle_tool_call(
                 }));
             })
             .await;
+            activity_guard.disarm();
 
             match res {
                 Ok(items) => {
