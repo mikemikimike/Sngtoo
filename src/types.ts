@@ -566,7 +566,8 @@ export function buildSmartModels(catalog: CatalogResponse): {
   const t5xxl = findFile(textEncoders, [/t5xxl/i, /t5[-_]?v1/i, /umt5/i]);
   const fluxVae = findFile(vaes, [/(^|[\\/])ae\.(safetensors|sft)$/i, /flux[_-]?vae/i, /\bae\b/i]);
   const flux2DevLlm = findCanonicalFile(textEncoders, ["mistral", "qwen3"]);
-  const flux2KleinLlm = findCanonicalFile(textEncoders, ["qwen_3_4b", "qwen3"]);
+  const flux2Klein4bLlm = findCanonicalFile(textEncoders, ["qwen_3_4b", "qwen3"]);
+  const flux2Klein9bLlm = findCanonicalFile(textEncoders, ["qwen_3_8b", "qwen3"]);
   const flux2Vae = findFile(vaes, [/flux2/i, /(^|[\\/])ae\.(safetensors|sft)$/i]);
   const sd3Vae = findFile(vaes, [/sd3(\.?5)?/i]);
 
@@ -618,7 +619,11 @@ export function buildSmartModels(catalog: CatalogResponse): {
       });
     } else if (/flux[-_. ]?2/i.test(lower)) {
       const slots: Record<string, string> = { diffusion_model: f.id };
-      const flux2Llm = lower.includes("klein") ? flux2KleinLlm : flux2DevLlm;
+      const flux2Llm = lower.includes("klein")
+        ? lower.includes("9b")
+          ? flux2Klein9bLlm
+          : flux2Klein4bLlm
+        : flux2DevLlm;
       if (flux2Llm) slots.llm = flux2Llm;
       if (flux2Vae) slots.vae = flux2Vae;
       if (taeFlux2) slots.tae = taeFlux2;

@@ -16,29 +16,25 @@ use config::AppConfig;
 use engine::{start_engine, stop_engine, EngineState};
 use mcp::{McpController, McpServerContext};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use tauri::{Manager, RunEvent};
 use tokio::sync::Mutex;
 
+static PENDING_OPEN_FILES: OnceLock<StdMutex<Vec<String>>> = OnceLock::new();
+
+fn pending_open_files() -> &'static StdMutex<Vec<String>> {
+    PENDING_OPEN_FILES.get_or_init(|| StdMutex::new(Vec::new()))
+}
+
+pub fn take_pending_open_files() -> Vec<String> {
+    pending_open_files()
+        .lock()
+        .map(|mut pending| std::mem::take(&mut *pending))
+        .unwrap_or_default()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let (cfg, startup_warning) = AppConfig::load_with_warning();
-    let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
-    let config_arc = Arc::new(Mutex::new(cfg.clone()));
-    let client = reqwest::Client::new();
-    let mcp = Arc::new(Mutex::new(McpController::default()));
-
-    let state = AppState {
-        config: Arc::clone(&config_arc),
-        engine: Arc::clone(&engine),
-        client: client.clone(),
-        pending_meta: Arc::new(Mutex::new(HashMap::new())),
-        saved_jobs: Arc::new(Mutex::new(HashMap::new())),
-        saving_jobs: Arc::new(Mutex::new(HashSet::new())),
-        mcp: Arc::clone(&mcp),
-        startup_warning,
-    };
-
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -62,10 +58,11 @@ pub fn run() {
                     .map(|e| e.eq_ignore_ascii_case("sngtoo"))
                     .unwrap_or(false);
                 if is_sngtoo {
-                    let _ = app.emit(
-                        "open-sngtoo-file",
-                        resolved.to_string_lossy().to_string(),
-                    );
+                    let path_str = resolved.to_string_lossy().to_string();
+                    if let Ok(mut pending) = pending_open_files().lock() {
+                        pending.push(path_str.clone());
+                    }
+                    let _ = app.emit("open-sngtoo-file", path_str);
                     break;
                 }
             }
@@ -83,8 +80,24 @@ pub fn run() {
     }
 
     let app = builder
-        .manage(state)
         .setup(move |app| {
+            let (cfg, startup_warning) = AppConfig::load_with_warning();
+            let engine = Arc::new(Mutex::new(EngineState::new(&cfg)));
+            let config_arc = Arc::new(Mutex::new(cfg.clone()));
+            let client = reqwest::Client::new();
+            let mcp = Arc::new(Mutex::new(McpController::default()));
+            let state = AppState {
+                config: Arc::clone(&config_arc),
+                engine: Arc::clone(&engine),
+                client: client.clone(),
+                pending_meta: Arc::new(Mutex::new(HashMap::new())),
+                saved_jobs: Arc::new(Mutex::new(HashMap::new())),
+                saving_jobs: Arc::new(Mutex::new(HashSet::new())),
+                mcp: Arc::clone(&mcp),
+                startup_warning,
+            };
+            app.manage(state);
+
             let eng = Arc::clone(&engine);
             let cfg_clone = cfg.clone();
             let cli = client.clone();
@@ -108,6 +121,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::get_startup_warning,
+            commands::take_pending_open_files,
             commands::save_config,
             commands::get_server_status,
             commands::restart_server,

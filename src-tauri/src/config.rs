@@ -24,6 +24,32 @@ fn backup_corrupt_config(path: &Path) -> Result<PathBuf, String> {
     Err("Failed to choose a backup filename for corrupt config".to_string())
 }
 
+fn write_config_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let seq = CONFIG_SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = path.with_file_name(format!(
+        ".sngtoo.json.tmp-{}-{}",
+        std::process::id(),
+        seq
+    ));
+    if let Err(e) = std::fs::write(&tmp_path, content) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Failed to write {}: {e}", tmp_path.display()));
+    }
+    if let Err(rename_err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        std::fs::write(path, content).map_err(|e| {
+            format!(
+                "Failed to save {} (rename: {rename_err}; write: {e})",
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoraRecent {
@@ -316,29 +342,43 @@ impl AppConfig {
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let seq = CONFIG_SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = path.with_file_name(format!(
-            ".sngtoo.json.tmp-{}-{}",
-            std::process::id(),
-            seq
+        write_config_atomic(&path, json.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "sngtoo_config_{name}_{}",
+            std::process::id()
         ));
-        if let Err(e) = std::fs::write(&tmp_path, json.as_bytes()) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("Failed to write {}: {e}", tmp_path.display()));
-        }
-        if let Err(rename_err) = std::fs::rename(&tmp_path, &path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            std::fs::write(&path, json.as_bytes()).map_err(|e| {
-                format!(
-                    "Failed to save {} (rename: {rename_err}; write: {e})",
-                    path.display()
-                )
-            })?;
-        }
-        Ok(())
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn backs_up_corrupt_config_file() {
+        let dir = test_dir("backup");
+        let path = dir.join("sngtoo.json");
+        std::fs::write(&path, "{broken").unwrap();
+        let backup = backup_corrupt_config(&path).expect("backup should succeed");
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "{broken");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writes_config_atomically() {
+        let dir = test_dir("atomic");
+        let path = dir.join("sngtoo.json");
+        write_config_atomic(&path, br#"{"ok":true}"#).expect("atomic save should succeed");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"ok":true}"#);
+        assert!(!dir.join("sngtoo.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

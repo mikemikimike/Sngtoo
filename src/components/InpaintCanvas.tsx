@@ -32,8 +32,8 @@ export interface InpaintExportPayload {
 interface Props {
   t: TranslationDict;
   imageSrc: string | null;
-  strokesDataUrl: string | null;
-  onStrokesChange: (dataUrl: string | null) => void;
+  strokesCanvas: HTMLCanvasElement | null;
+  onStrokesCanvasChange: (canvas: HTMLCanvasElement | null) => void;
   padding: OutpaintPadding;
   invertMask: boolean;
   maskFeather: number;
@@ -48,8 +48,8 @@ const MAX_UNDO = 20;
 export function InpaintCanvas({
   t,
   imageSrc,
-  strokesDataUrl,
-  onStrokesChange,
+  strokesCanvas,
+  onStrokesCanvasChange,
   padding,
   invertMask,
   maskFeather,
@@ -88,6 +88,8 @@ export function InpaintCanvas({
   const maskRequestRef = useRef(0);
   const onExportChangeRef = useRef(onExportChange);
   onExportChangeRef.current = onExportChange;
+  const onStrokesCanvasChangeRef = useRef(onStrokesCanvasChange);
+  onStrokesCanvasChangeRef.current = onStrokesCanvasChange;
 
   const hasExpansion =
     padding.top > 0 || padding.bottom > 0 || padding.left > 0 || padding.right > 0;
@@ -392,12 +394,6 @@ export function InpaintCanvas({
     [imageSrc]
   );
 
-  const reportStrokes = useCallback(() => {
-    const s = strokesCanvasRef.current;
-    if (!s) return;
-    onStrokesChange(s.toDataURL("image/png"));
-  }, [onStrokesChange]);
-
   // Load new base image whenever imageSrc changes
   useEffect(() => {
     maskRequestRef.current += 1;
@@ -432,36 +428,29 @@ export function InpaintCanvas({
       const initPad = { ...paddingRef.current };
       prevPaddingRef.current = initPad;
 
-      const sCanvas = document.createElement("canvas");
-      sCanvas.width = origW + initPad.left + initPad.right;
-      sCanvas.height = origH + initPad.top + initPad.bottom;
+      const canvasW = origW + initPad.left + initPad.right;
+      const canvasH = origH + initPad.top + initPad.bottom;
+      let sCanvas = strokesCanvas;
+      if (!sCanvas || sCanvas.width !== canvasW || sCanvas.height !== canvasH) {
+        const next = document.createElement("canvas");
+        next.width = canvasW;
+        next.height = canvasH;
+        if (strokesCanvas && strokesCanvas.width > 0 && strokesCanvas.height > 0) {
+          next
+            .getContext("2d")
+            ?.drawImage(strokesCanvas, 0, 0, canvasW, canvasH);
+        }
+        sCanvas = next;
+        onStrokesCanvasChangeRef.current(next);
+      }
       strokesCanvasRef.current = sCanvas;
       undoStackRef.current = [];
       setCanUndo(false);
       setHasStrokes(false);
 
-      const finishLoad = () => {
-        if (cancelled) return;
-        renderBaseCanvas(img, initPad);
-        renderOverlay(initPad, origW, origH, invertMask);
-        emitExport(img, initPad, invertMask, maskFeather);
-      };
-      if (strokesDataUrl) {
-        const saved = new Image();
-        saved.onload = () => {
-          if (cancelled) return;
-          const sctx = sCanvas.getContext("2d");
-          if (sctx) {
-            sctx.clearRect(0, 0, sCanvas.width, sCanvas.height);
-            sctx.drawImage(saved, 0, 0, sCanvas.width, sCanvas.height);
-          }
-          finishLoad();
-        };
-        saved.onerror = () => finishLoad();
-        saved.src = strokesDataUrl;
-      } else {
-        finishLoad();
-      }
+      renderBaseCanvas(img, initPad);
+      renderOverlay(initPad, origW, origH, invertMask);
+      emitExport(img, initPad, invertMask, maskFeather);
     };
     img.src = imageSrc;
     return () => {
@@ -499,10 +488,10 @@ export function InpaintCanvas({
         }
       }
       strokesCanvasRef.current = nextStrokes;
+      onStrokesCanvasChangeRef.current(nextStrokes);
       prevPaddingRef.current = { ...padding };
       undoStackRef.current = [];
       setCanUndo(false);
-      reportStrokes();
     }
 
     renderBaseCanvas(img, padding);
@@ -517,7 +506,6 @@ export function InpaintCanvas({
     renderBaseCanvas,
     renderOverlay,
     emitExport,
-    reportStrokes,
   ]);
 
   const pushUndo = () => {
@@ -543,7 +531,6 @@ export function InpaintCanvas({
     setCanUndo(undoStackRef.current.length > 0);
     renderOverlay(padding, naturalSize.w, naturalSize.h, invertMask);
     emitExport(loadedImgRef.current, padding, invertMask, maskFeather);
-    reportStrokes();
   }, [
     padding,
     naturalSize.w,
@@ -552,7 +539,6 @@ export function InpaintCanvas({
     maskFeather,
     renderOverlay,
     emitExport,
-    reportStrokes,
   ]);
 
   const clearMask = () => {
@@ -566,7 +552,6 @@ export function InpaintCanvas({
     setAutoMaskError(null);
     renderOverlay(padding, naturalSize.w, naturalSize.h, invertMask);
     emitExport(loadedImgRef.current, padding, invertMask, maskFeather);
-    reportStrokes();
   };
 
   const applySubjectMask = async () => {
@@ -646,7 +631,6 @@ export function InpaintCanvas({
       ctx.putImageData(out, pad.left, pad.top);
       renderOverlay(pad, nat.w, nat.h, inv);
       emitExport(requestImg, pad, inv, feather);
-      reportStrokes();
     } catch (e) {
       setAutoMaskError(String(e));
     } finally {
@@ -1068,7 +1052,6 @@ export function InpaintCanvas({
               setDrawing(false);
               lastPos.current = null;
               emitExport(loadedImgRef.current, padding, invertMask, maskFeather);
-              reportStrokes();
             }}
             className="absolute inset-0 h-full w-full cursor-crosshair rounded-lg"
           />

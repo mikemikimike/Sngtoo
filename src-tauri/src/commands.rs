@@ -125,6 +125,11 @@ pub async fn get_startup_warning(state: State<'_, AppState>) -> Result<Option<St
 }
 
 #[tauri::command]
+pub async fn take_pending_open_files() -> Result<Vec<String>, String> {
+    Ok(crate::take_pending_open_files())
+}
+
+#[tauri::command]
 pub async fn save_config(
     state: State<'_, AppState>,
     mut config: AppConfig,

@@ -715,6 +715,7 @@ async fn handle_tool_call(
                 "step": 0,
                 "totalSteps": 0,
             }));
+            let mut activity_guard = McpActivityGuard::new(ctx, "refine_image");
 
             let prompt = strip_prompt_comments(
                 &args
@@ -941,6 +942,7 @@ async fn handle_tool_call(
                 Some(meta),
                 "refined",
             )?;
+            activity_guard.disarm();
             ctx.emit_activity(json!({
                 "active": false,
                 "tool": "refine_image",

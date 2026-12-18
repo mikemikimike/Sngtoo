@@ -776,6 +776,23 @@ fn canonical_model_name(raw: &str) -> String {
         .collect()
 }
 
+fn select_flux2_llm<'a>(
+    lower_model_name: &str,
+    dev_llm: &'a Option<String>,
+    klein_4b_llm: &'a Option<String>,
+    klein_9b_llm: &'a Option<String>,
+) -> Option<&'a String> {
+    if lower_model_name.contains("klein") {
+        if lower_model_name.contains("9b") {
+            klein_9b_llm.as_ref()
+        } else {
+            klein_4b_llm.as_ref()
+        }
+    } else {
+        dev_llm.as_ref()
+    }
+}
+
 pub async fn fetch_resolved_models(
     base_url: &str,
     client: &reqwest::Client,
@@ -829,7 +846,8 @@ pub async fn fetch_resolved_models(
     let t5xxl = find_by_cat(&["text_encoders", "clip"], &["t5xxl", "t5-v1_1", "umt5"]);
     let flux_vae = find_by_cat(&["vae"], &["ae.safetensors", "flux_vae", "flux-vae", "ae.sft"]);
     let flux2_dev_llm = find_by_cat(&["text_encoders", "clip"], &["mistral", "qwen3"]);
-    let flux2_klein_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_4b", "qwen3"]);
+    let flux2_klein_4b_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_4b", "qwen3"]);
+    let flux2_klein_9b_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_8b", "qwen3"]);
     let flux2_vae = find_by_cat(&["vae"], &["flux2", "ae.safetensors", "ae.sft"]);
     let sd3_vae = find_by_cat(&["vae"], &["sd3", "sd35"]);
 
@@ -891,11 +909,12 @@ pub async fn fetch_resolved_models(
             } else if lower.contains("flux2") || lower.contains("flux-2") || lower.contains("flux_2") || lower.contains("flux.2") {
                 let mut slots = HashMap::new();
                 slots.insert("diffusion_model".into(), id.clone());
-                let flux2_llm = if lower.contains("klein") {
-                    flux2_klein_llm.as_ref()
-                } else {
-                    flux2_dev_llm.as_ref()
-                };
+                let flux2_llm = select_flux2_llm(
+                    &lower,
+                    &flux2_dev_llm,
+                    &flux2_klein_4b_llm,
+                    &flux2_klein_9b_llm,
+                );
                 if let Some(llm) = flux2_llm {
                     slots.insert("llm".into(), llm.clone());
                 }
@@ -1163,6 +1182,7 @@ where
 
     let sub_resp = client
         .post(format!("{base_url}/sdcpp/v1/img_gen"))
+        .timeout(std::time::Duration::from_secs(60))
         .json(&body)
         .send()
         .await
@@ -1194,6 +1214,7 @@ where
         if std::time::Instant::now() >= deadline {
             let _ = client
                 .post(format!("{base_url}/sdcpp/v1/jobs/{job_id}/cancel"))
+                .timeout(std::time::Duration::from_secs(10))
                 .send()
                 .await;
             return Err(format!(
@@ -1203,6 +1224,7 @@ where
         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
         let poll_resp = client
             .get(format!("{base_url}/sdcpp/v1/jobs/{job_id}"))
+            .timeout(std::time::Duration::from_secs(30))
             .send()
             .await
             .map_err(|e| format!("Failed to poll generation job: {e}"))?;
@@ -1401,7 +1423,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{save_png_and_meta, strip_prompt_comments};
+    use super::{
+        canonical_model_name, save_png_and_meta, select_flux2_llm, strip_prompt_comments,
+    };
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -1499,6 +1523,37 @@ white shirt, /* red dress, */ purple hair,
     fn handles_all_comments_and_unclosed_block() {
         assert_eq!(strip_prompt_comments("// only comment\n# another"), "");
         assert_eq!(strip_prompt_comments("1girl /* unclosed"), "1girl");
+    }
+
+    #[test]
+    fn selects_flux2_klein_encoder_by_size() {
+        let dev = Some("mistral".to_string());
+        let klein_4b = Some("qwen_3_4b".to_string());
+        let klein_9b = Some("qwen_3_8b".to_string());
+        assert_eq!(
+            select_flux2_llm("flux-2-klein-4b", &dev, &klein_4b, &klein_9b).map(String::as_str),
+            Some("qwen_3_4b")
+        );
+        assert_eq!(
+            select_flux2_llm("flux-2-klein-9b", &dev, &klein_4b, &klein_9b).map(String::as_str),
+            Some("qwen_3_8b")
+        );
+        assert_eq!(
+            select_flux2_llm("flux-2-dev", &dev, &klein_4b, &klein_9b).map(String::as_str),
+            Some("mistral")
+        );
+    }
+
+    #[test]
+    fn canonicalizes_official_comfy_encoder_names() {
+        assert_eq!(
+            canonical_model_name("qwen_2.5_vl_7b_fp8_scaled.safetensors"),
+            "qwen25vl7bfp8scaledsafetensors"
+        );
+        assert!(canonical_model_name("qwen_3_4b.safetensors")
+            .contains(&canonical_model_name("qwen_3_4b")));
+        assert!(canonical_model_name("qwen_3_8b_fp8mixed.safetensors")
+            .contains(&canonical_model_name("qwen_3_8b")));
     }
 
     #[test]

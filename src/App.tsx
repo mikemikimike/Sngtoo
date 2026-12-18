@@ -223,7 +223,7 @@ interface TabAttachments {
   inpaintBaseSrc: string | null;
   inpaintBaseDataUrl: string | null;
   inpaintMaskDataUrl: string | null;
-  inpaintStrokesDataUrl: string | null;
+  inpaintStrokesCanvas: HTMLCanvasElement | null;
   inpaintPadding: OutpaintPadding;
   inpaintHasExpansion: boolean;
   inpaintExportDims: { w: number; h: number } | null;
@@ -301,7 +301,7 @@ function createDefaultAttachments(): TabAttachments {
     inpaintBaseSrc: null,
     inpaintBaseDataUrl: null,
     inpaintMaskDataUrl: null,
-    inpaintStrokesDataUrl: null,
+    inpaintStrokesCanvas: null,
     inpaintPadding: { top: 0, bottom: 0, left: 0, right: 0 },
     inpaintHasExpansion: false,
     inpaintExportDims: null,
@@ -559,6 +559,7 @@ export default function App() {
     preprocessorStatus ?? catalog?.preprocessorsReady;
   const [loadedModelStatus, setLoadedModelStatus] = useState<ModelStatus | null>(null);
   const [unloadingModel, setUnloadingModel] = useState(false);
+  const [restartingServer, setRestartingServer] = useState(false);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [gallerySearch, setGallerySearch] = useState("");
   const [activeItem, setActiveItem] = useState<GalleryItem | null>(null);
@@ -664,7 +665,8 @@ export default function App() {
   const [inpaintBaseSrc, setInpaintBaseSrc] = useState<string | null>(null);
   const [inpaintBaseDataUrl, setInpaintBaseDataUrl] = useState<string | null>(null);
   const [inpaintMaskDataUrl, setInpaintMaskDataUrl] = useState<string | null>(null);
-  const [inpaintStrokesDataUrl, setInpaintStrokesDataUrl] = useState<string | null>(null);
+  const [inpaintStrokesCanvas, setInpaintStrokesCanvas] =
+    useState<HTMLCanvasElement | null>(null);
   const [inpaintStrength, setInpaintStrength] = useState(0.75);
   const [inpaintPadding, setInpaintPadding] = useState<OutpaintPadding>({
     top: 0,
@@ -707,7 +709,7 @@ export default function App() {
     inpaintBaseSrc,
     inpaintBaseDataUrl,
     inpaintMaskDataUrl,
-    inpaintStrokesDataUrl,
+    inpaintStrokesCanvas,
     inpaintPadding,
     inpaintHasExpansion,
     inpaintExportDims,
@@ -1095,9 +1097,13 @@ export default function App() {
       await relaunch();
     } catch (e) {
       try {
-        setServerStatus(await api.getServerStatus());
+        setServerStatus(await api.restartServer());
       } catch {
-        // ignore status refresh errors
+        try {
+          setServerStatus(await api.getServerStatus());
+        } catch {
+          // ignore status refresh errors
+        }
       }
       setUpdateError(String(e));
       setUpdateStatus("error");
@@ -1474,7 +1480,16 @@ export default function App() {
       try {
         const st = await api.getServerStatus();
         if (!alive) return;
-        setServerStatus(st);
+        setServerStatus((prev) =>
+          prev.state === st.state &&
+          prev.port === st.port &&
+          prev.baseUrl === st.baseUrl &&
+          prev.error === st.error &&
+          prev.enginePath === st.enginePath &&
+          prev.circularMode === st.circularMode
+            ? prev
+            : st
+        );
         if (st.state === "ready") {
           if (lastPolledState !== "ready") loadCatalogAndGallery();
         } else if (st.state === "error") {
@@ -2325,7 +2340,7 @@ export default function App() {
     setInpaintBaseSrc(next.inpaintBaseSrc);
     setInpaintBaseDataUrl(next.inpaintBaseDataUrl);
     setInpaintMaskDataUrl(next.inpaintMaskDataUrl);
-    setInpaintStrokesDataUrl(next.inpaintStrokesDataUrl);
+    setInpaintStrokesCanvas(next.inpaintStrokesCanvas);
     setInpaintPadding(next.inpaintPadding);
     setInpaintHasExpansion(next.inpaintHasExpansion);
     setInpaintExportDims(next.inpaintExportDims);
@@ -3624,8 +3639,19 @@ export default function App() {
       }
     })
       .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+        return api
+          .takePendingOpenFiles()
+          .then((paths) => {
+            if (!disposed && paths.length > 0) {
+              setPendingLaunchFile(paths[0]);
+            }
+          })
+          .catch(() => {});
       })
       .catch(() => {});
     return () => {
@@ -3882,7 +3908,7 @@ export default function App() {
           setInpaintBaseSrc(url);
           setInpaintBaseDataUrl(reader.result);
           setInpaintMaskDataUrl(null);
-          setInpaintStrokesDataUrl(null);
+          setInpaintStrokesCanvas(null);
           setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
           setInpaintHasExpansion(false);
           setInpaintExportDims(null);
@@ -4091,6 +4117,26 @@ export default function App() {
     const tail = primary.replace(/\\/g, "/").split("/").pop() ?? primary;
     return tail.replace(/\.(safetensors|gguf|ckpt)$/i, "");
   }, [loadedModelStatus, parsedCatalog.models]);
+
+  const handleRestartServer = useCallback(async () => {
+    if (restartingServer || isBusy) return;
+    setRestartingServer(true);
+    setErrorMsg(null);
+    try {
+      const st = await api.restartServer();
+      setServerStatus(st);
+      if (st.state === "ready") await loadCatalogAndGallery();
+    } catch (e) {
+      try {
+        setServerStatus(await api.getServerStatus());
+      } catch {
+        // ignore status refresh errors
+      }
+      setErrorMsg(String(e));
+    } finally {
+      setRestartingServer(false);
+    }
+  }, [restartingServer, isBusy, loadCatalogAndGallery]);
 
   const handleUnloadModel = useCallback(async () => {
     if (unloadingModel || isBusy || serverStatus.state !== "ready") return;
@@ -6967,8 +7013,8 @@ export default function App() {
               key={activeTabId}
               t={t}
               imageSrc={inpaintBaseSrc}
-              strokesDataUrl={inpaintStrokesDataUrl}
-              onStrokesChange={setInpaintStrokesDataUrl}
+              strokesCanvas={inpaintStrokesCanvas}
+              onStrokesCanvasChange={setInpaintStrokesCanvas}
               padding={inpaintPadding}
               invertMask={inpaintInvertMask}
               maskFeather={inpaintMaskFeather}
@@ -6979,7 +7025,7 @@ export default function App() {
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
                 setInpaintBaseDataUrl(dataUrl);
-                setInpaintStrokesDataUrl(null);
+                setInpaintStrokesCanvas(null);
                 setInpaintMaskDataUrl(null);
                 setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
                 setInpaintHasExpansion(false);
@@ -7536,6 +7582,22 @@ export default function App() {
                 : t.engineOffline}
             </span>
           </button>
+          {(serverStatus.state === "error" || serverStatus.state === "stopped") && (
+            <button
+              type="button"
+              onClick={() => void handleRestartServer()}
+              disabled={restartingServer || isBusy}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-xs text-zinc-300 transition hover:border-indigo-400/40 hover:bg-indigo-500/15 hover:text-indigo-200 disabled:cursor-not-allowed disabled:opacity-40"
+              title={t.restartEngine}
+            >
+              {restartingServer ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3 w-3" />
+              )}
+              <span>{restartingServer ? t.restarting : t.restartEngine}</span>
+            </button>
+          )}
         </div>
       </footer>
 

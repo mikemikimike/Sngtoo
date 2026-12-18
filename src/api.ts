@@ -72,6 +72,7 @@ export const api = {
   openOutputFolder: () => invoke<void>("open_output_folder"),
   revealFile: (filePath: string) => invoke<void>("reveal_file", { filePath }),
   getLaunchFile: () => invoke<string | null>("get_launch_file"),
+  takePendingOpenFiles: () => invoke<string[]>("take_pending_open_files"),
   pickSngtooOpenPath: (defaultDir?: string | null) =>
     invoke<string | null>("pick_sngtoo_open_path", {
       defaultDir: defaultDir ?? null,
