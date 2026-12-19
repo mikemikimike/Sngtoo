@@ -18,7 +18,7 @@
 - **Face & Hand Fix** — automatic or on-demand detection and img2img refinement.
 - **Gallery & presets** — configurable save templates and reusable prompt/parameter presets.
 - **Multi-language UI** — English, 正體中文 (臺灣), and 日本語.
-- **Built-in MCP server** — lets local AI agents generate and refine images while the app is open, with live progress shown in the app.
+- **Built-in [MCP server](docs/mcp.md)** — lets local AI agents generate and refine images while the app is open, with live progress shown in the app.
 
 ## Setup
 
@@ -53,30 +53,4 @@ npx tauri build --no-bundle
 
 The output is `src-tauri/target/release/sngtoo.exe`.
 
-For UI development with hot reload:
-
-```bash
-npm run tauri dev
-```
-
-## MCP server
-
-While the app is open, it serves a local MCP endpoint at `http://127.0.0.1:17861/mcp`:
-
-```json
-{
-  "mcpServers": {
-    "sngtoo": {
-      "url": "http://127.0.0.1:17861/mcp"
-    }
-  }
-}
-```
-
-Available tools:
-
-- `list_models`
-- `generate_image`
-- `refine_image`
-- `list_gallery`
-- `get_engine_status`
+For development setup, see [docs/development.md](docs/development.md).
