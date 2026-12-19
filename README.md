@@ -44,13 +44,4 @@ Place these in `engine/preprocessors/`:
 - `engine/preprocessors/rmbg.onnx` — [RMBG-1.4](https://huggingface.co/briaai/RMBG-1.4/blob/main/onnx/model.onnx) for automatic subject selection
 - `engine/preprocessors/depth_anything_small.onnx` — [Depth Anything Small](https://huggingface.co/yuvraj108c/Depth-Anything-Onnx/blob/main/depth_anything_vits14.onnx) for ControlNet depth
 
-### 4. Build
-
-```bash
-npm install
-npx tauri build --no-bundle
-```
-
-The output is `src-tauri/target/release/sngtoo.exe`.
-
-For development setup, see [docs/development.md](docs/development.md).
+For building from source and development setup, see [docs/development.md](docs/development.md).
