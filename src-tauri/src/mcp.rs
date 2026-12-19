@@ -36,6 +36,37 @@ pub struct McpServerContext {
     pub client: reqwest::Client,
 }
 
+struct McpActivityGuard {
+    ctx: McpServerContext,
+    active: bool,
+    tool: &'static str,
+}
+
+impl McpActivityGuard {
+    fn new(ctx: &McpServerContext, tool: &'static str) -> Self {
+        Self {
+            ctx: ctx.clone(),
+            active: true,
+            tool,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for McpActivityGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.ctx.emit_activity(json!({
+                "active": false,
+                "tool": self.tool,
+            }));
+        }
+    }
+}
+
 impl McpServerContext {
     fn emit_activity(&self, payload: Value) {
         let _ = self.app.emit("mcp-activity", payload);
@@ -50,54 +81,6 @@ impl McpServerContext {
         } else {
             Err(format!("Sngtoo engine is not ready yet (state: {state})."))
         }
-    }
-}
-
-struct GenerationActivityGuard<F: Fn(Value)> {
-    emit: F,
-    terminal: Value,
-}
-
-impl<F: Fn(Value)> GenerationActivityGuard<F> {
-    fn new(emit: F) -> Self {
-        Self {
-            emit,
-            terminal: json!({"active": false, "tool": "generate_image"}),
-        }
-    }
-}
-
-impl<F: Fn(Value)> Drop for GenerationActivityGuard<F> {
-    fn drop(&mut self) {
-        // Also release the UI when the request future is dropped or unwinds.
-        (self.emit)(self.terminal.take());
-    }
-}
-
-#[test]
-fn generation_activity_ends_once_even_during_unwind() {
-    let events = std::sync::Mutex::new(Vec::new());
-    let emit = |event| events.lock().unwrap().push(event);
-    {
-        let mut activity = GenerationActivityGuard::new(emit);
-        activity.terminal["savedItems"] = json!(["image"]);
-    }
-    {
-        let mut activity = GenerationActivityGuard::new(emit);
-        activity.terminal["error"] = json!("job lost");
-    }
-    let result = std::panic::catch_unwind(|| {
-        let _activity = GenerationActivityGuard::new(emit);
-        panic!("generation interrupted");
-    });
-    assert!(result.is_err());
-    let events = events.into_inner().unwrap();
-    assert_eq!(events.len(), 3);
-    assert_eq!(events[0]["savedItems"], json!(["image"]));
-    assert_eq!(events[1]["error"], "job lost");
-    for event in events {
-        assert_eq!(event["active"], false);
-        assert_eq!(event["tool"], "generate_image");
     }
 }
 
@@ -624,7 +607,6 @@ async fn handle_tool_call(
                 circular_mode,
             };
 
-            let mut activity_guard = GenerationActivityGuard::new(|event| ctx.emit_activity(event));
             ctx.emit_activity(json!({
                 "active": true,
                 "tool": "generate_image",
@@ -648,6 +630,7 @@ async fn handle_tool_call(
             let p_prog = prompt_for_ui.clone();
             let n_prog = neg_for_ui.clone();
             let l_prog = loras_for_ui.clone();
+            let mut activity_guard = McpActivityGuard::new(ctx, "generate_image");
             let res = run_full_generation_sync(&cfg, &base, &ctx.client, req, move |upd| {
                 ctx_prog.emit_activity(json!({
                     "active": true,
@@ -668,20 +651,25 @@ async fn handle_tool_call(
                 }));
             })
             .await;
+            activity_guard.disarm();
 
             match res {
                 Ok(items) => {
-                    activity_guard.terminal = json!({
+                    ctx.emit_activity(json!({
                         "active": false,
                         "tool": "generate_image",
                         "model": model_name_for_ui,
                         "prompt": prompt_for_ui,
                         "savedItems": items,
-                    });
+                    }));
                     Ok(json!({ "images": items }))
                 }
                 Err(e) => {
-                    activity_guard.terminal["error"] = json!(e);
+                    ctx.emit_activity(json!({
+                        "active": false,
+                        "tool": "generate_image",
+                        "error": e,
+                    }));
                     Err(e)
                 }
             }
@@ -727,6 +715,7 @@ async fn handle_tool_call(
                 "step": 0,
                 "totalSteps": 0,
             }));
+            let mut activity_guard = McpActivityGuard::new(ctx, "refine_image");
 
             let prompt = strip_prompt_comments(
                 &args
@@ -953,6 +942,7 @@ async fn handle_tool_call(
                 Some(meta),
                 "refined",
             )?;
+            activity_guard.disarm();
             ctx.emit_activity(json!({
                 "active": false,
                 "tool": "refine_image",
@@ -1040,24 +1030,87 @@ async fn handle_jsonrpc(ctx: &McpServerContext, req: Value) -> Option<Value> {
     Some(resp)
 }
 
-fn json_response(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
-    let bytes = serde_json::to_vec(body).unwrap_or_default();
-    Response::builder()
-        .status(status)
-        .header("Content-Type", "application/json")
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id")
-        .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
-        .body(Full::new(Bytes::from(bytes)))
-        .unwrap()
+/// Browser origins allowed to talk to the embedded MCP server. Non-browser
+/// MCP clients (Claude Desktop, Claude Code, etc.) do not send an `Origin`
+/// header and are allowed separately.
+const ALLOWED_APP_ORIGINS: &[&str] = &[
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
+#[cfg(debug_assertions)]
+const ALLOWED_DEV_ORIGINS: &[&str] = &["http://localhost:1420", "http://127.0.0.1:1420"];
+
+fn is_allowed_origin(origin: &str) -> bool {
+    let trimmed = origin.trim().trim_end_matches('/');
+    if ALLOWED_APP_ORIGINS
+        .iter()
+        .any(|allowed| trimmed.eq_ignore_ascii_case(allowed))
+    {
+        return true;
+    }
+    #[cfg(debug_assertions)]
+    if ALLOWED_DEV_ORIGINS
+        .iter()
+        .any(|allowed| trimmed.eq_ignore_ascii_case(allowed))
+    {
+        return true;
+    }
+    false
 }
 
-fn empty_response(status: StatusCode) -> Response<Full<Bytes>> {
-    Response::builder()
-        .status(status)
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id")
-        .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
+fn is_allowed_host(host: &str) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let host_only = if host.starts_with('[') {
+        match host.find(']') {
+            Some(end) => &host[..=end],
+            None => return false,
+        }
+    } else {
+        match host.rfind(':') {
+            Some(idx) => &host[..idx],
+            None => &host,
+        }
+    };
+    matches!(host_only, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn apply_cors_headers(
+    mut builder: hyper::http::response::Builder,
+    cors_origin: Option<&str>,
+) -> hyper::http::response::Builder {
+    builder = builder.header("Vary", "Origin");
+    if let Some(origin) = cors_origin {
+        builder = builder
+            .header("Access-Control-Allow-Origin", origin)
+            .header("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id")
+            .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS");
+    }
+    builder
+}
+
+fn json_response(
+    status: StatusCode,
+    body: &Value,
+    cors_origin: Option<&str>,
+) -> Response<Full<Bytes>> {
+    let bytes = serde_json::to_vec(body).unwrap_or_default();
+    apply_cors_headers(
+        Response::builder()
+            .status(status)
+            .header("Content-Type", "application/json"),
+        cors_origin,
+    )
+    .body(Full::new(Bytes::from(bytes)))
+    .unwrap()
+}
+
+fn empty_response(status: StatusCode, cors_origin: Option<&str>) -> Response<Full<Bytes>> {
+    apply_cors_headers(Response::builder().status(status), cors_origin)
         .body(Full::new(Bytes::new()))
         .unwrap()
 }
@@ -1069,20 +1122,53 @@ async fn handle_http(
     let path = req.uri().path();
     let method = req.method().clone();
 
+    // Reject DNS-rebinding Host headers.
+    let host_ok = req
+        .headers()
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_allowed_host);
+    if !host_ok {
+        return Ok(json_response(
+            StatusCode::FORBIDDEN,
+            &json!({ "error": "Forbidden: invalid Host header" }),
+            None,
+        ));
+    }
+
+    // Only allow same-app origins (or no Origin for native MCP clients).
+    let cors_origin: Option<String> = match req.headers().get("origin") {
+        Some(value) => match value.to_str() {
+            Ok(origin) if is_allowed_origin(origin) => {
+                Some(origin.trim().trim_end_matches('/').to_string())
+            }
+            _ => {
+                return Ok(json_response(
+                    StatusCode::FORBIDDEN,
+                    &json!({ "error": "Forbidden: invalid Origin header" }),
+                    None,
+                ));
+            }
+        },
+        None => None,
+    };
+    let cors = cors_origin.as_deref();
+
     if method == Method::OPTIONS {
-        return Ok(empty_response(StatusCode::NO_CONTENT));
+        return Ok(empty_response(StatusCode::NO_CONTENT, cors));
     }
 
     if path != "/mcp" && path != "/" {
         return Ok(json_response(
             StatusCode::NOT_FOUND,
             &json!({ "error": "Not found. Use POST /mcp." }),
+            cors,
         ));
     }
 
     match method {
-        Method::DELETE => Ok(empty_response(StatusCode::OK)),
-        Method::GET => Ok(empty_response(StatusCode::METHOD_NOT_ALLOWED)),
+        Method::DELETE => Ok(empty_response(StatusCode::OK, cors)),
+        Method::GET => Ok(empty_response(StatusCode::METHOD_NOT_ALLOWED, cors)),
         Method::POST => {
             let body_bytes = req.into_body().collect().await?.to_bytes();
             let parsed: Value = match serde_json::from_slice(&body_bytes) {
@@ -1095,6 +1181,7 @@ async fn handle_http(
                             "id": null,
                             "error": { "code": -32700, "message": format!("Parse error: {e}") }
                         }),
+                        cors,
                     ));
                 }
             };
@@ -1108,17 +1195,17 @@ async fn handle_http(
                     }
                 }
                 if responses.is_empty() {
-                    Ok(empty_response(StatusCode::ACCEPTED))
+                    Ok(empty_response(StatusCode::ACCEPTED, cors))
                 } else {
-                    Ok(json_response(StatusCode::OK, &Value::Array(responses)))
+                    Ok(json_response(StatusCode::OK, &Value::Array(responses), cors))
                 }
             } else if let Some(resp) = handle_jsonrpc(&ctx, parsed).await {
-                Ok(json_response(StatusCode::OK, &resp))
+                Ok(json_response(StatusCode::OK, &resp, cors))
             } else {
-                Ok(empty_response(StatusCode::ACCEPTED))
+                Ok(empty_response(StatusCode::ACCEPTED, cors))
             }
         }
-        _ => Ok(empty_response(StatusCode::METHOD_NOT_ALLOWED)),
+        _ => Ok(empty_response(StatusCode::METHOD_NOT_ALLOWED, cors)),
     }
 }
 
@@ -1237,4 +1324,39 @@ async fn accept_loop(
         });
     }
     drop(listener);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_allowed_host, is_allowed_origin};
+
+    #[test]
+    fn rejects_foreign_browser_origins() {
+        assert!(!is_allowed_origin("https://evil.example"));
+        assert!(!is_allowed_origin("http://evil.example:17861"));
+        assert!(!is_allowed_origin("null"));
+        assert!(!is_allowed_origin("http://localhost:3000"));
+    }
+
+    #[test]
+    fn allows_app_and_dev_origins() {
+        assert!(is_allowed_origin("tauri://localhost"));
+        assert!(is_allowed_origin("http://tauri.localhost"));
+        assert!(is_allowed_origin("https://tauri.localhost"));
+        assert_eq!(
+            is_allowed_origin("http://localhost:1420"),
+            cfg!(debug_assertions)
+        );
+    }
+
+    #[test]
+    fn validates_loopback_host_headers() {
+        assert!(is_allowed_host("127.0.0.1:17861"));
+        assert!(is_allowed_host("localhost:17861"));
+        assert!(is_allowed_host("LOCALHOST"));
+        assert!(is_allowed_host("[::1]:17861"));
+        assert!(!is_allowed_host("evil.example:17861"));
+        assert!(!is_allowed_host("127.0.0.1.evil.example"));
+        assert!(!is_allowed_host(""));
+    }
 }

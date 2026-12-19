@@ -32,6 +32,8 @@ export interface InpaintExportPayload {
 interface Props {
   t: TranslationDict;
   imageSrc: string | null;
+  strokesCanvas: HTMLCanvasElement | null;
+  onStrokesCanvasChange: (canvas: HTMLCanvasElement | null) => void;
   padding: OutpaintPadding;
   invertMask: boolean;
   maskFeather: number;
@@ -46,6 +48,8 @@ const MAX_UNDO = 20;
 export function InpaintCanvas({
   t,
   imageSrc,
+  strokesCanvas,
+  onStrokesCanvasChange,
   padding,
   invertMask,
   maskFeather,
@@ -82,6 +86,10 @@ export function InpaintCanvas({
   const naturalSizeRef = useRef(naturalSize);
   naturalSizeRef.current = naturalSize;
   const maskRequestRef = useRef(0);
+  const onExportChangeRef = useRef(onExportChange);
+  onExportChangeRef.current = onExportChange;
+  const onStrokesCanvasChangeRef = useRef(onStrokesCanvasChange);
+  onStrokesCanvasChangeRef.current = onStrokesCanvasChange;
 
   const hasExpansion =
     padding.top > 0 || padding.bottom > 0 || padding.left > 0 || padding.right > 0;
@@ -198,7 +206,7 @@ export function InpaintCanvas({
     ) => {
       const strokes = strokesCanvasRef.current;
       if (!img || !strokes || img.naturalWidth === 0 || img.naturalHeight === 0) {
-        onExportChange({
+        onExportChangeRef.current({
           imageDataUrl: null,
           maskDataUrl: null,
           width: 0,
@@ -230,7 +238,7 @@ export function InpaintCanvas({
 
       const hasMask = expanded || painted;
       if (!hasMask) {
-        onExportChange({
+        onExportChangeRef.current({
           imageDataUrl: imageSrc,
           maskDataUrl: null,
           width: w,
@@ -374,7 +382,7 @@ export function InpaintCanvas({
         }
       }
 
-      onExportChange({
+      onExportChangeRef.current({
         imageDataUrl,
         maskDataUrl: finalMaskCanvas.toDataURL("image/png"),
         width: w,
@@ -383,7 +391,7 @@ export function InpaintCanvas({
         hasExpansion: expanded,
       });
     },
-    [imageSrc, onExportChange]
+    [imageSrc]
   );
 
   // Load new base image whenever imageSrc changes
@@ -395,7 +403,7 @@ export function InpaintCanvas({
       setHasStrokes(false);
       undoStackRef.current = [];
       setCanUndo(false);
-      onExportChange({
+      onExportChangeRef.current({
         imageDataUrl: null,
         maskDataUrl: null,
         width: 0,
@@ -417,12 +425,24 @@ export function InpaintCanvas({
       const origH = img.naturalHeight;
       setNaturalSize({ w: origW, h: origH });
 
-      const initPad = { top: 0, bottom: 0, left: 0, right: 0 };
+      const initPad = { ...paddingRef.current };
       prevPaddingRef.current = initPad;
 
-      const sCanvas = document.createElement("canvas");
-      sCanvas.width = origW;
-      sCanvas.height = origH;
+      const canvasW = origW + initPad.left + initPad.right;
+      const canvasH = origH + initPad.top + initPad.bottom;
+      let sCanvas = strokesCanvas;
+      if (!sCanvas || sCanvas.width !== canvasW || sCanvas.height !== canvasH) {
+        const next = document.createElement("canvas");
+        next.width = canvasW;
+        next.height = canvasH;
+        if (strokesCanvas && strokesCanvas.width > 0 && strokesCanvas.height > 0) {
+          next
+            .getContext("2d")
+            ?.drawImage(strokesCanvas, 0, 0, canvasW, canvasH);
+        }
+        sCanvas = next;
+        onStrokesCanvasChangeRef.current(next);
+      }
       strokesCanvasRef.current = sCanvas;
       undoStackRef.current = [];
       setCanUndo(false);
@@ -468,6 +488,7 @@ export function InpaintCanvas({
         }
       }
       strokesCanvasRef.current = nextStrokes;
+      onStrokesCanvasChangeRef.current(nextStrokes);
       prevPaddingRef.current = { ...padding };
       undoStackRef.current = [];
       setCanUndo(false);

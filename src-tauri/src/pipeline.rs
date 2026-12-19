@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const MCP_JOB_POLL_INTERVAL: Duration = Duration::from_millis(350);
-const MCP_JOB_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MCP_JOB_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -228,58 +227,72 @@ pub fn build_lora_json(loras: &[LoraSelection]) -> Value {
 /// - `// ...` line comments (preserving `://` such as URLs)
 /// - `# ...` full-line comments (leading optional whitespace)
 pub fn strip_prompt_comments(raw: &str) -> String {
-    // 1. Strip /* ... */ block comments.
-    let mut no_block = String::with_capacity(raw.len());
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                if bytes[i] == b'\n' {
-                    no_block.push('\n');
-                }
-                i += 1;
-            }
-            if i + 1 < bytes.len() {
-                i += 2; // consume */
-            } else {
-                break; // unclosed block comment runs to EOF
-            }
-        } else {
-            let ch = raw[i..].chars().next().unwrap();
-            no_block.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-
-    // 2. Strip // line comments (not ://) and full-line # comments.
+    // Single pass so comment openers inside // or # comments are ignored.
     let mut lines: Vec<String> = Vec::new();
-    for line in no_block.lines() {
-        let trimmed_start = line.trim_start();
-        if trimmed_start.starts_with('#') {
-            continue;
-        }
-        let mut cut = line.len();
-        let lb = line.as_bytes();
-        let mut j = 0;
-        while j + 1 < lb.len() {
-            if lb[j] == b'/' && lb[j + 1] == b'/' {
-                let is_url = j > 0 && lb[j - 1] == b':';
-                if !is_url {
-                    cut = j;
-                    break;
-                }
-            }
-            j += 1;
-        }
-        let cleaned = line[..cut].trim();
+    let mut current = String::new();
+    let mut in_block = false;
+    let mut i = 0;
+    let bytes = raw.as_bytes();
+    let flush_line = |lines: &mut Vec<String>, current: &mut String| {
+        let cleaned = current.trim();
         if !cleaned.is_empty() {
             lines.push(cleaned.to_string());
         }
+        current.clear();
+    };
+    while i < bytes.len() {
+        if in_block {
+            if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                in_block = false;
+                i += 2;
+                continue;
+            }
+            let ch = raw[i..].chars().next().unwrap();
+            if ch == '\n' {
+                flush_line(&mut lines, &mut current);
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+            flush_line(&mut lines, &mut current);
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'\n' {
+            flush_line(&mut lines, &mut current);
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'#' && current.trim().is_empty() {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            let is_url = i > 0 && bytes[i - 1] == b':';
+            if !is_url {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            in_block = true;
+            i += 2;
+            continue;
+        }
+        let ch = raw[i..].chars().next().unwrap();
+        if ch != '\r' {
+            current.push(ch);
+        }
+        i += ch.len_utf8();
     }
+    flush_line(&mut lines, &mut current);
 
-    // 3. Collapse accidental duplicate commas left by inline /* ... */ removals.
+    // Collapse accidental duplicate commas left by inline /* ... */ removals.
     let joined = lines.join("\n");
     let mut out = String::with_capacity(joined.len());
     let mut prev_comma = false;
@@ -442,6 +455,24 @@ fn next_sequence_in_dir(dir: &std::path::Path) -> u64 {
     max_seq + 1
 }
 
+fn has_seq_token(template: &str) -> bool {
+    match template.find("{seq") {
+        Some(start) => template[start..].contains('}'),
+        None => false,
+    }
+}
+
+fn seq_token_width(token: &str) -> usize {
+    if let Some(spec) = token.strip_prefix("seq:") {
+        spec.trim_end_matches('d')
+            .parse::<usize>()
+            .unwrap_or(5)
+            .clamp(1, 10)
+    } else {
+        5
+    }
+}
+
 fn replace_seq_tokens(template: &str, seq: u64) -> String {
     let mut out = String::with_capacity(template.len() + 8);
     let bytes = template.as_bytes();
@@ -450,11 +481,7 @@ fn replace_seq_tokens(template: &str, seq: u64) -> String {
         if template[i..].starts_with("{seq") {
             if let Some(rel_end) = template[i..].find('}') {
                 let token = &template[i + 1..i + rel_end]; // e.g. "seq" or "seq:5d"
-                let width: usize = if let Some(spec) = token.strip_prefix("seq:") {
-                    spec.trim_end_matches('d').parse::<usize>().unwrap_or(5).clamp(1, 10)
-                } else {
-                    5
-                };
+                let width = seq_token_width(token);
                 out.push_str(&format!("{seq:0>width$}"));
                 i += rel_end + 1;
                 continue;
@@ -465,6 +492,120 @@ fn replace_seq_tokens(template: &str, seq: u64) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+enum SeqTemplatePart {
+    Literal(String),
+    Seq(usize),
+}
+
+fn parse_seq_template(template: &str) -> Vec<SeqTemplatePart> {
+    let mut parts = Vec::new();
+    let mut literal = String::new();
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if template[i..].starts_with("{seq") {
+            if let Some(rel_end) = template[i..].find('}') {
+                if !literal.is_empty() {
+                    parts.push(SeqTemplatePart::Literal(std::mem::take(&mut literal)));
+                }
+                let token = &template[i + 1..i + rel_end];
+                parts.push(SeqTemplatePart::Seq(seq_token_width(token)));
+                i += rel_end + 1;
+                continue;
+            }
+        }
+        let ch = template[i..].chars().next().unwrap();
+        literal.push(ch);
+        i += ch.len_utf8();
+    }
+    if !literal.is_empty() {
+        parts.push(SeqTemplatePart::Literal(literal));
+    }
+    parts
+}
+
+fn match_seq_template(
+    parts: &[SeqTemplatePart],
+    rest: &str,
+    captured: Option<u64>,
+) -> Option<u64> {
+    match parts.split_first() {
+        None => {
+            if rest.is_empty() {
+                captured
+            } else {
+                None
+            }
+        }
+        Some((SeqTemplatePart::Literal(lit), tail)) => rest
+            .strip_prefix(lit.as_str())
+            .and_then(|remaining| match_seq_template(tail, remaining, captured)),
+        Some((SeqTemplatePart::Seq(width), tail)) => {
+            let min_digits = (*width).max(1);
+            let digit_len = rest
+                .bytes()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            if digit_len < min_digits {
+                return None;
+            }
+            for len in min_digits..=digit_len {
+                let (digits, remaining) = rest.split_at(len);
+                let Ok(value) = digits.parse::<u64>() else {
+                    continue;
+                };
+                if let Some(prev) = captured {
+                    if prev != value {
+                        continue;
+                    }
+                }
+                if let Some(found) = match_seq_template(tail, remaining, Some(value)) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+    }
+}
+
+fn next_sequence_for_template(
+    dir: &std::path::Path,
+    file_tpl: &str,
+    suffix: &str,
+    has_suffix_token: bool,
+) -> u64 {
+    let mut parts = parse_seq_template(file_tpl);
+    if !suffix.is_empty() && !has_suffix_token && suffix != "0" {
+        parts.push(SeqTemplatePart::Literal(format!("_{suffix}")));
+    }
+    let mut max_seq = 0u64;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if ext != "png" {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if let Some(seq) = match_seq_template(&parts, stem, None) {
+                if seq > max_seq {
+                    max_seq = seq;
+                }
+            }
+        }
+    }
+    max_seq + 1
 }
 
 pub fn save_png_and_meta(
@@ -529,11 +670,40 @@ pub fn save_png_and_meta(
     std::fs::create_dir_all(&target_dir)
         .map_err(|e| format!("Failed to create output directory {}: {e}", target_dir.display()))?;
 
-    let mut seq = next_sequence_in_dir(&target_dir);
     let has_suffix_token = tpl.contains("{suffix}");
+    let has_seq_token = has_seq_token(&file_tpl);
+    let mut seq = if has_seq_token {
+        next_sequence_for_template(&target_dir, &file_tpl, suffix, has_suffix_token)
+    } else {
+        next_sequence_in_dir(&target_dir)
+    };
+    let base_render = replace_seq_tokens(&file_tpl, 0);
+    let base_candidate = if has_seq_token || base_render.is_empty() {
+        None
+    } else {
+        Some(base_render)
+    };
+    let mut collision_index: u64 = 1;
+    let mut attempts: u64 = 0;
+    const MAX_FILENAME_ATTEMPTS: u64 = 10_000;
 
     let (png_path, stem) = loop {
-        let mut candidate = replace_seq_tokens(&file_tpl, seq);
+        if attempts >= MAX_FILENAME_ATTEMPTS {
+            return Err(format!(
+                "Could not find a unique filename in {} after {} attempts",
+                target_dir.display(),
+                MAX_FILENAME_ATTEMPTS
+            ));
+        }
+        let mut candidate = match &base_candidate {
+            Some(base) if attempts == 0 => base.clone(),
+            Some(base) => {
+                let name = format!("{base}_{collision_index}");
+                collision_index += 1;
+                name
+            }
+            None => replace_seq_tokens(&file_tpl, seq),
+        };
         if !suffix.is_empty() && !has_suffix_token && suffix != "0" {
             candidate.push('_');
             candidate.push_str(suffix);
@@ -548,7 +718,10 @@ pub fn save_png_and_meta(
         if !p.exists() {
             break (p, candidate);
         }
-        seq += 1;
+        if base_candidate.is_none() {
+            seq += 1;
+        }
+        attempts += 1;
     };
 
     // Embed metadata directly into the PNG (iTXt chunk). Only fall back to a
@@ -600,6 +773,30 @@ pub struct ResolvedModelInfo {
     pub default_clip_skip: i32,
 }
 
+fn canonical_model_name(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '_' | '-' | '.' | ' '))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn select_flux2_llm<'a>(
+    lower_model_name: &str,
+    dev_llm: &'a Option<String>,
+    klein_4b_llm: &'a Option<String>,
+    klein_9b_llm: &'a Option<String>,
+) -> Option<&'a String> {
+    if lower_model_name.contains("klein") {
+        if lower_model_name.contains("9b") {
+            klein_9b_llm.as_ref()
+        } else {
+            klein_4b_llm.as_ref()
+        }
+    } else {
+        dev_llm.as_ref()
+    }
+}
+
 pub async fn fetch_resolved_models(
     base_url: &str,
     client: &reqwest::Client,
@@ -621,34 +818,40 @@ pub async fn fetch_resolved_models(
 
     let find_by_cat = |cats: &[&str], pats: &[&str]| -> Option<String> {
         for pat in pats {
+            let canon_pat = canonical_model_name(pat);
             for f in &files {
                 let cat = f.get("category").and_then(|v| v.as_str()).unwrap_or("");
                 if !cats.contains(&cat) {
                     continue;
                 }
-                let name = f
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                let id = f.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                if name.contains(pat) || id.to_lowercase().contains(pat) {
-                    return Some(id.to_string());
+                let raw_id = f.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let name = canonical_model_name(
+                    f.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                );
+                let id = canonical_model_name(raw_id);
+                if name.contains(&canon_pat) || id.contains(&canon_pat) {
+                    return Some(raw_id.to_string());
                 }
             }
         }
         None
     };
 
-    let anima_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_06b", "qwen3_06b", "qwen3"]);
+    let anima_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_06b", "qwen3"]);
+    let zimage_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_4b", "qwen3"]);
     let anima_vae = find_by_cat(&["vae"], &["qwen_image_vae", "wan_2.1_vae"]);
-    let qwen21_llm = find_by_cat(&["text_encoders", "clip"], &["qwen3.5", "qwen_image_2.1", "qwen3vl", "qwen2.5_vl", "qwen25"]);
+    let qwen21_llm = find_by_cat(
+        &["text_encoders", "clip"],
+        &["qwen3.5", "qwen_image_2.1", "qwen_2.5_vl", "qwen3vl", "qwen25"],
+    );
     let qwen21_vae = find_by_cat(&["vae"], &["qwen_image_2.1_vae", "qwen_image_vae"]);
     let clip_l = find_by_cat(&["text_encoders", "clip"], &["clip_l"]);
     let clip_g = find_by_cat(&["text_encoders", "clip"], &["clip_g"]);
     let t5xxl = find_by_cat(&["text_encoders", "clip"], &["t5xxl", "t5-v1_1", "umt5"]);
     let flux_vae = find_by_cat(&["vae"], &["ae.safetensors", "flux_vae", "flux-vae", "ae.sft"]);
-    let flux2_llm = find_by_cat(&["text_encoders", "clip"], &["mistral", "qwen3"]);
+    let flux2_dev_llm = find_by_cat(&["text_encoders", "clip"], &["mistral", "qwen3"]);
+    let flux2_klein_4b_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_4b", "qwen3"]);
+    let flux2_klein_9b_llm = find_by_cat(&["text_encoders", "clip"], &["qwen_3_8b", "qwen3"]);
     let flux2_vae = find_by_cat(&["vae"], &["flux2", "ae.safetensors", "ae.sft"]);
     let sd3_vae = find_by_cat(&["vae"], &["sd3", "sd35"]);
 
@@ -710,7 +913,13 @@ pub async fn fetch_resolved_models(
             } else if lower.contains("flux2") || lower.contains("flux-2") || lower.contains("flux_2") || lower.contains("flux.2") {
                 let mut slots = HashMap::new();
                 slots.insert("diffusion_model".into(), id.clone());
-                if let Some(ref llm) = flux2_llm {
+                let flux2_llm = select_flux2_llm(
+                    &lower,
+                    &flux2_dev_llm,
+                    &flux2_klein_4b_llm,
+                    &flux2_klein_9b_llm,
+                );
+                if let Some(llm) = flux2_llm {
                     slots.insert("llm".into(), llm.clone());
                 }
                 if let Some(ref vae) = flux2_vae {
@@ -827,7 +1036,7 @@ pub async fn fetch_resolved_models(
             } else if lower.contains("z-image") || lower.contains("z_image") || lower.contains("zimage") {
                 let mut slots = HashMap::new();
                 slots.insert("diffusion_model".into(), id.clone());
-                if let Some(ref llm) = anima_llm {
+                if let Some(ref llm) = zimage_llm {
                     slots.insert("llm".into(), llm.clone());
                 }
                 if let Some(ref vae) = flux_vae {
@@ -965,18 +1174,29 @@ async fn wait_for_generation_job(
                 .await
                 .map_err(|e| format!("Job polling failed: {e}"))?;
             let http_status = response.status();
-            let payload = response.json::<Value>().await;
             if !http_status.is_success() {
-                let message = payload
+                let body = response.text().await.unwrap_or_default();
+                let parsed = serde_json::from_str::<Value>(&body).ok();
+                let message = parsed
                     .as_ref()
-                    .ok()
                     .and_then(job_error)
-                    .unwrap_or("Job unavailable");
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        let trimmed = body.trim();
+                        if trimmed.is_empty() {
+                            "Job unavailable".to_string()
+                        } else {
+                            trimmed.to_string()
+                        }
+                    });
                 return Err(format!(
                     "Job polling failed (HTTP {http_status}): {message}"
                 ));
             }
-            let poll = payload.map_err(|e| format!("Invalid job response: {e}"))?;
+            let poll = response
+                .json::<Value>()
+                .await
+                .map_err(|e| format!("Invalid job response: {e}"))?;
             let status = poll.get("status").and_then(Value::as_str).unwrap_or("");
             match status {
                 "completed" => return Ok(poll),
@@ -1029,7 +1249,10 @@ async fn wait_for_generation_job(
     match tokio::time::timeout(timeout, poll_job).await {
         Ok(result) => result,
         Err(_) => {
-            let message = format!("Generation timed out after {} seconds", timeout.as_secs());
+            let message = format!(
+                "Generation timed out after {}s (job {job_id} may have stalled or the engine restarted)",
+                timeout.as_secs()
+            );
             let cancel = client
                 .post(format!("{url}/cancel"))
                 .timeout(MCP_JOB_CANCEL_TIMEOUT)
@@ -1080,6 +1303,7 @@ where
 
     let sub_resp = client
         .post(format!("{base_url}/sdcpp/v1/img_gen"))
+        .timeout(std::time::Duration::from_secs(60))
         .json(&body)
         .send()
         .await
@@ -1096,12 +1320,22 @@ where
         .ok_or_else(|| "Missing job id".to_string())?;
 
     let started_wall = std::time::Instant::now();
+    let timeout_secs = 600u64
+        .saturating_add((req.steps as u64).saturating_mul(20))
+        .saturating_add(if req.batch_count > 1 {
+            (req.batch_count as u64 - 1).saturating_mul(180)
+        } else {
+            0
+        })
+        .saturating_add(if req.hires.as_ref().is_some_and(|h| h.enabled) { 300 } else { 0 })
+        .saturating_add(if req.face_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 })
+        .saturating_add(if req.hand_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 });
     let final_job = wait_for_generation_job(
         client,
         base_url,
         job_id,
         req.steps,
-        MCP_JOB_TIMEOUT,
+        Duration::from_secs(timeout_secs),
         MCP_JOB_POLL_INTERVAL,
         &on_progress,
     )
@@ -1364,6 +1598,30 @@ mod generation_job_tests {
     }
 
     #[tokio::test]
+    async fn poll_failure_preserves_plain_text_body() {
+        let (base_url, server) = start_server(|_| {
+            Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .body(Full::new(bytes::Bytes::from("engine exploded")))
+                .expect("mock response")
+        })
+        .await;
+        let error = wait_for_generation_job(
+            &reqwest::Client::new(),
+            &base_url,
+            "job-4",
+            4,
+            Duration::from_secs(3),
+            Duration::ZERO,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        server.abort();
+        assert!(error.contains("HTTP 502") && error.contains("engine exploded"));
+    }
+
+    #[tokio::test]
     async fn timeout_requests_job_cancellation() {
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancelled_for_server = Arc::clone(&cancelled);
@@ -1401,7 +1659,77 @@ mod generation_job_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_prompt_comments;
+    use super::{
+        canonical_model_name, save_png_and_meta, select_flux2_llm, strip_prompt_comments,
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn test_output_dir(name: &str) -> std::path::PathBuf {
+        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "sngtoo_pipeline_{name}_{}_{}",
+            std::process::id(),
+            seq
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn save_png_and_meta_appends_suffix_when_template_has_no_seq() {
+        let dir = test_output_dir("no_seq");
+        let output_dir = dir.to_string_lossy().to_string();
+
+        let first = save_png_and_meta(&output_dir, "{seed}", b"one", None, "0")
+            .expect("first save should succeed");
+        let second = save_png_and_meta(&output_dir, "{seed}", b"two", None, "0")
+            .expect("second save should succeed");
+        let third = save_png_and_meta(&output_dir, "{seed}", b"three", None, "0")
+            .expect("third save should succeed");
+
+        assert_eq!(first.file_name, "0.png");
+        assert_eq!(second.file_name, "0_1.png");
+        assert_eq!(third.file_name, "0_2.png");
+        assert_eq!(std::fs::read(dir.join("0.png")).unwrap(), b"one");
+        assert_eq!(std::fs::read(dir.join("0_1.png")).unwrap(), b"two");
+        assert_eq!(std::fs::read(dir.join("0_2.png")).unwrap(), b"three");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_and_meta_still_expands_seq_tokens() {
+        let dir = test_output_dir("with_seq");
+        let output_dir = dir.to_string_lossy().to_string();
+
+        let first = save_png_and_meta(&output_dir, "{seed}_{seq:5d}", b"one", None, "0")
+            .expect("first save should succeed");
+        let second = save_png_and_meta(&output_dir, "{seed}_{seq:5d}", b"two", None, "0")
+            .expect("second save should succeed");
+
+        assert_eq!(first.file_name, "0_00001.png");
+        assert_eq!(second.file_name, "0_00002.png");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_and_meta_continues_non_leading_seq_from_existing_files() {
+        let dir = test_output_dir("non_leading_seq");
+        let output_dir = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("0_00001.png"), b"old").unwrap();
+        std::fs::write(dir.join("0_00005.png"), b"old").unwrap();
+        std::fs::write(dir.join("猫猫.png"), b"other").unwrap();
+
+        let next = save_png_and_meta(&output_dir, "{seed}_{seq:5d}", b"new", None, "0")
+            .expect("save should succeed");
+
+        assert_eq!(next.file_name, "0_00006.png");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn strips_line_hash_and_block_comments() {
@@ -1431,5 +1759,52 @@ white shirt, /* red dress, */ purple hair,
     fn handles_all_comments_and_unclosed_block() {
         assert_eq!(strip_prompt_comments("// only comment\n# another"), "");
         assert_eq!(strip_prompt_comments("1girl /* unclosed"), "1girl");
+    }
+
+    #[test]
+    fn selects_flux2_klein_encoder_by_size() {
+        let dev = Some("mistral".to_string());
+        let klein_4b = Some("qwen_3_4b".to_string());
+        let klein_9b = Some("qwen_3_8b".to_string());
+        assert_eq!(
+            select_flux2_llm("flux-2-klein-4b", &dev, &klein_4b, &klein_9b).map(String::as_str),
+            Some("qwen_3_4b")
+        );
+        assert_eq!(
+            select_flux2_llm("flux-2-klein-9b", &dev, &klein_4b, &klein_9b).map(String::as_str),
+            Some("qwen_3_8b")
+        );
+        assert_eq!(
+            select_flux2_llm("flux-2-dev", &dev, &klein_4b, &klein_9b).map(String::as_str),
+            Some("mistral")
+        );
+    }
+
+    #[test]
+    fn canonicalizes_official_comfy_encoder_names() {
+        assert_eq!(
+            canonical_model_name("qwen_2.5_vl_7b_fp8_scaled.safetensors"),
+            "qwen25vl7bfp8scaledsafetensors"
+        );
+        assert!(canonical_model_name("qwen_3_4b.safetensors")
+            .contains(&canonical_model_name("qwen_3_4b")));
+        assert!(canonical_model_name("qwen_3_8b_fp8mixed.safetensors")
+            .contains(&canonical_model_name("qwen_3_8b")));
+    }
+
+    #[test]
+    fn ignores_block_openers_inside_line_comments() {
+        assert_eq!(
+            strip_prompt_comments("// note: /* opens a block\n1girl, solo"),
+            "1girl, solo"
+        );
+        assert_eq!(
+            strip_prompt_comments("# see /*\n1girl, solo"),
+            "1girl, solo"
+        );
+        assert_eq!(
+            strip_prompt_comments("1girl // /* x\nsolo"),
+            "1girl\nsolo"
+        );
     }
 }

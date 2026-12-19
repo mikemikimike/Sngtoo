@@ -260,6 +260,7 @@ function drawOpenPoseCanvas(
 
 interface Props {
   t: TranslationDict;
+  active?: boolean;
   sourceMode: DraftSourceMode;
   onSourceModeChange: (m: DraftSourceMode) => void;
   targetWidth: number;
@@ -272,6 +273,8 @@ interface Props {
   onLoadFromActiveGallery: (() => void) | null;
   // Active canvas output (updates whenever upload/sketch/openpose changes)
   onDraftExport: (dataUrl: string | null) => void;
+  sketchDataUrl: string | null;
+  onSketchChange: (dataUrl: string | null) => void;
   // Preprocessor preview & Result view
   controlPreviewUrl: string | null;
   showControlPreview: boolean;
@@ -286,6 +289,7 @@ interface Props {
 
 export function DraftStudioCanvas({
   t,
+  active = true,
   sourceMode,
   onSourceModeChange,
   targetWidth,
@@ -296,6 +300,8 @@ export function DraftStudioCanvas({
   onClearUploaded,
   onLoadFromActiveGallery,
   onDraftExport,
+  sketchDataUrl,
+  onSketchChange,
   controlPreviewUrl,
   showControlPreview,
   onToggleControlPreview,
@@ -323,6 +329,12 @@ export function DraftStudioCanvas({
   const sketchUndoStack = useRef<ImageData[]>([]);
   const [canUndo, setCanUndo] = useState(false);
   const sketchInitialized = useRef(false);
+  const sketchLoadTokenRef = useRef(0);
+  const lastSyncedSketchRef = useRef<string | null | undefined>(undefined);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const sourceModeRef = useRef(sourceMode);
+  sourceModeRef.current = sourceMode;
 
   // --- OpenPose 2D State ---
   const poseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -360,6 +372,7 @@ export function DraftStudioCanvas({
 
   // Global clipboard paste support (Ctrl+V) in Image mode
   useEffect(() => {
+    if (!active) return;
     const onPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
@@ -377,13 +390,25 @@ export function DraftStudioCanvas({
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [handleFile, onSourceModeChange]);
+  }, [active, handleFile, onSourceModeChange]);
 
   // --- Sketch helpers ---
+  const exportSketch = useCallback(
+    (c: HTMLCanvasElement) => {
+      const dataUrl = c.toDataURL("image/png");
+      lastSyncedSketchRef.current = dataUrl;
+      onSketchChange(dataUrl);
+      if (activeRef.current) onDraftExport(dataUrl);
+    },
+    [onDraftExport, onSketchChange]
+  );
+
   const initSketchCanvas = useCallback(
     (bg: "dark" | "light", preserveContent = false) => {
       const c = sketchCanvasRef.current;
       if (!c) return;
+      sketchLoadTokenRef.current += 1;
+      const sizeChanged = c.width !== exportW || c.height !== exportH;
       let prevImg: HTMLCanvasElement | null = null;
       if (preserveContent && c.width > 0 && c.height > 0) {
         prevImg = document.createElement("canvas");
@@ -400,30 +425,91 @@ export function DraftStudioCanvas({
       if (prevImg) {
         ctx.drawImage(prevImg, 0, 0, c.width, c.height);
       }
+      if (sizeChanged) {
+        sketchUndoStack.current = [];
+        setCanUndo(false);
+      }
       sketchInitialized.current = true;
-      onDraftExport(c.toDataURL("image/png"));
+      exportSketch(c);
+    },
+    [exportW, exportH, exportSketch]
+  );
+
+  const loadSketchFromDataUrl = useCallback(
+    (dataUrl: string | null, bg: "dark" | "light") => {
+      const c = sketchCanvasRef.current;
+      if (!c) return;
+      const token = ++sketchLoadTokenRef.current;
+      c.width = exportW;
+      c.height = exportH;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.fillStyle = bg === "dark" ? "#000000" : "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      sketchUndoStack.current = [];
+      setCanUndo(false);
+      sketchInitialized.current = true;
+      if (!dataUrl) {
+        if (activeRef.current && sourceModeRef.current === "sketch") {
+          onDraftExport(c.toDataURL("image/png"));
+        }
+        return;
+      }
+      const im = new Image();
+      im.onload = () => {
+        if (token !== sketchLoadTokenRef.current) return;
+        const c2 = sketchCanvasRef.current;
+        if (!c2) return;
+        const ctx2 = c2.getContext("2d", { willReadFrequently: true });
+        if (!ctx2) return;
+        ctx2.fillStyle = bg === "dark" ? "#000000" : "#ffffff";
+        ctx2.fillRect(0, 0, c2.width, c2.height);
+        ctx2.drawImage(im, 0, 0, c2.width, c2.height);
+        if (activeRef.current && sourceModeRef.current === "sketch") {
+          onDraftExport(c2.toDataURL("image/png"));
+        }
+      };
+      im.src = dataUrl;
     },
     [exportW, exportH, onDraftExport]
   );
 
-  // Sync sketch canvas when entering sketch mode or changing aspect ratio
+  // Sync sketch canvas with the active tab's sketch, sketch mode, and target size.
+  // Hidden instances stay idle so they never overwrite the active tab's draft.
   useEffect(() => {
-    if (sourceMode !== "sketch") return;
+    if (!active) return;
     const c = sketchCanvasRef.current;
     if (!c) return;
+    if (sketchDataUrl !== lastSyncedSketchRef.current) {
+      lastSyncedSketchRef.current = sketchDataUrl;
+      loadSketchFromDataUrl(sketchDataUrl, sketchBg);
+      return;
+    }
+    if (sourceMode !== "sketch") return;
     if (!sketchInitialized.current || c.width !== exportW || c.height !== exportH) {
       initSketchCanvas(sketchBg, sketchInitialized.current);
     } else {
       onDraftExport(c.toDataURL("image/png"));
     }
-  }, [sourceMode, exportW, exportH, initSketchCanvas, sketchBg, onDraftExport]);
+  }, [
+    active,
+    sketchDataUrl,
+    sourceMode,
+    exportW,
+    exportH,
+    sketchBg,
+    loadSketchFromDataUrl,
+    initSketchCanvas,
+    onDraftExport,
+  ]);
 
   // Sync image mode export
   useEffect(() => {
+    if (!active) return;
     if (sourceMode === "image") {
       onDraftExport(uploadedDataUrl);
     }
-  }, [sourceMode, uploadedDataUrl, onDraftExport]);
+  }, [active, sourceMode, uploadedDataUrl, onDraftExport]);
 
   // --- OpenPose render & export ---
   const exportCleanOpenPose = useCallback(
@@ -440,6 +526,7 @@ export function DraftStudioCanvas({
   );
 
   useEffect(() => {
+    if (!active) return;
     if (sourceMode !== "openpose") return;
     const c = poseCanvasRef.current;
     if (!c) return;
@@ -457,14 +544,15 @@ export function DraftStudioCanvas({
         ? { personIdx: dragTarget.personIdx, ptIdx: dragTarget.ptIdx }
         : null
     );
-  }, [sourceMode, exportW, exportH, people, dragTarget]);
+  }, [active, sourceMode, exportW, exportH, people, dragTarget]);
 
   // Export clean OpenPose whenever entering OpenPose mode or releasing drag / changing pose
   useEffect(() => {
+    if (!active) return;
     if (sourceMode === "openpose" && !dragTarget) {
       exportCleanOpenPose(people);
     }
-  }, [sourceMode, people, dragTarget, exportCleanOpenPose]);
+  }, [active, sourceMode, people, dragTarget, exportCleanOpenPose]);
 
   // Sketch drawing handlers
   const getSketchPos = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -491,9 +579,15 @@ export function DraftStudioCanvas({
     const ctx = c?.getContext("2d", { willReadFrequently: true });
     if (!c || !ctx || sketchUndoStack.current.length === 0) return;
     const snap = sketchUndoStack.current.pop()!;
+    if (snap.width !== c.width || snap.height !== c.height) {
+      // Snapshots from a previous canvas size cannot be restored safely.
+      sketchUndoStack.current = [];
+      setCanUndo(false);
+      return;
+    }
     ctx.putImageData(snap, 0, 0);
     setCanUndo(sketchUndoStack.current.length > 0);
-    onDraftExport(c.toDataURL("image/png"));
+    exportSketch(c);
   };
 
   const strokeSketch = (
@@ -547,6 +641,7 @@ export function DraftStudioCanvas({
         const c = sketchCanvasRef.current;
         const ctx = c?.getContext("2d");
         if (!c || !ctx) return;
+        sketchLoadTokenRef.current += 1;
         pushSketchUndo();
         ctx.fillStyle = sketchBg === "dark" ? "#000000" : "#ffffff";
         ctx.fillRect(0, 0, c.width, c.height);
@@ -554,7 +649,7 @@ export function DraftStudioCanvas({
         const dw = im.naturalWidth * scale;
         const dh = im.naturalHeight * scale;
         ctx.drawImage(im, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
-        onDraftExport(c.toDataURL("image/png"));
+        exportSketch(c);
       };
       im.src = reader.result;
     };
@@ -663,6 +758,9 @@ export function DraftStudioCanvas({
 
   const showDraftPane = viewMode === "draft" || viewMode === "split";
   const showResultPane = viewMode === "result" || viewMode === "split";
+  const controlPreviewActive = Boolean(showControlPreview && controlPreviewUrl);
+  const sketchVisible = sourceMode === "sketch" && !controlPreviewActive;
+  const poseVisible = sourceMode === "openpose" && !controlPreviewActive;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -985,28 +1083,28 @@ export function DraftStudioCanvas({
       {/* Main Split / Single Canvas Stage */}
       <div className="relative flex min-h-0 flex-1 gap-3 overflow-hidden p-4">
         {/* LEFT PANE: Interactive Draft / Sketch / OpenPose / Control Map */}
-        {showDraftPane && (
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              const f = e.dataTransfer.files?.[0];
-              if (f) {
-                onSourceModeChange("image");
-                handleFile(f);
-              }
-            }}
-            className={`relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border bg-[#0e1015]/80 p-3 transition ${
-              dragOver
-                ? "border-indigo-400 bg-indigo-500/10"
-                : "border-white/8"
-            }`}
-          >
+        {/* Kept mounted (hidden instead of unmounted) so the sketch canvas keeps its bitmap. */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            const f = e.dataTransfer.files?.[0];
+            if (f && f.type.startsWith("image/")) {
+              onSourceModeChange("image");
+              handleFile(f);
+            }
+          }}
+          className={`relative ${showDraftPane ? "flex" : "hidden"} min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border bg-[#0e1015]/80 p-3 transition ${
+            dragOver
+              ? "border-indigo-400 bg-indigo-500/10"
+              : "border-white/8"
+          }`}
+        >
             {/* Pane corner label */}
             <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded bg-black/65 px-2 py-0.5 text-xs font-medium text-zinc-300 backdrop-blur-xs">
               {showControlPreview && controlPreviewUrl
@@ -1020,9 +1118,9 @@ export function DraftStudioCanvas({
               {exportW}×{exportH}
             </div>
 
-            {showControlPreview && controlPreviewUrl ? (
+            {controlPreviewActive ? (
               <img
-                src={controlPreviewUrl}
+                src={controlPreviewUrl!}
                 alt="ControlNet preview"
                 className="max-h-full max-w-full rounded-lg border border-fuchsia-400/40 object-contain shadow-xl"
               />
@@ -1062,45 +1160,49 @@ export function DraftStudioCanvas({
                   </div>
                 </div>
               )
-            ) : sourceMode === "sketch" ? (
-              <canvas
-                ref={sketchCanvasRef}
-                onPointerDown={(e) => {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  pushSketchUndo();
-                  setSketchDrawing(true);
-                  const pt = getSketchPos(e);
-                  sketchLastPos.current = pt;
-                  strokeSketch(pt.x, pt.y, null);
-                }}
-                onPointerMove={(e) => {
-                  if (!sketchDrawing) return;
-                  const pt = getSketchPos(e);
-                  strokeSketch(pt.x, pt.y, sketchLastPos.current);
-                  sketchLastPos.current = pt;
-                }}
-                onPointerUp={() => {
-                  if (!sketchDrawing) return;
-                  setSketchDrawing(false);
-                  sketchLastPos.current = null;
-                  const c = sketchCanvasRef.current;
-                  if (c) onDraftExport(c.toDataURL("image/png"));
-                }}
-                style={{ aspectRatio: `${exportW} / ${exportH}` }}
-                className="max-h-full max-w-full cursor-crosshair touch-none rounded-lg border border-white/15 shadow-xl"
-              />
-            ) : (
-              <canvas
-                ref={poseCanvasRef}
-                onPointerDown={handlePosePointerDown}
-                onPointerMove={handlePosePointerMove}
-                onPointerUp={() => setDragTarget(null)}
-                style={{ aspectRatio: `${exportW} / ${exportH}` }}
-                className="max-h-full max-w-full cursor-grab touch-none rounded-lg border border-white/15 shadow-xl active:cursor-grabbing"
-              />
-            )}
+            ) : null}
+            <canvas
+              ref={sketchCanvasRef}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                sketchLoadTokenRef.current += 1;
+                pushSketchUndo();
+                setSketchDrawing(true);
+                const pt = getSketchPos(e);
+                sketchLastPos.current = pt;
+                strokeSketch(pt.x, pt.y, null);
+              }}
+              onPointerMove={(e) => {
+                if (!sketchDrawing) return;
+                const pt = getSketchPos(e);
+                strokeSketch(pt.x, pt.y, sketchLastPos.current);
+                sketchLastPos.current = pt;
+              }}
+              onPointerUp={() => {
+                if (!sketchDrawing) return;
+                setSketchDrawing(false);
+                sketchLastPos.current = null;
+                const c = sketchCanvasRef.current;
+                if (c) exportSketch(c);
+              }}
+              style={{
+                aspectRatio: `${exportW} / ${exportH}`,
+                display: sketchVisible ? undefined : "none",
+              }}
+              className="max-h-full max-w-full cursor-crosshair touch-none rounded-lg border border-white/15 shadow-xl"
+            />
+            <canvas
+              ref={poseCanvasRef}
+              onPointerDown={handlePosePointerDown}
+              onPointerMove={handlePosePointerMove}
+              onPointerUp={() => setDragTarget(null)}
+              style={{
+                aspectRatio: `${exportW} / ${exportH}`,
+                display: poseVisible ? undefined : "none",
+              }}
+              className="max-h-full max-w-full cursor-grab touch-none rounded-lg border border-white/15 shadow-xl active:cursor-grabbing"
+            />
           </div>
-        )}
 
         {/* RIGHT PANE: Generated Result / Live Preview */}
         {showResultPane && (

@@ -71,6 +71,7 @@ export interface TranslationDict {
   engineReady: string;
   engineBooting: string;
   engineOffline: string;
+  restartEngine: string;
   updateShort: string;
   unloadModel: string;
   unloadingModel: string;
@@ -483,6 +484,7 @@ const en: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "Booting",
   engineOffline: "Offline",
+  restartEngine: "Restart Engine",
   updateShort: "Update",
   unloadModel: "Unload",
   unloadingModel: "Unloading...",
@@ -881,6 +883,7 @@ const zhTW: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "啟動中",
   engineOffline: "離線",
+  restartEngine: "重啟引擎",
   updateShort: "更新",
   unloadModel: "卸載",
   unloadingModel: "卸載中...",
@@ -1279,6 +1282,7 @@ const ja: TranslationDict = {
   engineReady: "CUDA",
   engineBooting: "起動中",
   engineOffline: "オフライン",
+  restartEngine: "エンジン再起動",
   updateShort: "更新",
   unloadModel: "解除",
   unloadingModel: "解除中...",

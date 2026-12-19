@@ -8,46 +8,59 @@
  * - `# ...` full-line comments (leading optional whitespace)
  */
 export function stripPromptComments(raw: string): string {
-  // 1. Strip /* ... */ block comments while keeping newlines for line splitting.
-  let noBlock = "";
-  let i = 0;
-  while (i < raw.length) {
-    if (raw[i] === "/" && raw[i + 1] === "*") {
-      i += 2;
-      while (i + 1 < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) {
-        if (raw[i] === "\n") noBlock += "\n";
-        i += 1;
-      }
-      if (i + 1 < raw.length) {
-        i += 2;
-      } else {
-        break;
-      }
-    } else {
-      noBlock += raw[i];
-      i += 1;
-    }
-  }
-
-  // 2. Strip // line comments (not ://) and full-line # comments.
+  // Single pass so comment openers inside // or # comments are ignored.
   const lines: string[] = [];
-  for (const line of noBlock.split(/\r?\n/)) {
-    if (line.trimStart().startsWith("#")) continue;
-    let cut = line.length;
-    for (let j = 0; j + 1 < line.length; j += 1) {
-      if (line[j] === "/" && line[j + 1] === "/") {
-        const isUrl = j > 0 && line[j - 1] === ":";
-        if (!isUrl) {
-          cut = j;
-          break;
-        }
+  let current = "";
+  let inBlock = false;
+  let i = 0;
+  const flushLine = () => {
+    const cleaned = current.trim();
+    if (cleaned.length > 0) lines.push(cleaned);
+    current = "";
+  };
+  while (i < raw.length) {
+    if (inBlock) {
+      if (raw[i] === "*" && raw[i + 1] === "/") {
+        inBlock = false;
+        i += 2;
+        continue;
+      }
+      if (raw[i] === "\n") flushLine();
+      i += 1;
+      continue;
+    }
+    if (raw[i] === "\r" && raw[i + 1] === "\n") {
+      flushLine();
+      i += 2;
+      continue;
+    }
+    if (raw[i] === "\n") {
+      flushLine();
+      i += 1;
+      continue;
+    }
+    if (raw[i] === "#" && current.trim().length === 0) {
+      while (i < raw.length && raw[i] !== "\n") i += 1;
+      continue;
+    }
+    if (raw[i] === "/" && raw[i + 1] === "/") {
+      const isUrl = i > 0 && raw[i - 1] === ":";
+      if (!isUrl) {
+        while (i < raw.length && raw[i] !== "\n") i += 1;
+        continue;
       }
     }
-    const cleaned = line.slice(0, cut).trim();
-    if (cleaned.length > 0) lines.push(cleaned);
+    if (raw[i] === "/" && raw[i + 1] === "*") {
+      inBlock = true;
+      i += 2;
+      continue;
+    }
+    if (raw[i] !== "\r") current += raw[i];
+    i += 1;
   }
+  flushLine();
 
-  // 3. Collapse accidental duplicate commas left by inline /* ... */ removals.
+  // Collapse accidental duplicate commas left by inline /* ... */ removals.
   const joined = lines.join("\n");
   let out = "";
   let prevComma = false;

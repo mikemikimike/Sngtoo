@@ -215,6 +215,7 @@ interface TabAttachments {
   draftSourceMode: DraftSourceMode;
   uploadedDraftUrl: string | null;
   draftCanvasDataUrl: string | null;
+  sketchDataUrl: string | null;
   controlUseSeparate: boolean;
   separateControlUrl: string | null;
   processedControlUrl: string | null;
@@ -222,6 +223,7 @@ interface TabAttachments {
   inpaintBaseSrc: string | null;
   inpaintBaseDataUrl: string | null;
   inpaintMaskDataUrl: string | null;
+  inpaintStrokesCanvas: HTMLCanvasElement | null;
   inpaintPadding: OutpaintPadding;
   inpaintHasExpansion: boolean;
   inpaintExportDims: { w: number; h: number } | null;
@@ -291,6 +293,7 @@ function createDefaultAttachments(): TabAttachments {
     draftSourceMode: "image",
     uploadedDraftUrl: null,
     draftCanvasDataUrl: null,
+    sketchDataUrl: null,
     controlUseSeparate: false,
     separateControlUrl: null,
     processedControlUrl: null,
@@ -298,6 +301,7 @@ function createDefaultAttachments(): TabAttachments {
     inpaintBaseSrc: null,
     inpaintBaseDataUrl: null,
     inpaintMaskDataUrl: null,
+    inpaintStrokesCanvas: null,
     inpaintPadding: { top: 0, bottom: 0, left: 0, right: 0 },
     inpaintHasExpansion: false,
     inpaintExportDims: null,
@@ -506,6 +510,28 @@ const DEFAULT_SCHEDULERS = [
   "ays",
 ];
 
+const DEFAULT_FACE_FIX: DetailerOptions = {
+  enabled: false,
+  confidence: 0.35,
+  denoisingStrength: 0.38,
+  steps: 16,
+  padding: 1.55,
+  cropSize: 768,
+  maxDetections: 3,
+  promptOverride: "",
+};
+
+const DEFAULT_HAND_FIX: DetailerOptions = {
+  enabled: false,
+  confidence: 0.3,
+  denoisingStrength: 0.42,
+  steps: 18,
+  padding: 1.75,
+  cropSize: 768,
+  maxDetections: 4,
+  promptOverride: "",
+};
+
 export default function App() {
   const [mode, setMode] = useState<WorkspaceMode>("create");
   const [createTab, setCreateTab] = useState<CreateTab>("prompt");
@@ -533,6 +559,7 @@ export default function App() {
     preprocessorStatus ?? catalog?.preprocessorsReady;
   const [loadedModelStatus, setLoadedModelStatus] = useState<ModelStatus | null>(null);
   const [unloadingModel, setUnloadingModel] = useState(false);
+  const [restartingServer, setRestartingServer] = useState(false);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [gallerySearch, setGallerySearch] = useState("");
   const [activeItem, setActiveItem] = useState<GalleryItem | null>(null);
@@ -611,6 +638,7 @@ export default function App() {
   const [draftSourceMode, setDraftSourceMode] = useState<DraftSourceMode>("image");
   const [uploadedDraftUrl, setUploadedDraftUrl] = useState<string | null>(null);
   const [draftCanvasDataUrl, setDraftCanvasDataUrl] = useState<string | null>(null);
+  const [sketchDataUrl, setSketchDataUrl] = useState<string | null>(null);
   const [useInitImage, setUseInitImage] = useState(true);
   const [strength, setStrength] = useState(0.65);
 
@@ -637,6 +665,8 @@ export default function App() {
   const [inpaintBaseSrc, setInpaintBaseSrc] = useState<string | null>(null);
   const [inpaintBaseDataUrl, setInpaintBaseDataUrl] = useState<string | null>(null);
   const [inpaintMaskDataUrl, setInpaintMaskDataUrl] = useState<string | null>(null);
+  const [inpaintStrokesCanvas, setInpaintStrokesCanvas] =
+    useState<HTMLCanvasElement | null>(null);
   const [inpaintStrength, setInpaintStrength] = useState(0.75);
   const [inpaintPadding, setInpaintPadding] = useState<OutpaintPadding>({
     top: 0,
@@ -651,11 +681,27 @@ export default function App() {
     w: number;
     h: number;
   } | null>(null);
+  const handleInpaintExportChange = useCallback(
+    (payload: InpaintExportPayload) => {
+      setInpaintBaseDataUrl(payload.imageDataUrl);
+      setInpaintMaskDataUrl(payload.maskDataUrl);
+      setInpaintHasExpansion(payload.hasExpansion);
+      if (payload.width > 0 && payload.height > 0) {
+        setInpaintExportDims((prev) =>
+          prev && prev.w === payload.width && prev.h === payload.height
+            ? prev
+            : { w: payload.width, h: payload.height }
+        );
+      }
+    },
+    []
+  );
   const attachmentsRef = useRef<TabAttachments>(createDefaultAttachments());
   attachmentsRef.current = {
     draftSourceMode,
     uploadedDraftUrl,
     draftCanvasDataUrl,
+    sketchDataUrl,
     controlUseSeparate,
     separateControlUrl,
     processedControlUrl,
@@ -663,6 +709,7 @@ export default function App() {
     inpaintBaseSrc,
     inpaintBaseDataUrl,
     inpaintMaskDataUrl,
+    inpaintStrokesCanvas,
     inpaintPadding,
     inpaintHasExpansion,
     inpaintExportDims,
@@ -679,25 +726,11 @@ export default function App() {
   });
 
   const [faceFix, setFaceFix] = useState<DetailerOptions>({
-    enabled: false,
-    confidence: 0.35,
-    denoisingStrength: 0.38,
-    steps: 16,
-    padding: 1.55,
-    cropSize: 768,
-    maxDetections: 3,
-    promptOverride: "",
+    ...DEFAULT_FACE_FIX,
   });
 
   const [handFix, setHandFix] = useState<DetailerOptions>({
-    enabled: false,
-    confidence: 0.3,
-    denoisingStrength: 0.42,
-    steps: 18,
-    padding: 1.75,
-    cropSize: 768,
-    maxDetections: 4,
-    promptOverride: "",
+    ...DEFAULT_HAND_FIX,
   });
 
   // Refine Workbench state
@@ -857,7 +890,20 @@ export default function App() {
   const [historyApplySeq, setHistoryApplySeq] = useState(0);
   const historyTimerRef = useRef<number | null>(null);
   const docDialogOpenRef = useRef(false);
-  const [pendingLaunchFile, setPendingLaunchFile] = useState<string | null>(null);
+  const [pendingLaunchFiles, setPendingLaunchFiles] = useState<string[]>([]);
+  const enqueuePendingLaunchFiles = useCallback((paths: string[]) => {
+    setPendingLaunchFiles((prev) => {
+      const next = [...prev];
+      for (const p of paths) {
+        if (p && !next.includes(p)) next.push(p);
+      }
+      return next.length === prev.length ? prev : next;
+    });
+  }, []);
+  const [pendingDroppedDocument, setPendingDroppedDocument] = useState<{
+    fileName: string;
+    data: Partial<SngtooDocument> & Record<string, unknown>;
+  } | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [, setIsDocDirty] = useState(false);
@@ -1032,6 +1078,11 @@ export default function App() {
     setUpdateProgress(0);
     try {
       await api.prepareForUpdate().catch(() => {});
+      try {
+        setServerStatus(await api.getServerStatus());
+      } catch {
+        // keep polling will refresh status
+      }
       let downloaded = 0;
       let contentLength = 0;
       await update.downloadAndInstall((event) => {
@@ -1054,6 +1105,15 @@ export default function App() {
       setUpdateStatus("installing");
       await relaunch();
     } catch (e) {
+      try {
+        setServerStatus(await api.restartServer());
+      } catch {
+        try {
+          setServerStatus(await api.getServerStatus());
+        } catch {
+          // ignore status refresh errors
+        }
+      }
       setUpdateError(String(e));
       setUpdateStatus("error");
     }
@@ -1413,41 +1473,61 @@ export default function App() {
       .getLaunchFile()
       .then((launchPath) => {
         if (!alive || !launchPath) return;
-        setPendingLaunchFile(launchPath);
+        enqueuePendingLaunchFiles([launchPath]);
+      })
+      .catch(() => {});
+    api
+      .getStartupWarning()
+      .then((warning) => {
+        if (!alive || !warning) return;
+        setErrorMsg(warning);
       })
       .catch(() => {});
 
+    let lastPolledState = "";
     const pollStatus = async () => {
       try {
         const st = await api.getServerStatus();
-        if (!alive) return false;
-        setServerStatus(st);
+        if (!alive) return;
+        setServerStatus((prev) =>
+          prev.state === st.state &&
+          prev.port === st.port &&
+          prev.baseUrl === st.baseUrl &&
+          prev.error === st.error &&
+          prev.enginePath === st.enginePath &&
+          prev.circularMode === st.circularMode
+            ? prev
+            : st
+        );
         if (st.state === "ready") {
-          loadCatalogAndGallery();
-          return true;
+          if (lastPolledState !== "ready") loadCatalogAndGallery();
+        } else if (st.state === "error") {
+          if (lastPolledState !== "error") {
+            setErrorMsg(st.error ?? "Engine failed to start");
+          }
         }
-        if (st.state === "error") {
-          setErrorMsg(st.error ?? "Engine failed to start");
-          return true;
-        }
+        lastPolledState = st.state;
       } catch {
-        // retry
+        // retry on next poll
       }
-      return false;
     };
 
-    const timer = setInterval(async () => {
-      const done = await pollStatus();
-      if (done) clearInterval(timer);
-    }, 500);
-    pollStatus();
+    const timer = setInterval(() => {
+      void pollStatus();
+    }, 1000);
+    void pollStatus();
 
     return () => {
       alive = false;
       clearTimeout(updateTimer);
       clearInterval(timer);
     };
-  }, [loadCatalogAndGallery, handleCheckUpdate, getActiveTab]);
+  }, [
+    loadCatalogAndGallery,
+    handleCheckUpdate,
+    getActiveTab,
+    enqueuePendingLaunchFiles,
+  ]);
 
   // Listen for live AI Agent MCP activity
   useEffect(() => {
@@ -2031,23 +2111,35 @@ export default function App() {
     setRefineBusy(true);
     try {
       const m = activeItem.meta;
-      const cleanPrompt = finalPrompt;
-      const cleanNegative = finalNegativePrompt;
       const res = await api.refineImage({
         filePath: activeItem.filePath,
         recipe: m?.recipe ?? currentModel.recipeId,
         modelLabel: m?.modelLabel ?? currentModel.label,
         modelSlots: m?.modelSlots ?? effectiveSlots,
-        prompt: cleanPrompt || m?.prompt || "masterpiece, best quality, detailed",
-        negativePrompt: cleanNegative || m?.negativePrompt || "",
+        prompt: m
+          ? m.prompt || "masterpiece, best quality, detailed"
+          : finalPrompt || "masterpiece, best quality, detailed",
+        negativePrompt: m ? m.negativePrompt ?? "" : finalNegativePrompt,
         cfgScale: m?.cfgScale ?? cfgScale,
         samplingMethod: m?.samplingMethod ?? samplingMethod,
         scheduler: m?.scheduler ?? scheduler,
         clipSkip: m?.clipSkip ?? clipSkip,
         seed: m?.seed ?? seed,
-        loras: selectedLoras.length > 0 ? selectedLoras : m?.loras ?? [],
-        faceFix: refineFace ? { ...faceFix, enabled: true } : null,
-        handFix: refineHand ? { ...handFix, enabled: true } : null,
+        loras: m ? m.loras ?? [] : selectedLoras,
+        faceFix: refineFace
+          ? {
+              ...(m ? m.faceFix ?? DEFAULT_FACE_FIX : faceFix),
+              enabled: true,
+              denoisingStrength: faceFix.denoisingStrength,
+            }
+          : null,
+        handFix: refineHand
+          ? {
+              ...(m ? m.handFix ?? DEFAULT_HAND_FIX : handFix),
+              enabled: true,
+              denoisingStrength: handFix.denoisingStrength,
+            }
+          : null,
         upscaler: refineUpscaler !== "None" ? refineUpscaler : null,
         upscaleTileSize: 128,
       });
@@ -2254,6 +2346,7 @@ export default function App() {
     setDraftSourceMode(next.draftSourceMode);
     setUploadedDraftUrl(next.uploadedDraftUrl);
     setDraftCanvasDataUrl(next.draftCanvasDataUrl);
+    setSketchDataUrl(next.sketchDataUrl);
     setControlUseSeparate(next.controlUseSeparate);
     setSeparateControlUrl(next.separateControlUrl);
     setProcessedControlUrl(next.processedControlUrl);
@@ -2261,6 +2354,7 @@ export default function App() {
     setInpaintBaseSrc(next.inpaintBaseSrc);
     setInpaintBaseDataUrl(next.inpaintBaseDataUrl);
     setInpaintMaskDataUrl(next.inpaintMaskDataUrl);
+    setInpaintStrokesCanvas(next.inpaintStrokesCanvas);
     setInpaintPadding(next.inpaintPadding);
     setInpaintHasExpansion(next.inpaintHasExpansion);
     setInpaintExportDims(next.inpaintExportDims);
@@ -2904,6 +2998,78 @@ export default function App() {
     [parsedCatalog.models, parsedCatalog.loras, t]
   );
 
+  const openSngtooDocument = useCallback(
+    (loaded: {
+      path: string | null;
+      fileName: string;
+      data: Partial<SngtooDocument> & Record<string, unknown>;
+    }) => {
+      if (loaded.path) {
+        const norm = normalizeFilePath(loaded.path);
+        const existing = tabsRef.current.find(
+          (tab) => tab.path && normalizeFilePath(tab.path) === norm
+        );
+        if (existing) {
+          switchToTab(existing.id);
+          return;
+        }
+      }
+      const { snapshot, docMode, modelMissingName } =
+        buildSnapshotFromDocument(loaded.data, latestSnapshotRef.current);
+      const history = makeTabHistory(snapshot);
+      const tab = createDocumentTab({
+        path: loaded.path,
+        fileName: loaded.fileName,
+        history,
+        savedKey: history.presentKey,
+        currentKey: history.presentKey,
+        mode: docMode,
+        createTab: "prompt",
+      });
+      const onlyTab = tabsRef.current.length === 1 ? tabsRef.current[0] : null;
+      const onlyHistory = onlyTab?.history ?? null;
+      if (onlyTab) captureTabUi(onlyTab);
+      if (
+        onlyTab &&
+        onlyHistory &&
+        !onlyTab.path &&
+        onlyTab.savedKey === onlyTab.currentKey &&
+        onlyTab.currentKey === onlyHistory.presentKey &&
+        onlyTab.currentKey === latestSnapshotKeyRef.current &&
+        onlyHistory.past.length === 0 &&
+        onlyHistory.future.length === 0 &&
+        onlyTab.mode === "create" &&
+        onlyTab.createTab === "prompt" &&
+        JSON.stringify(onlyTab.attachments) ===
+          JSON.stringify(createDefaultAttachments())
+      ) {
+        // Reuse a pristine untitled tab instead of leaving it beside the file.
+        tabsRef.current = [];
+      }
+      appendAndActivateTab(tab);
+      if (loaded.path) pushRecentFile(loaded.path);
+
+      if (modelMissingName) {
+        showApplyFeedback(
+          t.applyModelMissing.replace("{model}", modelMissingName),
+          true
+        );
+      } else {
+        showApplyFeedback(t.docOpened.replace("{name}", loaded.fileName));
+      }
+    },
+    [
+      appendAndActivateTab,
+      buildSnapshotFromDocument,
+      captureTabUi,
+      pushRecentFile,
+      showApplyFeedback,
+      switchToTab,
+      t.applyModelMissing,
+      t.docOpened,
+    ]
+  );
+
   const openSngtooFromPath = useCallback(
     async (path: string) => {
       try {
@@ -2917,71 +3083,16 @@ export default function App() {
           return;
         }
         const loaded = await api.readSngtooFile(path);
-        const existingAfter = tabsRef.current.find(
-          (tab) =>
-            tab.path && normalizeFilePath(tab.path) === normalizeFilePath(loaded.path)
-        );
-        if (existingAfter) {
-          switchToTab(existingAfter.id);
-          return;
-        }
-        const { snapshot, docMode, modelMissingName } =
-          buildSnapshotFromDocument(loaded.data, latestSnapshotRef.current);
-        const history = makeTabHistory(snapshot);
-        const tab = createDocumentTab({
+        openSngtooDocument({
           path: loaded.path,
           fileName: loaded.fileName,
-          history,
-          savedKey: history.presentKey,
-          currentKey: history.presentKey,
-          mode: docMode,
-          createTab: "prompt",
+          data: loaded.data,
         });
-        const onlyTab = tabsRef.current.length === 1 ? tabsRef.current[0] : null;
-        const onlyHistory = onlyTab?.history ?? null;
-        if (onlyTab) captureTabUi(onlyTab);
-        if (
-          onlyTab &&
-          onlyHistory &&
-          !onlyTab.path &&
-          onlyTab.savedKey === onlyTab.currentKey &&
-          onlyTab.currentKey === onlyHistory.presentKey &&
-          onlyTab.currentKey === latestSnapshotKeyRef.current &&
-          onlyHistory.past.length === 0 &&
-          onlyHistory.future.length === 0 &&
-          onlyTab.mode === "create" &&
-          onlyTab.createTab === "prompt" &&
-          JSON.stringify(onlyTab.attachments) ===
-            JSON.stringify(createDefaultAttachments())
-        ) {
-          // Reuse a pristine untitled tab instead of leaving it beside the file.
-          tabsRef.current = [];
-        }
-        appendAndActivateTab(tab);
-        pushRecentFile(loaded.path);
-
-        if (modelMissingName) {
-          showApplyFeedback(
-            t.applyModelMissing.replace("{model}", modelMissingName),
-            true
-          );
-        } else {
-          showApplyFeedback(t.docOpened.replace("{name}", loaded.fileName));
-        }
       } catch (e) {
         setErrorMsg(String(e));
       }
     },
-    [
-      appendAndActivateTab,
-      buildSnapshotFromDocument,
-      captureTabUi,
-      pushRecentFile,
-      showApplyFeedback,
-      switchToTab,
-      t.applyModelMissing,
-      t.docOpened,
-    ]
+    [openSngtooDocument, switchToTab]
   );
 
   const handleOpenDocument = useCallback(async () => {
@@ -3502,45 +3613,122 @@ export default function App() {
     };
   }, [buildPersistedSession]);
 
-  // Open a .sngtoo file passed via OS launch argument once catalog is ready
+  // Open .sngtoo files passed via OS launch argument or a second instance
   useEffect(() => {
-    if (!catalog || !sessionRestoreDone || !pendingLaunchFile) return;
-    const launchPath = pendingLaunchFile;
-    setPendingLaunchFile(null);
+    if (!catalog || !sessionRestoreDone || pendingLaunchFiles.length === 0) return;
+    const [launchPath, ...rest] = pendingLaunchFiles;
+    setPendingLaunchFiles(rest);
     void openSngtooFromPath(launchPath);
   }, [
     catalog,
     sessionRestoreDone,
-    pendingLaunchFile,
+    pendingLaunchFiles,
     openSngtooFromPath,
   ]);
 
-  // Open a .sngtoo file dropped onto the window from Windows Explorer
+  // Open a dropped .sngtoo document after catalog and session restore are ready
+  useEffect(() => {
+    if (!catalog || !sessionRestoreDone || !pendingDroppedDocument) return;
+    const pending = pendingDroppedDocument;
+    setPendingDroppedDocument(null);
+    openSngtooDocument({
+      path: null,
+      fileName: pending.fileName,
+      data: pending.data,
+    });
+  }, [
+    catalog,
+    sessionRestoreDone,
+    pendingDroppedDocument,
+    openSngtooDocument,
+  ]);
+
+  // A second app launch forwards its .sngtoo argument to this instance.
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    getCurrentWindow()
-      .onDragDropEvent((event) => {
-        if (event.payload.type !== "drop") return;
-        const sngtooPath = event.payload.paths.find((p) =>
-          p.toLowerCase().endsWith(".sngtoo")
-        );
-        if (sngtooPath) {
-          // Queue through the same catalog/session gate as launch args.
-          setPendingLaunchFile(sngtooPath);
-        }
-      })
+    const drainPending = (fallbackPath?: string) => {
+      api
+        .takePendingOpenFiles()
+        .then((paths) => {
+          if (disposed) return;
+          const next = paths.length > 0 ? paths : fallbackPath ? [fallbackPath] : [];
+          if (next.length > 0) enqueuePendingLaunchFiles(next);
+        })
+        .catch(() => {
+          if (!disposed && fallbackPath) enqueuePendingLaunchFiles([fallbackPath]);
+        });
+    };
+    listen<string>("open-sngtoo-file", (event) => {
+      drainPending(
+        typeof event.payload === "string" && event.payload
+          ? event.payload
+          : undefined
+      );
+    })
       .then((fn) => {
         if (disposed) {
           fn();
-        } else {
-          unlisten = fn;
+          return;
         }
+        unlisten = fn;
+        drainPending();
       })
       .catch(() => {});
     return () => {
       disposed = true;
-      if (unlisten) unlisten();
+      unlisten?.();
+    };
+  }, [enqueuePendingLaunchFiles]);
+
+  // Open a .sngtoo file dropped onto the window from Windows Explorer.
+  // HTML5 drag and drop is enabled via dragDropEnabled: false in tauri.conf.json,
+  // so dropped files arrive as standard File objects without filesystem paths.
+  useEffect(() => {
+    const openDroppedSngtoo = async (file: File) => {
+      try {
+        const raw = await file.text();
+        const trimmed = raw.replace(/^\uFEFF/, "");
+        let data: unknown;
+        try {
+          data = JSON.parse(trimmed);
+        } catch (e) {
+          throw new Error(
+            `Invalid .sngtoo file (${file.name}): ${
+              e instanceof Error ? e.message : String(e)
+            }`
+          );
+        }
+        if (!isPlainObject(data)) {
+          throw new Error("Invalid .sngtoo file: root must be a JSON object");
+        }
+        setPendingDroppedDocument({
+          fileName: file.name || "Untitled.sngtoo",
+          data: data as Partial<SngtooDocument> & Record<string, unknown>,
+        });
+      } catch (e) {
+        setErrorMsg(String(e));
+      }
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        e.preventDefault();
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      const files = e.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+      e.preventDefault();
+      const sngtoo = Array.from(files).find((f) =>
+        f.name.toLowerCase().endsWith(".sngtoo")
+      );
+      if (sngtoo) void openDroppedSngtoo(sngtoo);
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
     };
   }, []);
 
@@ -3741,6 +3929,7 @@ export default function App() {
           setInpaintBaseSrc(url);
           setInpaintBaseDataUrl(reader.result);
           setInpaintMaskDataUrl(null);
+          setInpaintStrokesCanvas(null);
           setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
           setInpaintHasExpansion(false);
           setInpaintExportDims(null);
@@ -3949,6 +4138,26 @@ export default function App() {
     const tail = primary.replace(/\\/g, "/").split("/").pop() ?? primary;
     return tail.replace(/\.(safetensors|gguf|ckpt)$/i, "");
   }, [loadedModelStatus, parsedCatalog.models]);
+
+  const handleRestartServer = useCallback(async () => {
+    if (restartingServer || isBusy || serverStatus.state === "starting") return;
+    setRestartingServer(true);
+    setErrorMsg(null);
+    try {
+      const st = await api.restartServer();
+      setServerStatus(st);
+      if (st.state === "ready") await loadCatalogAndGallery();
+    } catch (e) {
+      try {
+        setServerStatus(await api.getServerStatus());
+      } catch {
+        // ignore status refresh errors
+      }
+      setErrorMsg(String(e));
+    } finally {
+      setRestartingServer(false);
+    }
+  }, [restartingServer, isBusy, serverStatus.state, loadCatalogAndGallery]);
 
   const handleUnloadModel = useCallback(async () => {
     if (unloadingModel || isBusy || serverStatus.state !== "ready") return;
@@ -6721,6 +6930,63 @@ export default function App() {
             mcpRunning ? "ring-1 ring-inset ring-violet-500/40" : ""
           }`}
         >
+          {/* Kept mounted so the Sketch Pad bitmap survives workspace switches */}
+          <div
+            className={
+              mode === "img2img"
+                ? "flex min-h-0 flex-1 flex-col"
+                : "hidden"
+            }
+          >
+            <DraftStudioCanvas
+              t={t}
+              active={mode === "img2img"}
+              sourceMode={draftSourceMode}
+              onSourceModeChange={handleDraftSourceModeChange}
+              targetWidth={width}
+              targetHeight={height}
+              onMatchSize={(w, h) => {
+                setWidth(w);
+                setHeight(h);
+              }}
+              uploadedDataUrl={uploadedDraftUrl}
+              onUploadImage={(dataUrl) => {
+                setUploadedDraftUrl(dataUrl);
+                setDraftCanvasDataUrl(dataUrl);
+              }}
+              onClearUploaded={() => {
+                setUploadedDraftUrl(null);
+                setDraftCanvasDataUrl(null);
+              }}
+              onLoadFromActiveGallery={
+                activeItem || gallery[0]
+                  ? () => sendToImg2Img((activeItem ?? gallery[0])!)
+                  : null
+              }
+              onDraftExport={setDraftCanvasDataUrl}
+              sketchDataUrl={sketchDataUrl}
+              onSketchChange={setSketchDataUrl}
+              controlPreviewUrl={
+                controlEnabled && controlPreprocessor !== "none"
+                  ? processedControlUrl
+                  : null
+              }
+              showControlPreview={showControlPreview}
+              onToggleControlPreview={() => setShowControlPreview((v) => !v)}
+              resultImageSrc={
+                activeItem ? convertFileSrc(activeItem.filePath) : null
+              }
+              livePreviewB64={
+                browsingDuringBusy
+                  ? null
+                  : (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64
+              }
+              isBusy={isBusy}
+              mcpRunning={mcpRunning}
+              browsingDuringBusy={browsingDuringBusy}
+              onReturnToLivePreview={() => setBrowseWhileBusy(false)}
+            />
+          </div>
           {mode === "gallery" ? (
             /* Full Gallery Library */
             <div className="flex min-h-0 flex-1 flex-col">
@@ -6762,58 +7028,14 @@ export default function App() {
                 }
               />
             </div>
-          ) : mode === "img2img" ? (
-            /* Dedicated Img2Img / Sketch / OpenPose / ControlNet Workspace */
-            <DraftStudioCanvas
-              t={t}
-              sourceMode={draftSourceMode}
-              onSourceModeChange={handleDraftSourceModeChange}
-              targetWidth={width}
-              targetHeight={height}
-              onMatchSize={(w, h) => {
-                setWidth(w);
-                setHeight(h);
-              }}
-              uploadedDataUrl={uploadedDraftUrl}
-              onUploadImage={(dataUrl) => {
-                setUploadedDraftUrl(dataUrl);
-                setDraftCanvasDataUrl(dataUrl);
-              }}
-              onClearUploaded={() => {
-                setUploadedDraftUrl(null);
-                setDraftCanvasDataUrl(null);
-              }}
-              onLoadFromActiveGallery={
-                activeItem || gallery[0]
-                  ? () => sendToImg2Img((activeItem ?? gallery[0])!)
-                  : null
-              }
-              onDraftExport={setDraftCanvasDataUrl}
-              controlPreviewUrl={
-                controlEnabled && controlPreprocessor !== "none"
-                  ? processedControlUrl
-                  : null
-              }
-              showControlPreview={showControlPreview}
-              onToggleControlPreview={() => setShowControlPreview((v) => !v)}
-              resultImageSrc={
-                activeItem ? convertFileSrc(activeItem.filePath) : null
-              }
-              livePreviewB64={
-                browsingDuringBusy
-                  ? null
-                  : (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64
-              }
-              isBusy={isBusy}
-              mcpRunning={mcpRunning}
-              browsingDuringBusy={browsingDuringBusy}
-              onReturnToLivePreview={() => setBrowseWhileBusy(false)}
-            />
-          ) : mode === "inpaint" ? (
+          ) : mode === "img2img" ? null : mode === "inpaint" ? (
             /* Inpaint & Outpaint Interactive Canvas */
             <InpaintCanvas
+              key={activeTabId}
               t={t}
               imageSrc={inpaintBaseSrc}
+              strokesCanvas={inpaintStrokesCanvas}
+              onStrokesCanvasChange={setInpaintStrokesCanvas}
               padding={inpaintPadding}
               invertMask={inpaintInvertMask}
               maskFeather={inpaintMaskFeather}
@@ -6824,20 +7046,15 @@ export default function App() {
               onUploadImage={(dataUrl, w, h) => {
                 setInpaintBaseSrc(dataUrl);
                 setInpaintBaseDataUrl(dataUrl);
+                setInpaintStrokesCanvas(null);
+                setInpaintMaskDataUrl(null);
                 setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 });
                 setInpaintHasExpansion(false);
                 setInpaintExportDims({ w, h });
                 setWidth(Math.round(w / 64) * 64 || 1024);
                 setHeight(Math.round(h / 64) * 64 || 1024);
               }}
-              onExportChange={(payload: InpaintExportPayload) => {
-                setInpaintBaseDataUrl(payload.imageDataUrl);
-                setInpaintMaskDataUrl(payload.maskDataUrl);
-                setInpaintHasExpansion(payload.hasExpansion);
-                if (payload.width > 0 && payload.height > 0) {
-                  setInpaintExportDims({ w: payload.width, h: payload.height });
-                }
-              }}
+              onExportChange={handleInpaintExportChange}
             />
           ) : (
             /* Create & Refine Image Viewport */
@@ -7386,6 +7603,22 @@ export default function App() {
                 : t.engineOffline}
             </span>
           </button>
+          {(serverStatus.state === "error" || serverStatus.state === "stopped") && (
+            <button
+              type="button"
+              onClick={() => void handleRestartServer()}
+              disabled={restartingServer || isBusy}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-xs text-zinc-300 transition hover:border-indigo-400/40 hover:bg-indigo-500/15 hover:text-indigo-200 disabled:cursor-not-allowed disabled:opacity-40"
+              title={t.restartEngine}
+            >
+              {restartingServer ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3 w-3" />
+              )}
+              <span>{restartingServer ? t.restarting : t.restartEngine}</span>
+            </button>
+          )}
         </div>
       </footer>
 
@@ -7480,12 +7713,21 @@ export default function App() {
             );
           }}
           onSave={async (nextCfg, restart) => {
-            const st = await api.saveConfig(nextCfg, restart);
-            setConfig(nextCfg);
-            setVaeTiling(Boolean(nextCfg.vaeTiling));
-            setServerStatus(st);
-            if (restart && st.state === "ready") {
-              await loadCatalogAndGallery();
+            try {
+              const st = await api.saveConfig(nextCfg, restart);
+              setConfig(nextCfg);
+              setVaeTiling(Boolean(nextCfg.vaeTiling));
+              setServerStatus(st);
+              if (restart && st.state === "ready") {
+                await loadCatalogAndGallery();
+              }
+            } catch (e) {
+              try {
+                setServerStatus(await api.getServerStatus());
+              } catch {
+                // ignore status refresh errors
+              }
+              throw e;
             }
           }}
         />
