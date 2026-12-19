@@ -20,28 +20,17 @@
 - **Multi-language UI** — English, 正體中文 (臺灣), and 日本語.
 - **Built-in [MCP server](docs/mcp.md)** — lets local AI agents generate and refine images while the app is open, with live progress shown in the app.
 
-## Setup
+## Download
 
-### 1. Add the engine
+Get the latest Windows build from [Releases](https://github.com/puetsua/Sngtoo/releases):
 
-Download a Windows release from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases) and extract `sd-server.exe`, `sd-cli.exe`, and the runtime DLLs into:
+- **Installer** (`Sngtoo_x.x.x_x64-setup.exe`)
+- **Portable** (`Sngtoo-x.x.x-windows-x64-portable.zip`) — unzip and run `sngtoo.exe`
 
-```text
-Sngtoo/engine/
-```
+## Getting started
 
-### 2. Optional: Face & Hand Fix detectors
+1. Install Sngtoo and launch it.
+2. In **Settings → Engine**, set **Engine Folder** to a Windows build from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases), and add your ComfyUI model folders under **Model Directories**.
+3. Pick a model and start generating.
 
-Place the YOLOv8n ONNX weights in `engine/detectors/`:
-
-- `engine/detectors/face_yolov8n.onnx`
-- `engine/detectors/hand_yolov8n.onnx`
-
-### 3. Optional: ONNX preprocessors
-
-Place these in `engine/preprocessors/`:
-
-- `engine/preprocessors/rmbg.onnx` — [RMBG-1.4](https://huggingface.co/briaai/RMBG-1.4/blob/main/onnx/model.onnx) for automatic subject selection
-- `engine/preprocessors/depth_anything_small.onnx` — [Depth Anything Small](https://huggingface.co/yuvraj108c/Depth-Anything-Onnx/blob/main/depth_anything_vits14.onnx) for ControlNet depth
-
-For building from source and development setup, see [docs/development.md](docs/development.md).
+For optional extras like Face & Hand Fix or ONNX preprocessors, see [docs/setup.md](docs/setup.md).
